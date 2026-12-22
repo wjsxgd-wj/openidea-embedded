@@ -3,7 +3,12 @@
 // It can only exchange messages with the WASM plugin through openidea.postMessage.
 window.embeddedUi = {
   send(op, payload = {}) {
-    window.openidea?.postMessage(JSON.stringify({ op, ...payload }));
+    if (!window.openidea) {
+      console.error("openidea bridge is unavailable in this frame");
+      return false;
+    }
+    window.openidea.postMessage(JSON.stringify({ op, ...payload }));
+    return true;
   },
   onMessage(handler) {
     window.openidea?.onMessage((raw) => {

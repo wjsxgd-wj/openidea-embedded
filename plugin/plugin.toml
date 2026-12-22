@@ -26,25 +26,25 @@ id = "embedded.project"
 title = "Project"
 location = "left"
 group = "embedded"
-web = "web/project/index.html"
+web = "web/project.html"
 
 [[contributes.views]]
 id = "embedded.build"
 title = "Build"
 location = "bottom"
 group = "embedded"
-web = "web/build/index.html"
+web = "web/build.html"
 
 [[contributes.views]]
 id = "embedded.debug"
 title = "Debug"
 location = "bottom"
 group = "embedded"
-web = "web/debug/index.html"
+web = "web/debug.html"
 
 [[contributes.views]]
 id = "embedded.serial"
 title = "Serial"
 location = "bottom"
 group = "embedded"
-web = "web/serial/index.html"
+web = "web/serial.html"

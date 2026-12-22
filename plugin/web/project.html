@@ -1,12 +1,14 @@
-<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../shared.css"></head>
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="shared.css"></head>
 <body><div class="toolbar"><strong>Embedded Project</strong><button id="detect">Detect Toolchain</button></div>
 <p class="muted">Project configuration and MCU selection will be added after the Agent bridge is verified.</p>
 <pre id="status">Agent not connected.</pre>
-<script src="../shared.js"></script><script>
+<script src="shared.js"></script><script>
 const status = document.querySelector("#status");
 document.querySelector("#detect").onclick = () => {
   status.textContent = "Detecting toolchain...";
-  window.embeddedUi.send("toolchain.detect");
+  if (window.embeddedUi.send("toolchain.detect") === false) {
+    status.textContent = "Error: plugin message bridge is unavailable.";
+  }
 };
 window.embeddedUi.onMessage((m) => {
   if (!m.ok) { status.textContent = "Error: " + m.error; return; }
