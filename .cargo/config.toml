@@ -1,0 +1,5 @@
+# This machine has no MSVC linker, so the workspace builds with
+# x86_64-pc-windows-gnu and TDM-GCC. TDM-GCC ships libgcc.a without a
+# separate libgcc_eh.a that rustc asks for; the sibling copy makes it resolve.
+[env]
+LIBRARY_PATH = "G:/work/code/openidea-sdk/mingw-compat/lib"

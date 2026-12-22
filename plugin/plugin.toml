@@ -1,0 +1,50 @@
+id = "openidea.embedded"
+name = "OpenIDEA Embedded"
+version = "0.1.0"
+description = "Cortex-M embedded development: CMake, ARM GCC, J-Link and serial tools."
+authors = ["OpenIDEA Embedded"]
+license = "MIT"
+categories = ["tools"]
+engines.openidea = "^1.24"
+wasm = "dist/plugin.wasm"
+activation = ["on-view:embedded.project"]
+
+[capabilities]
+required = []
+optional = ["process:openidea-embedded-agent"]
+
+[capabilities.reasons]
+"process:openidea-embedded-agent" = "Starts the local OpenIDEA Embedded Agent (openidea-embedded-agent.exe) to detect the ARM GCC / CMake / Ninja toolchain and, later, to run builds."
+
+[[contributes.commands]]
+id = "embedded.agent.ping"
+title = "Embedded: Ping Agent"
+category = "Embedded"
+
+[[contributes.views]]
+id = "embedded.project"
+title = "Project"
+location = "left"
+group = "embedded"
+web = "web/project/index.html"
+
+[[contributes.views]]
+id = "embedded.build"
+title = "Build"
+location = "bottom"
+group = "embedded"
+web = "web/build/index.html"
+
+[[contributes.views]]
+id = "embedded.debug"
+title = "Debug"
+location = "bottom"
+group = "embedded"
+web = "web/debug/index.html"
+
+[[contributes.views]]
+id = "embedded.serial"
+title = "Serial"
+location = "bottom"
+group = "embedded"
+web = "web/serial/index.html"

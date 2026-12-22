@@ -1,0 +1,5 @@
+# TDM-GCC ships libgcc.a without a separate libgcc_eh.a, which rustc's
+# x86_64-pc-windows-gnu target asks for when linking proc-macros/build scripts.
+# The sibling copy in openidea-sdk/mingw-compat/lib makes `-lgcc_eh` resolve.
+[env]
+LIBRARY_PATH = "G:/work/code/openidea-sdk/mingw-compat/lib"

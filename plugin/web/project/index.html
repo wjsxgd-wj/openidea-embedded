@@ -1,0 +1,23 @@
+<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../shared.css"></head>
+<body><div class="toolbar"><strong>Embedded Project</strong><button id="detect">Detect Toolchain</button></div>
+<p class="muted">Project configuration and MCU selection will be added after the Agent bridge is verified.</p>
+<pre id="status">Agent not connected.</pre>
+<script src="../shared.js"></script><script>
+const status = document.querySelector("#status");
+document.querySelector("#detect").onclick = () => {
+  status.textContent = "Detecting toolchain...";
+  window.embeddedUi.send("toolchain.detect");
+};
+window.embeddedUi.onMessage((m) => {
+  if (!m.ok) { status.textContent = "Error: " + m.error; return; }
+  const r = m.result || {};
+  const line = (name, t) => name + ": " + (t.available ? t.version : "not found (" + (t.error || "unavailable") + ")");
+  status.textContent = [
+    line("arm-none-eabi-gcc", r.armGcc || {}),
+    line("cmake", r.cmake || {}),
+    line("ninja", r.ninja || {}),
+    "",
+    r.ready ? "Toolchain ready." : "Toolchain incomplete."
+  ].join("\n");
+});
+</script></body></html>

@@ -1,0 +1,10 @@
+# Rust build outputs
+/target/
+/plugin/target/
+
+# Plugin package build output (regenerated from plugin/ sources; see plugin/plugin.toml `wasm`)
+/plugin/dist/
+
+# OS/editor noise
+.DS_Store
+Thumbs.db

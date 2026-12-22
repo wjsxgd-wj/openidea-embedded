@@ -1,0 +1,14 @@
+[package]
+name = "openidea-embedded-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "openidea-embedded-agent"
+path = "src/main.rs"
+
+[dependencies]
+embedded-protocol = { path = "../crates/embedded-protocol" }
+serde_json.workspace = true
+tokio.workspace = true
