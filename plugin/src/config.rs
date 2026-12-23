@@ -29,6 +29,24 @@ pub struct ProjectConfig {
     pub serial_baud: u32,
     /// Appended to every line sent to the serial port: "\r\n", "\n", "\r" or "".
     pub serial_line_ending: String,
+    /// Where the serial pane sits inside the Embedded page: "right" | "bottom" | "tab".
+    pub serial_position: String,
+    /// In-plugin debugging backend: "jlink" (J-Link GDBServer) | "probe-rs".
+    pub debug_backend: String,
+    pub jlink_device: String,
+    pub jlink_gdbserver: String,
+    pub probe_rs_chip: String,
+    pub probe_rs_chip_yaml: String,
+    pub debug_protocol: String,
+    /// SWD/JTAG speed in kHz.
+    pub debug_speed: u32,
+    /// GDB server port; 0 picks the backend default (2331 J-Link, 1337 probe-rs).
+    pub debug_port: u32,
+    pub gdb_path: String,
+    /// Download the ELF before debugging.
+    pub debug_load: bool,
+    /// Reset and halt the core when the debugger attaches.
+    pub debug_reset_halt: bool,
 }
 
 impl Default for ProjectConfig {
@@ -48,6 +66,18 @@ impl Default for ProjectConfig {
             serial_port: String::new(),
             serial_baud: 115200,
             serial_line_ending: "\r\n".into(),
+            serial_position: "right".into(),
+            debug_backend: "jlink".into(),
+            jlink_device: String::new(),
+            jlink_gdbserver: String::new(),
+            probe_rs_chip: String::new(),
+            probe_rs_chip_yaml: String::new(),
+            debug_protocol: "swd".into(),
+            debug_speed: 8000,
+            debug_port: 0,
+            gdb_path: "arm-none-eabi-gdb".into(),
+            debug_load: true,
+            debug_reset_halt: true,
         }
     }
 }
@@ -105,6 +135,31 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
         "" => String::new(),
         _ => "\r\n".into(),
     };
+    config.serial_position = match config.serial_position.as_str() {
+        "bottom" => "bottom".into(),
+        "tab" => "tab".into(),
+        _ => "right".into(),
+    };
+    config.debug_backend = if config.debug_backend.eq_ignore_ascii_case("probe-rs") {
+        "probe-rs".into()
+    } else {
+        "jlink".into()
+    };
+    config.jlink_device = clean(config.jlink_device, 128);
+    config.jlink_gdbserver = clean(config.jlink_gdbserver, 400);
+    config.probe_rs_chip = clean(config.probe_rs_chip, 128);
+    config.probe_rs_chip_yaml = clean(config.probe_rs_chip_yaml, 400);
+    config.debug_protocol = if config.debug_protocol.eq_ignore_ascii_case("jtag") {
+        "jtag".into()
+    } else {
+        "swd".into()
+    };
+    config.debug_speed = config.debug_speed.clamp(100, 50_000);
+    config.debug_port = if (1024..=65_535).contains(&config.debug_port) { config.debug_port } else { 0 };
+    config.gdb_path = clean(config.gdb_path, 400);
+    if config.gdb_path.is_empty() {
+        config.gdb_path = "arm-none-eabi-gdb".into();
+    }
     config
 }
 
@@ -186,6 +241,36 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
         } else {
             "cmake --build {build_dir} --target menuconfig".into()
         };
+    }
+
+    // Debug defaults guessed from .vscode/launch.json, mcu-tools.toml and the
+    // project's own probe-rs chip description (all optional).
+    let hints = &detected["debugHints"];
+    let text = |key: &str| hints.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_owned);
+    if config.debug_backend == "jlink"
+        && text("launchBackend").as_deref() == Some("probe-rs")
+    {
+        config.debug_backend = "probe-rs".into();
+    }
+    if config.jlink_device.is_empty() {
+        if let Some(device) = text("launchDevice") {
+            config.jlink_device = device;
+        }
+    }
+    if config.jlink_gdbserver.is_empty() {
+        if let Some(path) = text("jlinkGdbserver") {
+            config.jlink_gdbserver = path;
+        }
+    }
+    if config.probe_rs_chip.is_empty() {
+        if let Some(chip) = text("probeRsChip") {
+            config.probe_rs_chip = chip;
+        }
+    }
+    if config.probe_rs_chip_yaml.is_empty() {
+        if let Some(yaml) = text("probeRsChipYaml") {
+            config.probe_rs_chip_yaml = yaml;
+        }
     }
     config
 }
@@ -331,6 +416,48 @@ mod tests {
         assert_eq!(config.serial_line_ending, "\n");
         let config = sanitize(ProjectConfig { serial_baud: 99_000_000, ..Default::default() });
         assert_eq!(config.serial_baud, 4_000_000);
+    }
+
+    #[test]
+    fn debug_hints_prefill_backend_device_and_probe_rs_chip() {
+        let detected = json!({
+            "presets": [],
+            "debugHints": {
+                "launchBackend": "jlink",
+                "launchDevice": "HC32F460xE",
+                "jlinkGdbserver": "D:/armtools/JLink_V950/JLinkGDBServerCL.exe",
+                "probeRsChip": "HC32F460KETA",
+                "probeRsChipYaml": "chips/hc32f460/probe-rs/HC32F460-Series.yaml"
+            }
+        });
+        let config = apply_detected(ProjectConfig::default(), &detected, false);
+        assert_eq!(config.debug_backend, "jlink");
+        assert_eq!(config.jlink_device, "HC32F460xE");
+        assert_eq!(config.jlink_gdbserver, "D:/armtools/JLink_V950/JLinkGDBServerCL.exe");
+        assert_eq!(config.probe_rs_chip, "HC32F460KETA");
+        assert_eq!(config.probe_rs_chip_yaml, "chips/hc32f460/probe-rs/HC32F460-Series.yaml");
+
+        let probe = json!({"presets": [], "debugHints": {"launchBackend": "probe-rs"}});
+        assert_eq!(apply_detected(ProjectConfig::default(), &probe, false).debug_backend, "probe-rs");
+    }
+
+    #[test]
+    fn sanitize_clamps_debug_fields() {
+        let config = sanitize(ProjectConfig {
+            debug_backend: "Probe-RS".into(),
+            debug_protocol: "JTAG".into(),
+            debug_speed: 999_999,
+            debug_port: 80,
+            serial_position: "weird".into(),
+            gdb_path: "  ".into(),
+            ..Default::default()
+        });
+        assert_eq!(config.debug_backend, "probe-rs");
+        assert_eq!(config.debug_protocol, "jtag");
+        assert_eq!(config.debug_speed, 50_000);
+        assert_eq!(config.debug_port, 0);
+        assert_eq!(config.serial_position, "right");
+        assert_eq!(config.gdb_path, "arm-none-eabi-gdb");
     }
 
     #[test]

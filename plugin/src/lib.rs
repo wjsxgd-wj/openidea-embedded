@@ -12,11 +12,9 @@ use std::collections::{BTreeMap, HashMap};
 /// Must match the `process:<program>` capability in plugin.toml. The user pins
 /// the real executable (openidea-embedded-agent.exe) in Settings -> Plugins.
 const AGENT_PROGRAM: &str = "openidea-embedded-agent";
-/// Main tool window: preset/actions toolbar, status strip and the build/flash log.
+/// The single Embedded tool window: toolbar, status strip, configuration column,
+/// output/debug panes and the serial pane all live in this one web view.
 const WORKBENCH_VIEW: &str = "embedded.workbench";
-/// Independent tool window for the serial terminal, so it can be docked and
-/// resized on its own while debugging.
-const SERIAL_VIEW: &str = "embedded.serial";
 /// `host::schedule` rejects delays below 250 ms, so the Agent poll timer uses
 /// exactly that; an invalid delay would silently leave us without timers.
 const POLL_MS: u32 = 250;
@@ -24,9 +22,10 @@ const POLL_TIMER_PREFIX: &str = "embedded.poll.";
 const OUTPUT_CHANNEL: &str = "embedded-serial";
 const SERIAL_LOG_CAP: usize = 2 * 1024 * 1024;
 const SNAPSHOT_LOG_CAP: usize = 128 * 1024;
+const DEBUG_CONSOLE_CAP: usize = 128 * 1024;
 
 // ---------------------------------------------------------------------------
-// Posting to the web views
+// Posting to the web view
 // ---------------------------------------------------------------------------
 
 fn post_to(view: &str, value: &Value) {
@@ -38,26 +37,12 @@ fn post_to(view: &str, value: &Value) {
     }
 }
 
-fn post_wb(value: &Value) {
+fn post(value: &Value) {
     post_to(WORKBENCH_VIEW, value);
 }
 
-fn post_serial(value: &Value) {
-    post_to(SERIAL_VIEW, value);
-}
-
-fn post_both(value: &Value) {
-    post_wb(value);
-    post_serial(value);
-}
-
-fn post_error(view: &str, op: &str, message: &str) {
-    post_to(view, &json!({ "type": "error", "op": op, "message": message }));
-}
-
-fn post_error_both(op: &str, message: &str) {
-    post_error(WORKBENCH_VIEW, op, message);
-    post_error(SERIAL_VIEW, op, message);
+fn post_error(op: &str, message: &str) {
+    post(&json!({ "type": "error", "op": op, "message": message }));
 }
 
 // ---------------------------------------------------------------------------
@@ -176,7 +161,7 @@ fn strip_ansi(text: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// Per-project session state (persistent Agent child, jobs, serial, config)
+// Per-project session state (persistent Agent child, jobs, serial, debug)
 // ---------------------------------------------------------------------------
 
 /// What a pending JSON-RPC response from the persistent Agent is for.
@@ -190,6 +175,8 @@ enum Pending {
     SerialWrite,
     StartJob { kind: String, label: String, chain_flash: bool },
     CancelJob,
+    DebugStart,
+    DebugCommand,
 }
 
 struct AgentSession {
@@ -205,27 +192,9 @@ struct JobState {
     running: bool,
 }
 
-/// Tool windows get their own Agent session so that each one is polled in the
-/// window context that last used it (a floating Serial window must keep
-/// receiving serial data even while the workbench window runs a build).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum Channel {
-    #[default]
-    Workbench,
-    Serial,
-}
-
-fn session_key(root: &str, channel: Channel) -> String {
-    format!("{root}|{}", match channel {
-        Channel::Workbench => "wb",
-        Channel::Serial => "serial",
-    })
-}
-
 #[derive(Default)]
 struct SessionState {
     project_root: String,
-    channel: Channel,
     has_kconfig: bool,
     agent: Option<AgentSession>,
     config: Option<ProjectConfig>,
@@ -246,6 +215,14 @@ struct SessionState {
     output_pending: String,
     /// A build/flash command clicked before the configuration finished loading.
     queued_job: Option<String>,
+    // ----- debugger ---------------------------------------------------------
+    debug_state: String,
+    debug_stop: Value,
+    debug_frames: Value,
+    debug_variables: Value,
+    debug_registers: Value,
+    debug_breakpoints: Value,
+    debug_console: String,
 }
 
 #[derive(Default)]
@@ -301,18 +278,18 @@ impl SessionState {
         match &self.agent {
             None => false,
             Some(agent) => {
-                !agent.pending.is_empty() || self.active_job.is_some() || self.serial_session.is_some()
+                !agent.pending.is_empty()
+                    || self.active_job.is_some()
+                    || self.serial_session.is_some()
+                    || self.debug_state == "running"
+                    || self.debug_state == "starting"
             }
         }
     }
 
-    fn timer_id(&self) -> String {
-        poll_timer_id(&session_key(&self.project_root, self.channel))
-    }
-
     fn arm_poll(&self) {
         if self.needs_poll() {
-            let _ = host::schedule(&self.timer_id(), POLL_MS);
+            let _ = host::schedule(&poll_timer_id(&self.project_root), POLL_MS);
         }
     }
 
@@ -343,7 +320,7 @@ impl SessionState {
         let Some(config) = self.config.clone() else { return };
         let key = config_key(&self.project_root);
         if let Err(error) = host::storage::set(&key, &serde_json::to_string(&config).unwrap_or_default()) {
-            post_error_both(
+            post_error(
                 "config.save",
                 &format!("Cannot save the configuration ({error}). Grant 'storage' to OpenIDEA Embedded in Settings > Plugins."),
             );
@@ -412,10 +389,12 @@ impl SessionState {
             self.active_job = None;
             self.serial_session = None;
             self.chain_flash_after_build = false;
+            self.debug_state = "exited".into();
             for job in self.jobs.values_mut() {
                 job.running = false;
             }
-            post_both(&json!({ "type": "agent", "running": false, "message": reason }));
+            post(&json!({ "type": "agent", "running": false, "message": reason }));
+            post(&json!({ "type": "debugState", "state": "exited" }));
         }
         self.arm_poll();
     }
@@ -427,7 +406,7 @@ impl SessionState {
         if let Some(method) = value.get("method").and_then(Value::as_str) {
             let params = &value["params"];
             match method {
-                "job.output" => post_wb(&json!({
+                "job.output" => post(&json!({
                     "type": "log",
                     "jobId": params["jobId"],
                     "stream": params["stream"],
@@ -444,16 +423,53 @@ impl SessionState {
                     if !clean.is_empty() {
                         let _ = host::output_append(OUTPUT_CHANNEL, &clean);
                     }
-                    // The serial window receives the raw text so it can colour it.
-                    post_serial(&json!({ "type": "serial", "text": text }));
+                    // The page receives the raw text so it can colour it.
+                    post(&json!({ "type": "serial", "text": text }));
                 }
                 "serial.closed" => {
                     self.serial_session = None;
-                    post_serial(&json!({
+                    post(&json!({
                         "type": "serialStatus",
                         "connected": false,
                         "error": params["reason"].as_str().unwrap_or("serial port closed"),
                     }));
+                }
+                "debug.state" => {
+                    let state = params["state"].as_str().unwrap_or("idle").to_string();
+                    self.debug_state = state.clone();
+                    post(&json!({ "type": "debugState", "state": state, "sessionId": params.get("sessionId") }));
+                    if state == "running" || state == "starting" {
+                        self.arm_poll();
+                    }
+                }
+                "debug.stopped" => {
+                    self.debug_state = "stopped".into();
+                    self.debug_stop = params.clone();
+                    post(&json!({ "type": "debugStopped", "stop": params }));
+                }
+                "debug.stack" => {
+                    self.debug_frames = params["frames"].clone();
+                    post(&json!({ "type": "debugStack", "frames": params["frames"] }));
+                }
+                "debug.variables" => {
+                    self.debug_variables = params["variables"].clone();
+                    post(&json!({ "type": "debugVariables", "variables": params["variables"] }));
+                }
+                "debug.registers" => {
+                    self.debug_registers = params["registers"].clone();
+                    post(&json!({ "type": "debugRegisters", "registers": params["registers"] }));
+                }
+                "debug.breakpoints" => {
+                    self.debug_breakpoints = params["breakpoints"].clone();
+                    post(&json!({ "type": "debugBreakpoints", "breakpoints": params["breakpoints"] }));
+                }
+                "debug.console" => {
+                    let text = params["text"].as_str().unwrap_or("");
+                    push_capped(&mut self.debug_console, text, DEBUG_CONSOLE_CAP);
+                    post(&json!({ "type": "debugConsole", "text": text }));
+                }
+                "debug.error" => {
+                    post(&json!({ "type": "debugError", "msg": params["msg"].as_str().unwrap_or("Debugger error") }));
                 }
                 _ => {}
             }
@@ -472,26 +488,26 @@ impl SessionState {
             Pending::Inspect => self.on_inspect(result),
             Pending::ProbeList => {
                 self.probe = Some(result.clone());
-                post_wb(&json!({ "type": "probe", "probe": result }));
+                post(&json!({ "type": "probe", "probe": result }));
             }
             Pending::GlobElf => {
                 self.elf = Some(result.clone());
-                post_wb(&json!({ "type": "elf", "elf": result }));
+                post(&json!({ "type": "elf", "elf": result }));
             }
             Pending::SerialList => {
                 let ports = result["ports"].clone();
                 self.ports = ports.clone();
                 self.ports_error = None;
-                post_serial(&json!({ "type": "ports", "ports": ports, "error": Value::Null }));
+                post(&json!({ "type": "ports", "ports": ports, "error": Value::Null }));
             }
             Pending::SerialOpen { port, baud } => {
                 self.serial_session = result["sessionId"].as_u64();
                 self.serial_port = Some((port.clone(), baud));
-                post_serial(&json!({ "type": "serialStatus", "connected": true, "port": port, "baud": baud }));
+                post(&json!({ "type": "serialStatus", "connected": true, "port": port, "baud": baud }));
             }
             Pending::SerialClose => {
                 self.serial_session = None;
-                post_serial(&json!({ "type": "serialStatus", "connected": false }));
+                post(&json!({ "type": "serialStatus", "connected": false }));
             }
             Pending::SerialWrite => {}
             Pending::StartJob { kind, label, chain_flash } => {
@@ -499,7 +515,7 @@ impl SessionState {
                     self.jobs.insert(job_id, JobState { kind: kind.clone(), label: label.clone(), running: true });
                     self.active_job = Some(job_id);
                     self.chain_flash_after_build = chain_flash;
-                    post_wb(&json!({
+                    post(&json!({
                         "type": "job",
                         "status": "running",
                         "jobId": job_id,
@@ -509,24 +525,34 @@ impl SessionState {
                 }
             }
             Pending::CancelJob => {}
+            Pending::DebugStart => {
+                post(&json!({ "type": "debugSession", "active": true, "result": result }));
+            }
+            Pending::DebugCommand => {}
         }
     }
 
     fn on_agent_failure(&mut self, pending: Pending, message: &str) {
         match pending {
-            Pending::Inspect => post_error(WORKBENCH_VIEW, "project.inspect", message),
-            Pending::ProbeList => post_wb(&json!({
+            Pending::Inspect => post_error("project.inspect", message),
+            Pending::ProbeList => post(&json!({
                 "type": "probe",
                 "probe": { "available": false, "raw": "", "error": message },
             })),
-            Pending::GlobElf => post_wb(&json!({ "type": "elf", "elf": { "matches": [], "error": message } })),
-            Pending::SerialList => post_serial(&json!({ "type": "ports", "ports": [], "error": message })),
-            Pending::SerialOpen { .. } => post_serial(&json!({
+            Pending::GlobElf => post(&json!({ "type": "elf", "elf": { "matches": [], "error": message } })),
+            Pending::SerialList => post(&json!({ "type": "ports", "ports": [], "error": message })),
+            Pending::SerialOpen { .. } => post(&json!({
                 "type": "serialStatus", "connected": false, "error": message,
             })),
-            Pending::SerialClose | Pending::SerialWrite => post_error(SERIAL_VIEW, "serial", message),
-            Pending::StartJob { .. } => post_error(WORKBENCH_VIEW, "job.start", message),
-            Pending::CancelJob => post_error(WORKBENCH_VIEW, "job.cancel", message),
+            Pending::SerialClose | Pending::SerialWrite => post_error("serial", message),
+            Pending::StartJob { .. } => post_error("job.start", message),
+            Pending::CancelJob => post_error("job.cancel", message),
+            Pending::DebugStart => {
+                self.debug_state = "idle".into();
+                post(&json!({ "type": "debugState", "state": "idle" }));
+                post_error("debug.start", message);
+            }
+            Pending::DebugCommand => post_error("debug", message),
         }
     }
 
@@ -535,35 +561,32 @@ impl SessionState {
         let first_load = !self.config_loaded;
         if first_load {
             let stored_raw = host::storage::get(&config_key(&self.project_root)).ok().flatten();
-            let raw_has_menuconfig = stored_raw
-                .as_deref()
-                .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                .map(|value| value.get("menuconfig_cmd").is_some())
-                .unwrap_or(false);
+            let stored_value = stored_raw.as_deref().and_then(|text| serde_json::from_str::<Value>(text).ok());
             let stored = self.load_stored_config();
             let fresh = stored.is_none();
-            let mut config = match stored {
-                Some(config) => sanitize(config),
+            // `apply_detected` fills only empty/untouched fields, so stored user edits
+            // survive while newly added settings (debug backend/device, serial pane
+            // position, menuconfig...) get their detected defaults once.
+            let config = match stored {
+                Some(config) => sanitize(apply_detected(sanitize(config), &result, self.has_kconfig)),
                 None => sanitize(apply_detected(ProjectConfig::default(), &result, self.has_kconfig)),
             };
-            // Configurations saved before `menuconfig_cmd` existed get the detected
-            // default once, without touching anything else the user edited.
-            let migrated = !fresh && !raw_has_menuconfig && config.menuconfig_cmd.is_empty() && self.has_kconfig;
-            if migrated {
-                config = sanitize(apply_detected(config, &result, true));
-            }
+            let changed = stored_value
+                .as_ref()
+                .map(|old| serde_json::to_value(&config).ok().as_ref() != Some(old))
+                .unwrap_or(true);
             self.config = Some(config.clone());
             self.config_loaded = true;
-            if fresh || migrated {
+            if fresh || changed {
                 self.save_config();
             }
-            post_both(&json!({ "type": "config", "config": config }));
-            post_wb(&json!({ "type": "detected", "detected": result }));
+            post(&json!({ "type": "config", "config": config }));
+            post(&json!({ "type": "detected", "detected": result }));
             if let Err(error) = self.request_elf() {
-                post_error(WORKBENCH_VIEW, "file.glob", &error);
+                post_error("file.glob", &error);
             }
             if let Err(error) = self.request_serial_list() {
-                post_error(SERIAL_VIEW, "serial.refresh", &error);
+                post_error("serial.refresh", &error);
             }
             if let Some(kind) = self.queued_job.take() {
                 self.start_job(&kind);
@@ -579,12 +602,12 @@ impl SessionState {
             let filled = sanitize(apply_detected(config, &result, self.has_kconfig));
             self.config = Some(filled.clone());
             changed = true;
-            post_both(&json!({ "type": "config", "config": filled }));
+            post(&json!({ "type": "config", "config": filled }));
         }
         if changed {
             self.save_config();
         }
-        post_wb(&json!({ "type": "detected", "detected": result }));
+        post(&json!({ "type": "detected", "detected": result }));
     }
 
     fn on_job_exit(&mut self, params: &Value) {
@@ -600,7 +623,7 @@ impl SessionState {
         if self.active_job == job_id {
             self.active_job = None;
         }
-        post_wb(&json!({
+        post(&json!({
             "type": "job",
             "status": "exit",
             "jobId": job_id,
@@ -611,7 +634,7 @@ impl SessionState {
         }));
         if success {
             if let Err(error) = self.request_elf() {
-                post_error(WORKBENCH_VIEW, "file.glob", &error);
+                post_error("file.glob", &error);
             }
             if chain {
                 self.start_job("flash");
@@ -619,13 +642,13 @@ impl SessionState {
         }
     }
 
-    // ----- workbench view ------------------------------------------------------
+    // ----- workbench view (everything lives in this one page) -------------------
 
     fn handle_workbench(&mut self, text: &str, ctx: &Invocation) {
         let message: Value = match serde_json::from_str(text) {
             Ok(value) => value,
             Err(error) => {
-                post_error(WORKBENCH_VIEW, "parse", &format!("Malformed message: {error}"));
+                post_error("parse", &format!("Malformed message: {error}"));
                 return;
             }
         };
@@ -641,16 +664,25 @@ impl SessionState {
                 | "build.clean"
                 | "build.flash"
                 | "build.buildFlash"
+                | "debug.start"
+                | "debug.continue"
+                | "debug.halt"
+                | "debug.step_over"
+                | "debug.step_into"
+                | "debug.step_out"
+                | "debug.reset"
         );
         if !self.config_loaded && op != "init" {
             if let Err(error) = self.request_inspect() {
-                post_error(WORKBENCH_VIEW, "project.inspect", &error);
+                post_error("project.inspect", &error);
                 return;
             }
             if needs_config {
                 if let Some(kind) = op.strip_prefix("build.") {
                     self.queued_job = Some(kind.to_owned());
-                    post_wb(&json!({ "type": "notice", "message": "正在加载工程配置，稍后自动开始…" }));
+                    post(&json!({ "type": "notice", "message": "正在加载工程配置，稍后自动开始…" }));
+                } else {
+                    post(&json!({ "type": "notice", "message": "正在加载工程配置，请稍候再试…" }));
                 }
                 return;
             }
@@ -659,14 +691,14 @@ impl SessionState {
             "init" => self.wb_init(),
             "project.redetect" => {
                 if let Err(error) = self.request_inspect() {
-                    post_error(WORKBENCH_VIEW, "project.redetect", &error);
+                    post_error("project.redetect", &error);
                 }
             }
             "toolchain.detect" => match call_agent("toolchain.detect", ctx) {
                 Ok(result) => {
-                    post_wb(&json!({ "type": "toolchain", "ok": true, "result": result }));
+                    post(&json!({ "type": "toolchain", "ok": true, "result": result }));
                 }
-                Err(error) => post_wb(&json!({ "type": "toolchain", "ok": false, "error": error })),
+                Err(error) => post(&json!({ "type": "toolchain", "ok": false, "error": error })),
             },
             "config.save" => self.op_config_save(&message),
             "config.setDefault" => self.op_set_default(&message),
@@ -678,74 +710,15 @@ impl SessionState {
             "build.flash" => self.start_job("flash"),
             "build.buildFlash" => self.start_job("build_flash"),
             "job.cancel" => self.op_cancel_job(),
-            "open.serial" => {
-                if let Err(error) = host::reveal_view(SERIAL_VIEW) {
-                    post_error(WORKBENCH_VIEW, "open.serial", &error.to_string());
-                }
-            }
             "probe.refresh" => {
                 if let Err(error) = self.request_probe() {
-                    post_error(WORKBENCH_VIEW, "probe.refresh", &error);
+                    post_error("probe.refresh", &error);
                 }
             }
-            other => post_error(WORKBENCH_VIEW, other, &format!("Unsupported operation: {other}")),
-        }
-    }
-
-    fn wb_init(&mut self) {
-        if self.config_loaded {
-            self.send_wb_snapshot();
-        }
-        if let Err(error) = self.request_inspect() {
-            post_error(WORKBENCH_VIEW, "project.inspect", &error);
-        }
-    }
-
-    fn send_wb_snapshot(&self) {
-        if let Some(config) = &self.config {
-            post_wb(&json!({ "type": "config", "config": config }));
-        }
-        if let Some(detected) = &self.detected {
-            post_wb(&json!({ "type": "detected", "detected": detected }));
-        }
-        if let Some(probe) = &self.probe {
-            post_wb(&json!({ "type": "probe", "probe": probe }));
-        }
-        if let Some(elf) = &self.elf {
-            post_wb(&json!({ "type": "elf", "elf": elf }));
-        }
-        let jobs: Vec<Value> = self
-            .jobs
-            .iter()
-            .map(|(id, job)| json!({ "jobId": id, "kind": job.kind, "label": job.label, "running": job.running }))
-            .collect();
-        post_wb(&json!({ "type": "jobs", "jobs": jobs, "active": self.active_job }));
-    }
-
-    // ----- serial view -----------------------------------------------------------
-
-    fn handle_serial(&mut self, text: &str, ctx: &Invocation) {
-        let message: Value = match serde_json::from_str(text) {
-            Ok(value) => value,
-            Err(error) => {
-                post_error(SERIAL_VIEW, "parse", &format!("Malformed message: {error}"));
-                return;
-            }
-        };
-        let op = message.get("op").and_then(Value::as_str).unwrap_or("").to_owned();
-        // Same lazy loading as the workbench: do not depend on a fresh `init`.
-        if !self.config_loaded && op != "init" {
-            if let Err(error) = self.request_inspect() {
-                post_error(SERIAL_VIEW, "project.inspect", &error);
-                return;
-            }
-        }
-        match op.as_str() {
-            "init" => self.serial_init(),
-            "config.save" => self.op_config_save(&message),
+            // ----- serial -----------------------------------------------------
             "serial.refresh" => {
                 if let Err(error) = self.request_serial_list() {
-                    post_error(SERIAL_VIEW, "serial.refresh", &error);
+                    post_error("serial.refresh", &error);
                 }
             }
             "serial.connect" => self.op_serial_connect(&message),
@@ -755,54 +728,104 @@ impl SessionState {
             "serial.saveLog" => self.op_save_log(),
             "serial.revealOutput" => {
                 if let Err(error) = host::output_reveal(OUTPUT_CHANNEL) {
-                    post_error(SERIAL_VIEW, "serial.revealOutput", &error.to_string());
+                    post_error("serial.revealOutput", &error.to_string());
                 }
             }
             "serial.clearOutput" => {
                 let _ = host::output_clear(OUTPUT_CHANNEL);
             }
-            other => post_error(SERIAL_VIEW, other, &format!("Unsupported operation: {other}")),
-        }
-    }
-
-    fn serial_init(&mut self) {
-        if self.config_loaded {
-            self.send_serial_snapshot();
-            if let Err(error) = self.request_serial_list() {
-                post_error(SERIAL_VIEW, "serial.refresh", &error);
+            // ----- debugger ---------------------------------------------------
+            "debug.start" => self.start_debug(),
+            "debug.continue" => self.debug_command("debug.continue", json!({}), "debug.continue"),
+            "debug.halt" => self.debug_command("debug.halt", json!({}), "debug.halt"),
+            "debug.step_over" => self.debug_command("debug.step_over", json!({}), "debug.step_over"),
+            "debug.step_into" => self.debug_command("debug.step_into", json!({}), "debug.step_into"),
+            "debug.step_out" => self.debug_command("debug.step_out", json!({}), "debug.step_out"),
+            "debug.reset" => self.debug_command("debug.reset", json!({}), "debug.reset"),
+            "debug.stop" => self.debug_command("debug.stop", json!({}), "debug.stop"),
+            "debug.refresh" => self.debug_command("debug.refresh", json!({}), "debug.refresh"),
+            "debug.break_list" => self.debug_command("debug.break_list", json!({}), "debug.break_list"),
+            "debug.break_add" => {
+                let location = message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if location.is_empty() {
+                    post_error("debug.break_add", "Enter a location such as src/main.c:42 or main");
+                } else {
+                    self.debug_command("debug.break_insert", json!({ "location": location }), "debug.break_add");
+                }
             }
-        } else if let Err(error) = self.request_inspect() {
-            post_error(SERIAL_VIEW, "project.inspect", &error);
+            "debug.break_remove" => {
+                let number = message.get("number").cloned().unwrap_or(Value::Null);
+                if number.is_null() {
+                    post_error("debug.break_remove", "Missing breakpoint number");
+                } else {
+                    self.debug_command("debug.break_delete", json!({ "number": number }), "debug.break_remove");
+                }
+            }
+            other => post_error(other, &format!("Unsupported operation: {other}")),
         }
     }
 
-    fn send_serial_snapshot(&self) {
-        if let Some(config) = &self.config {
-            post_serial(&json!({ "type": "config", "config": config }));
+    fn wb_init(&mut self) {
+        if self.config_loaded {
+            self.send_wb_snapshot();
         }
-        post_serial(&json!({ "type": "ports", "ports": &self.ports, "error": &self.ports_error }));
-        post_serial(&json!({ "type": "serialLog", "text": tail_chars(&self.serial_log, SNAPSHOT_LOG_CAP) }));
+        if let Err(error) = self.request_inspect() {
+            post_error("project.inspect", &error);
+        }
+    }
+
+    fn send_wb_snapshot(&self) {
+        if let Some(config) = &self.config {
+            post(&json!({ "type": "config", "config": config }));
+        }
+        if let Some(detected) = &self.detected {
+            post(&json!({ "type": "detected", "detected": detected }));
+        }
+        if let Some(probe) = &self.probe {
+            post(&json!({ "type": "probe", "probe": probe }));
+        }
+        if let Some(elf) = &self.elf {
+            post(&json!({ "type": "elf", "elf": elf }));
+        }
+        let jobs: Vec<Value> = self
+            .jobs
+            .iter()
+            .map(|(id, job)| json!({ "jobId": id, "kind": job.kind, "label": job.label, "running": job.running }))
+            .collect();
+        post(&json!({ "type": "jobs", "jobs": jobs, "active": self.active_job }));
+        post(&json!({ "type": "ports", "ports": &self.ports, "error": &self.ports_error }));
+        post(&json!({ "type": "serialLog", "text": tail_chars(&self.serial_log, SNAPSHOT_LOG_CAP) }));
         let (port, baud) = match &self.serial_port {
             Some((port, baud)) => (Some(port.clone()), Some(*baud)),
             None => (None, None),
         };
-        post_serial(&json!({
+        post(&json!({
             "type": "serialStatus",
             "connected": self.serial_session.is_some(),
             "port": port,
             "baud": baud,
         }));
+        post(&json!({
+            "type": "debugSnapshot",
+            "state": if self.debug_state.is_empty() { "idle" } else { self.debug_state.as_str() },
+            "stop": self.debug_stop,
+            "frames": self.debug_frames,
+            "variables": self.debug_variables,
+            "registers": self.debug_registers,
+            "breakpoints": self.debug_breakpoints,
+            "console": tail_chars(&self.debug_console, DEBUG_CONSOLE_CAP),
+        }));
     }
 
-    // ----- shared config operations -----------------------------------------------
+    // ----- config ops --------------------------------------------------------------
 
     fn op_config_save(&mut self, message: &Value) {
         let Some(payload) = message.get("config") else {
-            post_error_both("config.save", "Missing configuration payload");
+            post_error("config.save", "Missing configuration payload");
             return;
         };
         let Ok(parsed) = serde_json::from_value::<ProjectConfig>(payload.clone()) else {
-            post_error_both("config.save", "Invalid configuration");
+            post_error("config.save", "Invalid configuration");
             return;
         };
         let config = sanitize(parsed);
@@ -814,39 +837,52 @@ impl SessionState {
             .unwrap_or(true);
         self.config = Some(config.clone());
         self.save_config();
-        post_both(&json!({ "type": "config", "config": config }));
+        post(&json!({ "type": "config", "config": config }));
         if (preset_changed || pattern_changed)
             && let Err(error) = self.request_elf()
         {
-            post_error(WORKBENCH_VIEW, "file.glob", &error);
+            post_error("file.glob", &error);
         }
     }
 
     fn op_set_default(&mut self, message: &Value) {
         let preset = message.get("preset").and_then(Value::as_str).unwrap_or("").trim().to_owned();
         if preset.is_empty() {
-            post_error(WORKBENCH_VIEW, "config.setDefault", "No preset selected");
+            post_error("config.setDefault", "No preset selected");
             return;
         }
         let Some(mut config) = self.config.clone() else {
-            post_error(WORKBENCH_VIEW, "config.setDefault", "Configuration is not loaded yet");
+            post_error("config.setDefault", "Configuration is not loaded yet");
             return;
         };
         config.default_preset = preset;
         self.config = Some(config.clone());
         self.save_config();
-        post_both(&json!({ "type": "config", "config": config }));
+        post(&json!({ "type": "config", "config": config }));
     }
 
     // ----- build / flash jobs --------------------------------------------------------
 
+    fn run_or_queue_job(&mut self, kind: &str) {
+        if !self.config_loaded {
+            if let Err(error) = self.request_inspect() {
+                post_error("project.inspect", &error);
+                return;
+            }
+            self.queued_job = Some(kind.to_owned());
+            post(&json!({ "type": "notice", "message": "正在加载工程配置，稍后自动开始…" }));
+            return;
+        }
+        self.start_job(kind);
+    }
+
     fn start_job(&mut self, kind: &str) {
         if self.active_job.is_some() {
-            post_error(WORKBENCH_VIEW, kind, "A task is already running. Wait for it to finish or cancel it.");
+            post_error(kind, "A task is already running. Wait for it to finish or cancel it.");
             return;
         }
         let Some(config) = self.config.clone() else {
-            post_error(WORKBENCH_VIEW, kind, "Configuration is not loaded yet");
+            post_error(kind, "Configuration is not loaded yet");
             return;
         };
         let (template, label, chain_flash, job_kind) = match kind {
@@ -858,7 +894,7 @@ impl SessionState {
             "flash" => (&config.flash_cmd, "Flash", false, "flash"),
             "build_flash" => (&config.build_cmd, "Build", true, "build"),
             _ => {
-                post_error(WORKBENCH_VIEW, kind, "Unknown task");
+                post_error(kind, "Unknown task");
                 return;
             }
         };
@@ -867,25 +903,111 @@ impl SessionState {
         let (program, args) = match build_command(template, &vars) {
             Ok(command) => command,
             Err(error) => {
-                post_error(WORKBENCH_VIEW, kind, &error);
+                post_error(kind, &error);
                 return;
             }
         };
         let pending = Pending::StartJob { kind: job_kind.to_owned(), label: label.to_owned(), chain_flash };
         let params = json!({ "kind": job_kind, "label": label, "program": program, "args": args });
         match self.agent_request("job.start", params, pending) {
-            Ok(()) => post_wb(&json!({ "type": "starting", "kind": job_kind, "label": label })),
-            Err(error) => post_error(WORKBENCH_VIEW, kind, &error),
+            Ok(()) => post(&json!({ "type": "starting", "kind": job_kind, "label": label })),
+            Err(error) => post_error(kind, &error),
         }
     }
 
     fn op_cancel_job(&mut self) {
         let Some(job_id) = self.active_job else {
-            post_wb(&json!({ "type": "notice", "message": "No task is running." }));
+            post(&json!({ "type": "notice", "message": "No task is running." }));
             return;
         };
         if let Err(error) = self.agent_request("job.cancel", json!({ "jobId": job_id }), Pending::CancelJob) {
-            post_error(WORKBENCH_VIEW, "job.cancel", &error);
+            post_error("job.cancel", &error);
+        }
+    }
+
+    // ----- debugger --------------------------------------------------------------------
+
+    fn debug_elf(&self, config: &ProjectConfig) -> Result<String, String> {
+        if let Some(path) = self
+            .elf
+            .as_ref()
+            .and_then(|elf| elf["matches"].as_array())
+            .and_then(|matches| matches.first())
+            .and_then(|first| first["path"].as_str())
+            .filter(|path| !path.is_empty())
+        {
+            return Ok(path.to_owned());
+        }
+        let pattern = elf_pattern_of(config);
+        if pattern.contains('*') || pattern.contains('?') {
+            Err(format!("ELF not found for `{pattern}`. Build first or fix the ELF pattern in the configuration."))
+        } else {
+            Ok(pattern)
+        }
+    }
+
+    fn start_debug(&mut self) {
+        let Some(config) = self.config.clone() else {
+            post_error("debug.start", "Configuration is not loaded yet");
+            return;
+        };
+        let elf = match self.debug_elf(&config) {
+            Ok(elf) => elf,
+            Err(error) => {
+                post_error("debug.start", &error);
+                return;
+            }
+        };
+        let mut params = json!({
+            "backend": config.debug_backend,
+            "elf": elf,
+            "protocol": config.debug_protocol,
+            "speed": config.debug_speed,
+            "gdb_path": config.gdb_path,
+            "load": config.debug_load,
+            "reset_halt": config.debug_reset_halt,
+            "continue": false,
+        });
+        if config.debug_port != 0 {
+            params["port"] = json!(config.debug_port);
+        }
+        if config.debug_backend == "probe-rs" {
+            params["chip"] = json!(config.probe_rs_chip);
+            params["chip_yaml"] = json!(config.probe_rs_chip_yaml);
+            params["probe_rs"] = json!(config.probe_rs_program);
+        } else {
+            params["device"] = json!(config.jlink_device);
+            params["jlink_gdbserver"] = json!(config.jlink_gdbserver);
+        }
+        self.debug_state = "starting".into();
+        self.debug_stop = Value::Null;
+        post(&json!({ "type": "debugState", "state": "starting" }));
+        if let Err(error) = self.agent_request("debug.start", params, Pending::DebugStart) {
+            self.debug_state = "idle".into();
+            post(&json!({ "type": "debugState", "state": "idle" }));
+            post_error("debug.start", &error);
+        }
+    }
+
+    fn debug_command(&mut self, method: &str, params: Value, label: &str) {
+        if let Err(error) = self.agent_request(method, params, Pending::DebugCommand) {
+            post_error(label, &error);
+        }
+    }
+
+    /// Toolbar button: start a debug session, or continue when one is stopped.
+    fn debug_continue_or_start(&mut self) {
+        if self.config.is_none() || !self.config_loaded {
+            if let Err(error) = self.request_inspect() {
+                post_error("project.inspect", &error);
+            }
+            post(&json!({ "type": "notice", "message": "正在加载工程配置，请稍候再点 Debug…" }));
+            return;
+        }
+        match self.debug_state.as_str() {
+            "halted" | "stopped" => self.debug_command("debug.continue", json!({}), "debug.continue"),
+            "running" | "starting" => {}
+            _ => self.start_debug(),
         }
     }
 
@@ -893,13 +1015,13 @@ impl SessionState {
 
     fn op_serial_connect(&mut self, message: &Value) {
         if self.serial_session.is_some() {
-            post_serial(&json!({
+            post(&json!({
                 "type": "serialStatus", "connected": true, "error": "Already connected; disconnect first.",
             }));
             return;
         }
         let Some(mut config) = self.config.clone() else {
-            post_error(SERIAL_VIEW, "serial.connect", "Configuration is not loaded yet");
+            post_error("serial.connect", "Configuration is not loaded yet");
             return;
         };
         let port = message
@@ -914,7 +1036,7 @@ impl SessionState {
             .map(|b| b as u32)
             .unwrap_or(config.serial_baud);
         if port.is_empty() {
-            post_serial(&json!({
+            post(&json!({
                 "type": "serialStatus", "connected": false, "error": "Select a serial port first.",
             }));
             return;
@@ -924,30 +1046,30 @@ impl SessionState {
         let config = sanitize(config);
         self.config = Some(config.clone());
         self.save_config();
-        post_both(&json!({ "type": "config", "config": config }));
+        post(&json!({ "type": "config", "config": config }));
         let pending = Pending::SerialOpen { port: port.clone(), baud: config.serial_baud };
         if let Err(error) =
             self.agent_request("serial.open", json!({ "port": port, "baud": config.serial_baud }), pending)
         {
-            post_error(SERIAL_VIEW, "serial.connect", &error);
+            post_error("serial.connect", &error);
         }
     }
 
     fn op_serial_disconnect(&mut self) {
         let Some(session_id) = self.serial_session else {
-            post_serial(&json!({ "type": "serialStatus", "connected": false }));
+            post(&json!({ "type": "serialStatus", "connected": false }));
             return;
         };
         if let Err(error) =
             self.agent_request("serial.close", json!({ "sessionId": session_id }), Pending::SerialClose)
         {
-            post_error(SERIAL_VIEW, "serial.disconnect", &error);
+            post_error("serial.disconnect", &error);
         }
     }
 
     fn op_serial_send(&mut self, message: &Value) {
         let Some(session_id) = self.serial_session else {
-            post_serial(&json!({
+            post(&json!({
                 "type": "serialStatus", "connected": false, "error": "Not connected to a serial port.",
             }));
             return;
@@ -960,22 +1082,22 @@ impl SessionState {
             json!({ "sessionId": session_id, "text": payload }),
             Pending::SerialWrite,
         ) {
-            post_error(SERIAL_VIEW, "serial.send", &error);
+            post_error("serial.send", &error);
         }
     }
 
     fn op_save_log(&mut self) {
         let Ok(dir) = host::fs::plugin_dir() else {
-            post_error(SERIAL_VIEW, "serial.saveLog", "The plugin data directory is unavailable");
+            post_error("serial.saveLog", "The plugin data directory is unavailable");
             return;
         };
         let path = format!("{}/embedded-serial.log", dir.trim_end_matches(['/', '\\']));
         match host::fs::write_file(&path, &strip_ansi(&self.serial_log)) {
             Ok(()) => {
                 let _ = host::open_editor(&path, None);
-                post_serial(&json!({ "type": "notice", "message": format!("Serial log saved: {path}") }));
+                post(&json!({ "type": "notice", "message": format!("Serial log saved: {path}") }));
             }
-            Err(error) => post_error(SERIAL_VIEW, "serial.saveLog", &format!("Cannot save serial log: {error}")),
+            Err(error) => post_error("serial.saveLog", &format!("Cannot save serial log: {error}")),
         }
     }
 }
@@ -983,7 +1105,7 @@ impl SessionState {
 impl EmbeddedPlugin {
     /// Resolves the invoking window's project and makes sure its session (and
     /// persistent Agent child, running in that project root) exists.
-    fn ensure_session(&mut self, ctx: &Invocation, channel: Channel) -> Result<String, String> {
+    fn ensure_session(&mut self, ctx: &Invocation) -> Result<String, String> {
         let grant_hint = "Grant 'project.read' to OpenIDEA Embedded in Settings > Plugins.";
         let (project, root) = match ctx.project() {
             Some(project) => {
@@ -1011,16 +1133,13 @@ impl EmbeddedPlugin {
             }
         };
         self.last_root = Some(root.clone());
-        let key = session_key(&root, channel);
-        if !self.sessions.contains_key(&key) {
+        if !self.sessions.contains_key(&root) {
             // A Kconfig file at the project root suggests a menuconfig target.
             let has_kconfig = project.read_file("Kconfig").is_ok();
-            self.sessions.insert(
-                key.clone(),
-                SessionState { project_root: root.clone(), channel, has_kconfig, ..Default::default() },
-            );
+            self.sessions
+                .insert(root.clone(), SessionState { project_root: root.clone(), has_kconfig, ..Default::default() });
         }
-        let needs_agent = self.sessions.get(&key).map(|s| s.agent.is_none()).unwrap_or(true);
+        let needs_agent = self.sessions.get(&root).map(|s| s.agent.is_none()).unwrap_or(true);
         if needs_agent {
             let command = Command::new(AGENT_PROGRAM);
             let child = host::start(&command, Some(&project)).map_err(|error| {
@@ -1028,28 +1147,24 @@ impl EmbeddedPlugin {
                     "Cannot start {AGENT_PROGRAM}: {error}. Grant process:openidea-embedded-agent and pin the executable in Settings > Plugins."
                 )
             })?;
-            if let Some(session) = self.sessions.get_mut(&key) {
+            if let Some(session) = self.sessions.get_mut(&root) {
                 session.agent =
                     Some(AgentSession { child, buf: String::new(), next_id: 0, pending: HashMap::new() });
             }
-            if channel == Channel::Workbench {
-                post_wb(&json!({ "type": "agent", "running": true }));
-            }
+            post(&json!({ "type": "agent", "running": true }));
         }
-        Ok(key)
+        Ok(root)
     }
 
-    /// Copies a configuration saved by one tool window to the sibling session of
-    /// the same project, so the two never overwrite each other's settings.
-    fn sync_sibling_config(&mut self, key: &str) {
-        let Some(source) = self.sessions.get(key) else { return };
-        let Some(config) = source.config.clone() else { return };
-        let other_key = match source.channel {
-            Channel::Workbench => session_key(&source.project_root, Channel::Serial),
-            Channel::Serial => session_key(&source.project_root, Channel::Workbench),
-        };
-        if let Some(other) = self.sessions.get_mut(&other_key) {
-            other.config = Some(config);
+    fn command_action(&mut self, ctx: &Invocation, action: impl FnOnce(&mut SessionState)) {
+        let _ = host::reveal_view(WORKBENCH_VIEW);
+        match self.ensure_session(ctx) {
+            Ok(root) => {
+                if let Some(session) = self.sessions.get_mut(&root) {
+                    action(session);
+                }
+            }
+            Err(error) => post(&json!({ "type": "fatal", "message": error })),
         }
     }
 }
@@ -1076,28 +1191,60 @@ impl Plugin for EmbeddedPlugin {
                     Err(Error::Failed(error))
                 }
             },
+            "embedded.build" => {
+                self.command_action(ctx, |session| session.run_or_queue_job("build"));
+                Ok(None)
+            }
+            "embedded.buildFlash" => {
+                self.command_action(ctx, |session| session.run_or_queue_job("build_flash"));
+                Ok(None)
+            }
+            "embedded.flash" => {
+                self.command_action(ctx, |session| session.run_or_queue_job("flash"));
+                Ok(None)
+            }
+            "embedded.debug" => {
+                self.command_action(ctx, |session| session.debug_continue_or_start());
+                Ok(None)
+            }
+            "embedded.debug.continue" => {
+                self.command_action(ctx, |session| session.debug_command("debug.continue", json!({}), "debug.continue"));
+                Ok(None)
+            }
+            "embedded.debug.halt" => {
+                self.command_action(ctx, |session| session.debug_command("debug.halt", json!({}), "debug.halt"));
+                Ok(None)
+            }
+            "embedded.debug.reset" => {
+                self.command_action(ctx, |session| session.debug_command("debug.reset", json!({}), "debug.reset"));
+                Ok(None)
+            }
+            "embedded.debug.stop" => {
+                self.command_action(ctx, |session| session.debug_command("debug.stop", json!({}), "debug.stop"));
+                Ok(None)
+            }
             _ => Err(Error::NotFound(format!("command {id}"))),
         }
     }
 
     fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
-        let mut keys: Vec<String> = Vec::new();
+        let mut roots: Vec<String> = Vec::new();
         for event in events {
             if let Event::Timer(id) = event {
                 let matching = self
                     .sessions
                     .iter()
-                    .find(|(_, session)| session.timer_id() == *id)
-                    .map(|(key, _)| key.clone());
-                if let Some(key) = matching
-                    && !keys.contains(&key)
+                    .find(|(root, _)| poll_timer_id(root) == *id)
+                    .map(|(root, _)| root.clone());
+                if let Some(root) = matching
+                    && !roots.contains(&root)
                 {
-                    keys.push(key);
+                    roots.push(root);
                 }
             }
         }
-        for key in keys {
-            if let Some(session) = self.sessions.get_mut(&key) {
+        for root in roots {
+            if let Some(session) = self.sessions.get_mut(&root) {
                 session.poll_agent();
             }
         }
@@ -1111,39 +1258,33 @@ impl Views for EmbeddedPlugin {
         _viewport: Option<Viewport>,
         _ctx: &Invocation,
     ) -> Result<View, Error> {
-        // Both views are declared with `web = ...`; this is only a fallback for hosts
+        // The view is declared with `web = ...`; this is only a fallback for hosts
         // that render natively.
-        let text = match view {
-            WORKBENCH_VIEW => "OpenIDEA Embedded: build, flash and project configuration live in this web view.",
-            SERIAL_VIEW => "OpenIDEA Embedded: serial terminal lives in this web view.",
-            _ => "Unknown Embedded view",
+        let text = if view == WORKBENCH_VIEW {
+            "OpenIDEA Embedded: build, flash, debug, serial and project configuration live in this web view."
+        } else {
+            "Unknown Embedded view"
         };
         Ok(View::new(Body::Message(text.into())))
     }
 
     fn handle(&mut self, view: &str, event: ViewEvent, ctx: &Invocation) -> Result<(), Error> {
-        if view != WORKBENCH_VIEW && view != SERIAL_VIEW {
+        if view != WORKBENCH_VIEW {
             return Ok(());
         }
         let ViewEvent::Message(text) = event else {
             return Ok(());
         };
-        let channel = if view == WORKBENCH_VIEW { Channel::Workbench } else { Channel::Serial };
-        let key = match self.ensure_session(ctx, channel) {
-            Ok(key) => key,
+        let root = match self.ensure_session(ctx) {
+            Ok(root) => root,
             Err(error) => {
-                post_to(view, &json!({ "type": "fatal", "message": error }));
+                post(&json!({ "type": "fatal", "message": error }));
                 return Ok(());
             }
         };
-        if let Some(session) = self.sessions.get_mut(&key) {
-            if channel == Channel::Workbench {
-                session.handle_workbench(&text, ctx);
-            } else {
-                session.handle_serial(&text, ctx);
-            }
+        if let Some(session) = self.sessions.get_mut(&root) {
+            session.handle_workbench(&text, ctx);
         }
-        self.sync_sibling_config(&key);
         Ok(())
     }
 }
@@ -1169,16 +1310,16 @@ mod tests {
         host
     }
 
-    fn view_messages(host: &MockHost, view: &str) -> Vec<Value> {
+    fn view_messages(host: &MockHost) -> Vec<Value> {
         host.view_messages()
             .iter()
-            .filter(|(target, _)| target == view)
+            .filter(|(target, _)| target == WORKBENCH_VIEW)
             .map(|(_, text)| serde_json::from_str::<Value>(text).unwrap())
             .collect()
     }
 
     fn session_with_config(config: ProjectConfig) -> SessionState {
-        SessionState { project_root: "/project".into(), config: Some(config), ..Default::default() }
+        SessionState { project_root: "/project".into(), config: Some(config), config_loaded: true, ..Default::default() }
     }
 
     #[test]
@@ -1217,13 +1358,12 @@ mod tests {
         plugin
             .handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into()), &host.invocation())
             .unwrap();
-        let messages = view_messages(&host, WORKBENCH_VIEW);
+        let messages = view_messages(&host);
         let reply = messages.iter().find(|m| m["type"] == "toolchain").expect("toolchain reply");
         assert_eq!(reply["ok"], true);
         assert_eq!(reply["result"]["ready"], true);
         assert_eq!(host.process_runs().len(), 1);
         assert_eq!(host.process_runs()[0].program, AGENT_PROGRAM);
-        assert_eq!(plugin.sessions.len(), 1);
     }
 
     #[test]
@@ -1231,7 +1371,7 @@ mod tests {
         let host = MockHost::install().with_capabilities(&[]);
         let mut plugin = EmbeddedPlugin::default();
         plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"init"}"#.into()), &host.invocation()).unwrap();
-        let messages = view_messages(&host, WORKBENCH_VIEW);
+        let messages = view_messages(&host);
         let fatal = messages.iter().find(|m| m["type"] == "fatal").expect("fatal message");
         assert!(fatal["message"].as_str().unwrap().contains("project.read"), "{fatal}");
     }
@@ -1251,15 +1391,13 @@ mod tests {
         let host = host_with_agent(DETECT_REPLY);
         host.set_project_root(Some("G:/work/alpha"));
         let mut plugin = EmbeddedPlugin::default();
-        plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into()), &host.invocation()).unwrap();
+        plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"project.redetect"}"#.into()), &host.invocation()).unwrap();
         host.set_project_root(Some("G:/work/beta"));
-        plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into()), &host.invocation()).unwrap();
-        let alpha = session_key("G:/work/alpha", Channel::Workbench);
-        let beta = session_key("G:/work/beta", Channel::Workbench);
-        assert!(plugin.sessions.contains_key(&alpha));
-        assert!(plugin.sessions.contains_key(&beta));
-        assert!(plugin.sessions[&alpha].agent.is_some());
-        assert!(plugin.sessions[&beta].agent.is_some());
+        plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"project.redetect"}"#.into()), &host.invocation()).unwrap();
+        assert!(plugin.sessions.contains_key("G:/work/alpha"));
+        assert!(plugin.sessions.contains_key("G:/work/beta"));
+        assert!(plugin.sessions["G:/work/alpha"].agent.is_some());
+        assert!(plugin.sessions["G:/work/beta"].agent.is_some());
     }
 
     #[test]
@@ -1312,7 +1450,7 @@ mod tests {
         // Without an Agent session the chained flash reports an error instead of panicking.
         session.on_job_exit(&json!({"jobId": 3, "success": true, "cancelled": false, "code": 0}));
         assert!(!session.chain_flash_after_build);
-        let messages = view_messages(&host, WORKBENCH_VIEW);
+        let messages = view_messages(&host);
         assert!(messages.iter().any(|m| m["type"] == "job" && m["success"] == true), "{messages:?}");
         assert!(
             messages.iter().any(|m| m["type"] == "error" && m["op"] == "flash" && m["message"].as_str().unwrap().contains("Agent is not running")),
@@ -1323,7 +1461,7 @@ mod tests {
         let host = MockHost::install().with_capabilities(CAPS);
         session.chain_flash_after_build = true;
         session.on_job_exit(&json!({"jobId": 4, "success": false, "cancelled": false, "code": 2}));
-        let messages = view_messages(&host, WORKBENCH_VIEW);
+        let messages = view_messages(&host);
         assert!(!messages.iter().any(|m| m["type"] == "error" && m["op"] == "flash"), "{messages:?}");
     }
 
@@ -1336,7 +1474,7 @@ mod tests {
             ..Default::default()
         });
         session.start_job("menuconfig");
-        let messages = view_messages(&host, WORKBENCH_VIEW);
+        let messages = view_messages(&host);
         assert!(
             messages.iter().any(|m| m["type"] == "error" && m["op"] == "menuconfig" && m["message"].as_str().unwrap().contains("Agent is not running")),
             "{messages:?}"
@@ -1345,9 +1483,48 @@ mod tests {
         // An empty template fails cleanly instead of running something else.
         session.config.as_mut().unwrap().menuconfig_cmd = String::new();
         session.start_job("menuconfig");
-        let messages = view_messages(&host, WORKBENCH_VIEW);
+        let messages = view_messages(&host);
         assert!(
             messages.iter().any(|m| m["type"] == "error" && m["op"] == "menuconfig" && m["message"].as_str().unwrap().contains("Command is empty")),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn debugger_notifications_update_session_state_and_reach_the_page() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = SessionState { project_root: "/project".into(), ..Default::default() };
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.state","params":{"state":"stopped"}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.stopped","params":{"reason":"breakpoint-hit","func":"main","file":"main.c","line":42}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.stack","params":{"frames":[{"level":0,"func":"main","file":"main.c","line":42}]}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.variables","params":{"variables":[{"name":"count","value":"3"}]}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.breakpoints","params":{"breakpoints":[{"number":"1","func":"main","line":42}]}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.console","params":{"text":"hello\n"}}"#);
+        assert_eq!(session.debug_state, "stopped");
+        assert_eq!(session.debug_stop["line"], 42);
+        assert_eq!(session.debug_frames[0]["func"], "main");
+        assert_eq!(session.debug_variables[0]["name"], "count");
+        assert_eq!(session.debug_breakpoints[0]["number"], "1");
+        assert_eq!(session.debug_console, "hello\n");
+        let messages = view_messages(&host);
+        for kind in ["debugStopped", "debugStack", "debugVariables", "debugBreakpoints", "debugConsole"] {
+            assert!(messages.iter().any(|m| m["type"] == kind), "missing {kind}: {messages:?}");
+        }
+    }
+
+    #[test]
+    fn debug_start_without_elf_reports_a_clear_error() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            elf_pattern: "{build_dir}/*.elf".into(),
+            jlink_device: "CHIP-X".into(),
+            ..Default::default()
+        });
+        session.elf = Some(json!({"matches": []}));
+        session.start_debug();
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "error" && m["op"] == "debug.start" && m["message"].as_str().unwrap().contains("ELF not found")),
             "{messages:?}"
         );
     }

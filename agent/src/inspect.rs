@@ -17,7 +17,160 @@ pub fn project_inspect(root: &Path) -> Value {
         "activeProfile": active_profile,
         "enabledPresets": enabled_presets,
         "mcuTools": mcu_tools,
+        "debugHints": read_debug_hints(root),
     })
+}
+
+/// Best-effort debug defaults from the project's existing files (read-only):
+/// `.vscode/launch.json` (device/backend), `mcu-tools.toml` ([debug] backend),
+/// `chips/*/chip.cmake` + `chips/*/probe-rs/*.yaml` for probe-rs, and the
+/// common SEGGER J-Link installation directories.
+fn read_debug_hints(root: &Path) -> Value {
+    let mut backend: Option<String> = None;
+    let mut device: Option<String> = None;
+    let mut svd: Option<String> = None;
+    if let Ok(text) = std::fs::read_to_string(root.join(".vscode").join("launch.json")) {
+        if let Ok(parsed) = serde_json::from_str::<Value>(&strip_json_comments(&text)) {
+            if let Some(list) = parsed.get("configurations").and_then(Value::as_array) {
+                if let Some(cfg) = list.iter().find(|c| c.get("servertype").is_some() || c.get("device").is_some()) {
+                    let server = cfg.get("servertype").and_then(Value::as_str).unwrap_or("").to_lowercase();
+                    if server.contains("jlink") {
+                        backend = Some("jlink".into());
+                    } else if server.contains("probe") || server.contains("openocd") || server.contains("stlink") {
+                        backend = Some("probe-rs".into());
+                    }
+                    device = cfg.get("device").and_then(Value::as_str).filter(|d| !d.is_empty()).map(str::to_owned);
+                    svd = cfg.get("svdFile").and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned);
+                }
+            }
+        }
+    }
+
+    let mut mcu_backend: Option<String> = None;
+    if let Ok(text) = std::fs::read_to_string(root.join("mcu-tools.toml")) {
+        if let Ok(parsed) = text.parse::<toml::Value>() {
+            mcu_backend = parsed
+                .get("debug")
+                .and_then(|d| d.get("backend"))
+                .and_then(toml::Value::as_str)
+                .map(|b| if b.eq_ignore_ascii_case("probe-rs") { "probe-rs".to_string() } else { b.to_string() });
+        }
+    }
+    if backend.is_none() {
+        backend = mcu_backend.clone();
+    }
+
+    // probe-rs chip description shipped by the project (e.g. chips/<chip>/probe-rs/*.yaml).
+    let mut probe_chip: Option<String> = None;
+    let mut probe_yaml: Option<String> = None;
+    if let Ok(entries) = std::fs::read_dir(root.join("chips")) {
+        for entry in entries.flatten() {
+            let chip_dir = entry.path();
+            if !chip_dir.is_dir() {
+                continue;
+            }
+            if probe_chip.is_none() {
+                if let Ok(cmake) = std::fs::read_to_string(chip_dir.join("chip.cmake")) {
+                    for line in cmake.lines() {
+                        let trimmed = line.trim();
+                        if let Some(rest) = trimmed.strip_prefix("set(PROBE_RS_TARGET") {
+                            if let Some(start) = rest.find('"') {
+                                if let Some(end) = rest[start + 1..].find('"') {
+                                    probe_chip = Some(rest[start + 1..start + 1 + end].to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if probe_yaml.is_none() {
+                let dir = chip_dir.join("probe-rs");
+                if let Ok(files) = std::fs::read_dir(&dir) {
+                    for file in files.flatten() {
+                        let path = file.path();
+                        if path.extension().and_then(|e| e.to_str()) == Some("yaml") {
+                            if let Ok(rel) = path.strip_prefix(root) {
+                                probe_yaml = Some(forward_slashes(&rel.to_string_lossy()));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let jlink = crate::debug::find_jlink_gdbserver();
+    json!({
+        "launchBackend": backend,
+        "launchDevice": device,
+        "launchSvd": svd,
+        "mcuDebugBackend": mcu_backend,
+        "probeRsChip": probe_chip,
+        "probeRsChipYaml": probe_yaml,
+        "jlinkGdbserver": jlink,
+    })
+}
+
+/// Strips `//` and `/* */` comments and trailing commas from a JSONC document.
+fn strip_json_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(ch) = chars.next() {
+        if in_string {
+            out.push(ch);
+            if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push(ch);
+            }
+            '/' if chars.peek() == Some(&'/') => {
+                for c in chars.by_ref() {
+                    if c == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = '\0';
+                for c in chars.by_ref() {
+                    if prev == '*' && c == '/' {
+                        break;
+                    }
+                    prev = c;
+                }
+            }
+            _ => out.push(ch),
+        }
+    }
+    // Remove trailing commas before } or ].
+    let mut cleaned = String::with_capacity(out.len());
+    let chars: Vec<char> = out.chars().collect();
+    for (index, &ch) in chars.iter().enumerate() {
+        if ch == ',' {
+            let mut look = index + 1;
+            while look < chars.len() && chars[look].is_whitespace() {
+                look += 1;
+            }
+            if look < chars.len() && (chars[look] == '}' || chars[look] == ']') {
+                continue;
+            }
+        }
+        cleaned.push(ch);
+    }
+    cleaned
 }
 
 /// `file.stat` — existence, size and modification time relative to the project root.

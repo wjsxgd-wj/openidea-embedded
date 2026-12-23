@@ -9,55 +9,116 @@
   .spacer { flex: 1; }
   .mono { font: 12px/1.4 ui-monospace, Consolas, "Cascadia Mono", monospace; }
   .vsep { width: 1px; height: 18px; background: var(--openidea-border, #8885); margin: 0 2px; flex: none; }
+  .hidden { display: none !important; }
 
-  #toolbar { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-             padding: 6px 8px; border-bottom: 1px solid var(--openidea-border, #8885);
-             background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  /* ---------- top toolbar + status strip ---------- */
+  #topbar { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+            padding: 5px 8px; border-bottom: 1px solid var(--openidea-border, #8885);
+            background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
   #statusbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 3px 10px;
                border-bottom: 1px solid var(--openidea-border, #8885); font-size: 12px;
                background: var(--openidea-bg, transparent); white-space: nowrap; overflow: hidden; }
   #statusbar .lbl { opacity: .6; flex: none; }
-  #elf-info { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-  #probe-summary { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 38%; }
-  #log-wrap { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; }
-  pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
-            font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; }
+  #elf-info, #probe-summary, #debug-status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #probe-summary { max-width: 30%; }
+  #debug-status { max-width: 34%; }
 
-  button { font-size: 12px; padding: 4px 9px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
-           background: var(--openidea-bg-elevated, transparent); color: inherit; cursor: pointer; }
+  button { font-size: 12px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
+           background: var(--openidea-bg-elevated, transparent); color: inherit; cursor: pointer; white-space: nowrap; }
   button:hover:not(:disabled) { border-color: var(--openidea-accent, #4c8dff); }
-  button:disabled { opacity: .45; cursor: default; }
+  button:disabled { opacity: .4; cursor: default; }
   button.primary { border-color: var(--openidea-accent, #4c8dff); }
   button.danger { border-color: #c44; color: #d55; }
-  button.small { padding: 1px 7px; font-size: 11px; }
-  #btn-config { font-size: 14px; padding: 1px 8px; line-height: 1.35; }
-  select, input[type=text], textarea {
-    font-size: 12px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
+  button.small { padding: 1px 6px; font-size: 11px; }
+  button.icon { padding: 1px 7px; font-size: 14px; line-height: 1.35; }
+  .dbg-btn { padding: 3px 7px; }
+  select, input[type=text], input[type=number], textarea {
+    font-size: 12px; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
     background: var(--openidea-bg-input, var(--openidea-bg-sunken, #8881)); color: inherit; }
+  input[type=number] { width: 84px; }
   input.wide, textarea.wide { width: 100%; box-sizing: border-box; }
-  textarea.cmd { font: 11px/1.4 ui-monospace, Consolas, monospace; resize: vertical; min-height: 32px; }
-
+  textarea.cmd { font: 11px/1.4 ui-monospace, Consolas, monospace; resize: vertical; min-height: 30px; }
   .status { font-size: 12px; }
   .status.error { color: #d55; }
   .status.ok { color: #2a2; }
+  .chk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
 
-  /* config sheet */
-  .mask { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .35);
-          display: flex; justify-content: flex-end; }
-  .mask.hidden { display: none; }
-  .sheet { width: min(580px, 94vw); height: 100%; display: flex; flex-direction: column;
-           background: var(--openidea-bg-elevated, var(--openidea-bg, #fff));
-           border-left: 1px solid var(--openidea-border, #8886); box-shadow: -8px 0 30px #0005; }
-  .sheet-head, .sheet-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-                             border-bottom: 1px solid var(--openidea-border, #8885); }
-  .sheet-foot { border-bottom: none; border-top: 1px solid var(--openidea-border, #8885); }
-  .sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
-  .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
-  .section:first-child { margin-top: 0; }
-  label.field { display: block; margin: 0 0 8px; font-size: 12px; }
-  label.field > span { display: block; opacity: .7; margin-bottom: 2px; }
-  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  /* ---------- workspace ---------- */
+  #workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
+  #config-pane { width: 330px; flex: none; overflow: auto; padding: 8px 10px;
+                 border-right: 1px solid var(--openidea-border, #8885); }
+  #work-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #upper-row { flex: 1; min-height: 0; min-width: 0; display: flex; }
+  #main-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  .splitter { flex: none; background: transparent; }
+  .splitter.vertical { width: 5px; cursor: col-resize; }
+  .splitter.horizontal { height: 5px; cursor: row-resize; }
+  .splitter:hover, .splitter.dragging { background: var(--openidea-accent, #4c8dff); opacity: .35; }
+  .serial-host { flex: none; display: flex; min-width: 0; min-height: 0; }
+  #serial-right-host { width: 430px; min-width: 220px; max-width: 70%; }
+  #serial-bottom-host { height: 230px; min-height: 90px; max-height: 75%; }
+  #serial-tab-host { flex: 1; min-height: 0; display: flex; }
+
+  /* ---------- tabs ---------- */
+  .tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 8px 0 8px;
+          border-bottom: 1px solid var(--openidea-border, #8885); }
+  .tab { font-size: 12px; padding: 3px 10px; border-radius: 5px 5px 0 0; border: 1px solid transparent;
+         background: transparent; color: inherit; cursor: pointer; opacity: .7; }
+  .tab.active { border-color: var(--openidea-border, #8886); border-bottom-color: transparent;
+                background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); opacity: 1; font-weight: 600; }
+  #serial-position { margin-bottom: 3px; }
+  #main-body { flex: 1; min-height: 0; position: relative; }
+  .tabpane { position: absolute; inset: 0; display: none; min-height: 0; min-width: 0; }
+  .tabpane.active { display: flex; flex-direction: column; }
+  #tab-output { overflow: auto; padding: 8px 10px; }
+  #tab-output.active { display: block; }
+  #tab-debug { padding: 6px; gap: 6px; overflow: hidden; }
+  #debug-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+                grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); gap: 6px; }
+  .dbg-box { border: 1px solid var(--openidea-border, #8886); border-radius: 6px; display: flex; flex-direction: column;
+             min-height: 0; min-width: 0; overflow: hidden; }
+  .dbg-box > header { flex: none; padding: 3px 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+                      opacity: .8; border-bottom: 1px solid var(--openidea-border, #8885);
+                      display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .dbg-box > .list { flex: 1; min-height: 0; overflow: auto; padding: 4px 8px;
+                     font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+  .dbg-row { display: flex; align-items: center; gap: 6px; }
+  .dbg-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #bp-input { flex: 1; min-width: 60px; }
+  #debug-console-box { flex: none; height: 110px; }
+  #debug-console-box > .list { white-space: pre-wrap; }
+
+  pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+            font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; }
+
+  /* ---------- config pane ---------- */
+  #config-pane .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
+  #config-pane .section:first-child { margin-top: 0; }
+  #config-pane label.field { display: block; margin: 0 0 7px; font-size: 12px; }
+  #config-pane label.field > span { display: block; opacity: .7; margin-bottom: 2px; }
+  #config-pane .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .hint { font-size: 11px; opacity: .65; line-height: 1.45; margin: 4px 0; }
+
+  /* ---------- serial pane ---------- */
+  #serial-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+                 border-left: 1px solid var(--openidea-border, #8885); background: var(--openidea-bg, transparent); }
+  #serial-pane.bottom { border-left: none; border-top: 1px solid var(--openidea-border, #8885); }
+  #serial-pane.tab { border-left: none; }
+  #serial-bar { flex: none; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 5px 8px;
+                border-bottom: 1px solid var(--openidea-border, #8885);
+                background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #serial-bar strong { font-size: 12px; }
+  #serial-log-wrap { flex: 1; min-height: 0; overflow: auto; padding: 5px 9px; }
+  #serial-log { font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; margin: 0;
+                white-space: pre-wrap; overflow-wrap: anywhere; }
+  .serial-line { min-height: 1.45em; }
+  .serial-ts { opacity: .5; }
+  .serial-tx { color: var(--openidea-accent, #4c8dff); }
+  #serial-sendrow { flex: none; display: flex; align-items: center; gap: 5px; padding: 5px 8px;
+                    border-top: 1px solid var(--openidea-border, #8885);
+                    background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #serial-send-input { flex: 1; min-width: 60px; }
+  .tx-prompt { font: 11px ui-monospace, Consolas, monospace; opacity: .6; }
 
   .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
            background: var(--openidea-bg-elevated, #222); border: 1px solid var(--openidea-border, #8886);
@@ -67,8 +128,8 @@
 </style>
 </head>
 <body>
-<div id="toolbar">
-  <button id="btn-config" title="Project configuration">⚙</button>
+<div id="topbar">
+  <button id="btn-config" class="icon" title="显示 / 隐藏左侧配置栏">⚙</button>
   <select id="preset-quick" title="当前 CMake 预设（切换后立即生效）"></select>
   <span class="vsep"></span>
   <button id="btn-configure" title="CMake configure">Configure</button>
@@ -81,7 +142,14 @@
   <button id="btn-flash" title="Program the target with the configured flash command">Flash</button>
   <button id="btn-build-flash" title="Build, then program the target if the build succeeded">Build + Flash</button>
   <span class="vsep"></span>
-  <button id="btn-open-serial" title="打开/切换到串口终端窗口（Embedded Serial）">Serial</button>
+  <button id="btn-debug" class="primary dbg-btn" title="Start a debug session (flash/attach + halt)">▶ Debug</button>
+  <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled>Continue</button>
+  <button id="btn-debug-halt" class="dbg-btn" title="Halt" disabled>Halt</button>
+  <button id="btn-debug-over" class="dbg-btn" title="Step Over" disabled>Step Over</button>
+  <button id="btn-debug-into" class="dbg-btn" title="Step Into" disabled>Step Into</button>
+  <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled>Step Out</button>
+  <button id="btn-debug-reset" class="dbg-btn" title="Reset and halt" disabled>Reset</button>
+  <button id="btn-debug-stop" class="danger dbg-btn" title="Stop debugging" disabled>Stop</button>
   <span class="spacer"></span>
   <span id="job-status" class="status muted"></span>
 </div>
@@ -91,57 +159,150 @@
   <span class="vsep"></span>
   <span class="lbl">Probe</span><span id="probe-summary" class="mono muted">not checked</span>
   <button id="btn-probe" class="small">检测探针</button>
+  <span class="vsep"></span>
+  <span class="lbl">Debug</span><span id="debug-status" class="mono muted">idle</span>
   <span class="spacer"></span>
   <span id="agent-status" class="status muted">starting…</span>
 </div>
 
-<div id="log-wrap"><pre id="build-log" class="log"></pre></div>
-
-<!-- Project configuration sheet -->
-<div id="sheet-mask" class="mask hidden">
-  <aside id="sheet" class="sheet" role="dialog" aria-label="Project configuration">
-    <header class="sheet-head">
-      <strong>Project configuration</strong>
-      <span class="muted mono" id="sheet-root" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0"></span>
-      <span class="spacer"></span>
-      <button id="sheet-x" title="Close">✕</button>
-    </header>
-    <div class="sheet-body">
-      <div class="section">Preset</div>
-      <div class="row">
-        <select id="cfg-preset" title="CMake preset used by the next task"></select>
-        <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
-      </div>
-      <div class="hint" id="default-info"></div>
-      <div class="hint" id="detected-info"></div>
-
-      <div class="section">Build</div>
-      <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
-      <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>; <code>*</code> allowed)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
-      <label class="field"><span>Configure</span><textarea id="cfg-configure_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-      <label class="field"><span>menuconfig（可选；留空则隐藏工具栏上的 menuconfig 按钮）</span><textarea id="cfg-menuconfig_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-      <label class="field"><span>Build</span><textarea id="cfg-build_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-      <label class="field"><span>Rebuild</span><textarea id="cfg-rebuild_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-      <label class="field"><span>Clean</span><textarea id="cfg-clean_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-      <label class="field"><span>Flash</span><textarea id="cfg-flash_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-
-      <div class="section">Probe</div>
-      <label class="field"><span>Probe tool (<code>&lt;program&gt; list</code>)</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
-
-      <div class="section">Toolchain</div>
-      <div class="row"><button id="btn-toolchain">检测工具链</button></div>
-      <pre id="toolchain-out" class="log" style="margin-top:6px;max-height:110px;overflow:auto;opacity:.85"></pre>
-
-      <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>（以及根目录是否有 <code>Kconfig</code>）生成默认值；点“保存并关闭”后写入插件存储，不会改动工程文件。占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，命令按空格/引号拆分，不经过 shell。串口在单独的 “Embedded Serial” 工具窗口里设置。</p>
+<div id="workspace">
+  <aside id="config-pane">
+    <div class="section">Preset</div>
+    <div class="row">
+      <select id="cfg-preset" title="CMake preset used for the next task"></select>
+      <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
     </div>
-    <footer class="sheet-foot">
-      <button id="btn-redetect" title="Re-read the project files and refresh detected presets (saved settings are kept)">重新检测工程</button>
-      <span class="spacer"></span>
-      <button id="sheet-cancel">取消</button>
-      <button id="btn-save" class="primary">保存并关闭</button>
-    </footer>
+    <div class="hint" id="default-info"></div>
+    <div class="hint" id="detected-info"></div>
+
+    <div class="section">Build</div>
+    <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
+    <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>, <code>*</code>)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
+    <label class="field"><span>Configure</span><textarea id="cfg-configure_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+    <label class="field"><span>menuconfig（留空则隐藏按钮）</span><textarea id="cfg-menuconfig_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+    <label class="field"><span>Build</span><textarea id="cfg-build_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+    <label class="field"><span>Rebuild</span><textarea id="cfg-rebuild_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+    <label class="field"><span>Clean</span><textarea id="cfg-clean_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+    <label class="field"><span>Flash</span><textarea id="cfg-flash_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+
+    <div class="section">Debug</div>
+    <label class="field"><span>Backend</span>
+      <select id="cfg-debug_backend" class="wide">
+        <option value="jlink">J-Link GDB Server</option>
+        <option value="probe-rs">probe-rs gdb</option>
+      </select>
+    </label>
+    <label class="field"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" spellcheck="false"></label>
+    <label class="field"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
+    <label class="field"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" spellcheck="false" placeholder="STM32F407VG"></label>
+    <label class="field"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
+    <div class="row" style="margin-bottom:7px">
+      <label class="field" style="margin:0"><span>Protocol</span>
+        <select id="cfg-debug_protocol"><option value="swd">SWD</option><option value="jtag">JTAG</option></select>
+      </label>
+      <label class="field" style="margin:0"><span>Speed (kHz)</span><input id="cfg-debug_speed" type="number" min="100" max="50000" step="100"></label>
+      <label class="field" style="margin:0"><span>Port (0 = default)</span><input id="cfg-debug_port" type="number" min="0" max="65535"></label>
+    </div>
+    <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb"></label>
+    <div class="row" style="margin-bottom:6px">
+      <label class="chk"><input type="checkbox" id="cfg-debug_load">Download ELF before debugging</label>
+    </div>
+    <div class="row" style="margin-bottom:6px">
+      <label class="chk"><input type="checkbox" id="cfg-debug_reset_halt">Reset &amp; halt on attach</label>
+    </div>
+
+    <div class="section">Probe / Toolchain</div>
+    <label class="field"><span>Probe tool (<code>&lt;program&gt; list</code>)</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
+    <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect">重新检测工程</button></div>
+    <pre id="toolchain-out" class="log" style="margin-top:6px;max-height:100px;overflow:auto;opacity:.85"></pre>
+    <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code> 生成默认值；修改自动保存到插件存储，不改工程文件。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，按空格/引号拆分，不经过 shell。</p>
   </aside>
+  <div id="split-v-config" class="splitter vertical" title="拖动调整配置栏宽度"></div>
+
+  <div id="work-col">
+    <div id="upper-row">
+      <main id="main-col">
+        <div class="tabs">
+          <button class="tab active" data-tab="output">Output</button>
+          <button class="tab" data-tab="debug">Debug</button>
+          <button class="tab" id="tab-btn-serial" data-tab="serialpane" hidden>Serial</button>
+          <span class="spacer"></span>
+          <select id="serial-position" title="串口面板位置">
+            <option value="right">串口：右侧</option>
+            <option value="bottom">串口：下方</option>
+            <option value="tab">串口：标签页</option>
+          </select>
+        </div>
+        <div id="main-body">
+          <div id="tab-output" class="tabpane active"><pre id="build-log" class="log"></pre></div>
+          <div id="tab-debug" class="tabpane">
+            <div id="debug-grid">
+              <div class="dbg-box">
+                <header>Breakpoints
+                  <input id="bp-input" type="text" placeholder="file:line 或 func" spellcheck="false">
+                  <button id="btn-bp-add" class="small">添加</button>
+                </header>
+                <div id="bp-list" class="list"></div>
+              </div>
+              <div class="dbg-box">
+                <header>Call Stack <button id="btn-dbg-refresh" class="small">刷新</button></header>
+                <div id="stack-list" class="list"></div>
+              </div>
+              <div class="dbg-box">
+                <header>Variables</header>
+                <div id="vars-list" class="list"></div>
+              </div>
+              <div class="dbg-box">
+                <header>Registers</header>
+                <div id="reg-list" class="list" style="font-size:11px"></div>
+              </div>
+            </div>
+            <div id="debug-console-box" class="dbg-box">
+              <header>Debug Console</header>
+              <div id="debug-console" class="list"></div>
+            </div>
+          </div>
+          <div id="tab-serialpane" class="tabpane"></div>
+        </div>
+      </main>
+      <div id="split-v-serial" class="splitter vertical hidden" title="拖动调整串口栏宽度"></div>
+      <div id="serial-right-host" class="serial-host"></div>
+    </div>
+    <div id="split-h-serial" class="splitter horizontal hidden" title="拖动调整串口栏高度"></div>
+    <div id="serial-bottom-host" class="serial-host"></div>
+  </div>
 </div>
+
+<!-- Single serial pane, re-parented into the right/bottom/tab host by the layout selector -->
+<section id="serial-pane">
+  <header id="serial-bar">
+    <strong>Serial</strong>
+    <select id="serial-port" title="Serial port" style="max-width:120px"></select>
+    <button id="btn-ports" title="Refresh ports">⟳</button>
+    <select id="serial-baud" title="Baud rate"></select>
+    <button id="btn-serial-connect" class="primary">连接</button>
+    <span id="serial-status" class="status muted"></span>
+    <span class="spacer"></span>
+    <label class="chk"><input type="checkbox" id="serial-ts" checked>时间戳</label>
+    <label class="chk"><input type="checkbox" id="serial-follow" checked>跟随</label>
+    <label class="chk"><input type="checkbox" id="serial-pause">暂停</label>
+    <input type="text" id="serial-filter" placeholder="过滤…" style="width:100px">
+    <button id="btn-clear" class="small" title="清空视图与缓冲">清空</button>
+    <button id="btn-save-log" class="small" title="保存为日志文件并在编辑器打开">保存</button>
+    <button id="btn-output" class="small" title="在 IDE Output 面板显示（纯文本）">输出窗口</button>
+  </header>
+  <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
+  <div id="serial-sendrow">
+    <span class="tx-prompt">TX</span>
+    <input id="serial-send-input" type="text" placeholder="发送内容，回车发送" spellcheck="false">
+    <select id="serial-ending" title="发送时追加的行尾">
+      <option value="CRLF">CRLF</option>
+      <option value="LF">LF</option>
+      <option value="NONE">无行尾</option>
+    </select>
+    <button id="btn-send" class="primary">发送</button>
+  </div>
+</section>
 
 <div id="toast" class="toast"></div>
 
@@ -152,20 +313,47 @@
   const $ = (id) => document.getElementById(id);
   const send = (op, extra = {}) => window.embeddedUi.send(op, { ...extra });
 
-  const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd", "clean_cmd", "flash_cmd", "probe_rs_program"];
+  const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd",
+    "clean_cmd", "flash_cmd", "probe_rs_program", "jlink_device", "jlink_gdbserver", "probe_rs_chip",
+    "probe_rs_chip_yaml", "gdb_path"];
+  const NUM_FIELDS = ["debug_speed", "debug_port"];
+  const SELECT_FIELDS = ["debug_backend", "debug_protocol"];
+  const CHECK_FIELDS = ["debug_load", "debug_reset_halt"];
   const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);
+  const BAUD_CHOICES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 2000000];
   const BUILD_LOG_CAP = 400000;
+  const SERIAL_LINES_CAP = 4000;
+  const DEBUG_CONSOLE_CAP = 60000;
 
-  let cfg = null;              // saved configuration from the plugin
-  let draft = null;            // configuration being edited in the sheet (null = closed)
+  let cfg = null;
   let presets = [];
   let detectedActive = "";
   let rootText = "";
-  let busy = false;            // a task is starting or running
-  let running = null;          // { jobId, kind, label }
+  let busy = false;
+  let running = null;
   let buildLog = "";
   let toolchainOut = "";
   let toastTimer = null;
+
+  // serial state
+  let lastPorts = [];
+  let serialLines = [];
+  let serialSeq = 0;
+  let serialPending = "";
+  let lastRenderedSeq = 0;
+  let renderKey = "";
+  let pendingEl = null;
+  let serialConnected = false;
+  let serialPausedRender = false;
+
+  // debug state
+  let debugState = "idle";
+  let debugStop = null;
+  let debugFrames = [];
+  let debugVariables = [];
+  let debugRegisters = [];
+  let debugBreakpoints = [];
+  let debugConsoleText = "";
 
   // ---------- helpers --------------------------------------------------------
   function toast(message, isError = false, ms = 4000) {
@@ -181,6 +369,12 @@
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
     return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  }
+
+  function fmtTime(d) {
+    if (!d) return "";
+    const p = (n, w = 2) => String(n).padStart(w, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
   }
 
   function presetNames(extra) {
@@ -209,29 +403,145 @@
     sel.value = current || names[0];
   }
 
-  // ---------- toolbar --------------------------------------------------------
+  // ---------- layout: tabs, splitters, serial placement ------------------------
+  function activateTab(name) {
+    for (const tab of document.querySelectorAll(".tab")) {
+      tab.classList.toggle("active", tab.dataset.tab === name);
+    }
+    for (const id of ["tab-output", "tab-debug", "tab-serialpane"]) {
+      $(id).classList.toggle("active", id === "tab-" + name);
+    }
+    if (name === "serialpane" && !serialPausedRender) renderSerial(true);
+  }
+
+  function applySerialPlacement(pos) {
+    const pane = $("serial-pane");
+    const vSplit = $("split-v-serial");
+    const hSplit = $("split-h-serial");
+    const tabBtn = $("tab-btn-serial");
+    if (pos === "right") {
+      $("serial-right-host").appendChild(pane);
+      pane.className = "";
+      vSplit.classList.remove("hidden");
+      hSplit.classList.add("hidden");
+      tabBtn.hidden = true;
+      if (document.querySelector('.tab[data-tab="serialpane"]').classList.contains("active")) activateTab("debug");
+    } else if (pos === "bottom") {
+      $("serial-bottom-host").appendChild(pane);
+      pane.className = "bottom";
+      vSplit.classList.add("hidden");
+      hSplit.classList.remove("hidden");
+      tabBtn.hidden = true;
+      if (document.querySelector('.tab[data-tab="serialpane"]').classList.contains("active")) activateTab("debug");
+    } else {
+      $("tab-serialpane").appendChild(pane);
+      pane.className = "tab";
+      vSplit.classList.add("hidden");
+      hSplit.classList.add("hidden");
+      tabBtn.hidden = false;
+    }
+  }
+
+  function makeSplitter(handle, { axis, target, min, max, onEnd }) {
+    handle.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      handle.setPointerCapture(event.pointerId);
+      handle.classList.add("dragging");
+      const start = axis === "x" ? event.clientX : event.clientY;
+      const rect = target.getBoundingClientRect();
+      const startSize = axis === "x" ? rect.width : rect.height;
+      const move = (ev) => {
+        const delta = (axis === "x" ? ev.clientX : ev.clientY) - start;
+        // config pane / right serial grow to the right; bottom serial grows upward
+        const grow = target.id === "serial-bottom-host" ? -delta : delta;
+        const size = Math.min(max(), Math.max(min, startSize + grow));
+        target.style[axis === "x" ? "width" : "height"] = `${Math.round(size)}px`;
+      };
+      const up = () => {
+        handle.classList.remove("dragging");
+        handle.removeEventListener("pointermove", move);
+        handle.removeEventListener("pointerup", up);
+        if (onEnd) onEnd();
+      };
+      handle.addEventListener("pointermove", move);
+      handle.addEventListener("pointerup", up);
+    });
+  }
+
+  // ---------- configuration pane ------------------------------------------------
   function syncToolbar() {
     fillPresetSelect($("preset-quick"), cfg ? cfg.preset : "");
     const hasMenuconfig = !!(cfg && cfg.menuconfig_cmd && cfg.menuconfig_cmd.trim());
     $("btn-menuconfig").hidden = !hasMenuconfig;
   }
 
-  function updateButtons() {
-    for (const id of ["btn-configure", "btn-menuconfig", "btn-build", "btn-rebuild", "btn-clean", "btn-flash", "btn-build-flash"]) {
-      $(id).disabled = busy;
+  function defaultUi() {
+    if (!cfg) return;
+    const sel = $("cfg-preset").value || cfg.preset;
+    const isDefault = !!(sel && sel === cfg.default_preset);
+    $("default-info").textContent = "默认预设：" + (cfg.default_preset || "(未设置)") + (isDefault ? "  ★ 当前即默认" : "");
+    $("btn-default").disabled = !sel || isDefault;
+    $("btn-default").textContent = isDefault ? "★ 已设为默认" : "☆ 设为默认";
+  }
+
+  function renderConfig() {
+    if (!cfg) return;
+    fillPresetSelect($("cfg-preset"), cfg.preset);
+    for (const key of TEXT_FIELDS) {
+      const el = $("cfg-" + key);
+      if (el && document.activeElement !== el) el.value = cfg[key] || "";
     }
-    $("btn-cancel").disabled = !running;
+    for (const key of NUM_FIELDS) {
+      const el = $("cfg-" + key);
+      if (el && document.activeElement !== el) el.value = cfg[key] != null ? cfg[key] : "";
+    }
+    for (const key of SELECT_FIELDS) {
+      const el = $("cfg-" + key);
+      if (el) el.value = cfg[key] || el.options[0].value;
+    }
+    for (const key of CHECK_FIELDS) {
+      const el = $("cfg-" + key);
+      if (el) el.checked = !!cfg[key];
+    }
+    defaultUi();
+    $("detected-info").textContent = presets.length
+      ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
+      : "未检测到 CMake 预设（使用普通 CMake 命令模板，可自行修改）";
+    $("serial-position").value = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
+    syncSerialControls();
+    syncToolbar();
   }
 
-  function setJobStatus(text, cls = "muted") {
-    const el = $("job-status");
-    el.textContent = text;
-    el.className = "status " + cls;
+  function collectConfig() {
+    const next = { ...(cfg || {}) };
+    next.preset = $("cfg-preset").value;
+    for (const key of TEXT_FIELDS) next[key] = $("cfg-" + key).value.trim();
+    for (const key of NUM_FIELDS) {
+      const n = parseInt($("cfg-" + key).value, 10);
+      next[key] = Number.isFinite(n) ? n : 0;
+    }
+    for (const key of SELECT_FIELDS) next[key] = $("cfg-" + key).value;
+    for (const key of CHECK_FIELDS) next[key] = $("cfg-" + key).checked;
+    next.serial_port = $("serial-port").value || (cfg ? cfg.serial_port : "") || "";
+    const baud = parseInt($("serial-baud").value, 10);
+    next.serial_baud = Number.isFinite(baud) ? baud : 115200;
+    const endings = { CRLF: "\r\n", LF: "\n", NONE: "" };
+    next.serial_line_ending = Object.prototype.hasOwnProperty.call(endings, $("serial-ending").value)
+      ? endings[$("serial-ending").value] : "\r\n";
+    next.serial_position = $("serial-position").value;
+    return next;
   }
 
-  // ---------- build log ------------------------------------------------------
+  function saveConfig() {
+    if (!cfg) return;
+    cfg = collectConfig();
+    send("config.save", { config: cfg });
+    syncToolbar();
+  }
+
+  // ---------- build output --------------------------------------------------------
   function appendBuildLog(text) {
-    const wrap = $("log-wrap");
+    const wrap = $("tab-output");
     const el = $("build-log");
     const stick = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40;
     buildLog += text;
@@ -240,65 +550,461 @@
     if (stick) wrap.scrollTop = wrap.scrollHeight;
   }
 
+  function setJobStatus(text, cls = "muted") {
+    const el = $("job-status");
+    el.textContent = text;
+    el.className = "status " + cls;
+  }
+
+  function updateJobButtons() {
+    for (const id of ["btn-configure", "btn-menuconfig", "btn-build", "btn-rebuild", "btn-clean", "btn-flash", "btn-build-flash"]) {
+      $(id).disabled = busy;
+    }
+    $("btn-cancel").disabled = !running;
+  }
+
   function startJob(op) {
     if (busy) return;
     busy = true;
-    updateButtons();
+    updateJobButtons();
     send(op);
   }
 
-  // ---------- configuration sheet --------------------------------------------
-  function defaultUi(input) {
-    const isDefault = !!(input.preset && input.preset === input.default_preset);
-    $("default-info").textContent = "默认预设：" + (input.default_preset || "(未设置)") + (isDefault ? "  ★ 当前即默认" : "");
-    $("btn-default").disabled = !input.preset || isDefault;
-    $("btn-default").textContent = isDefault ? "★ 已设为默认" : "☆ 设为默认";
-  }
+  // ---------- debugger UI -----------------------------------------------------------
+  const DEBUG_ACTIVE = new Set(["starting", "halted", "running", "stopped"]);
+  const DEBUG_STOPPED = new Set(["halted", "stopped"]);
 
-  function renderSheet() {
-    if (!draft) return;
-    fillPresetSelect($("cfg-preset"), draft.preset);
-    for (const key of TEXT_FIELDS) {
-      const el = $("cfg-" + key);
-      if (el) el.value = draft[key] || "";
+  function debugStatusText() {
+    if (debugState === "stopped") {
+      const s = debugStop || {};
+      const where = s.file || s.fullname || "";
+      const loc = where ? `${where}${s.line != null ? ":" + s.line : ""}` : "";
+      return `stopped${loc ? " at " + loc : ""}${s.func ? " (" + s.func + ")" : ""}`;
     }
-    defaultUi(draft);
-    $("detected-info").textContent = presets.length
-      ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
-      : "未检测到 CMake 预设（使用普通 CMake 命令模板，可自行修改）";
-    $("sheet-root").textContent = rootText || "";
-    $("toolchain-out").textContent = toolchainOut;
+    if (debugState === "halted") return "halted";
+    if (debugState === "starting") return "starting…";
+    return debugState || "idle";
   }
 
-  function collectDraft() {
-    if (!draft) return null;
-    draft.preset = $("cfg-preset").value;
-    for (const key of TEXT_FIELDS) draft[key] = $("cfg-" + key).value.trim();
-    return draft;
+  function renderDebug() {
+    const state = debugState || "idle";
+    const status = $("debug-status");
+    status.textContent = debugStatusText();
+    status.title = status.textContent;
+    status.className = "mono " + (DEBUG_STOPPED.has(state) ? "status ok" : state === "running" ? "status" : "muted");
+    const stopped = DEBUG_STOPPED.has(state);
+    const active = DEBUG_ACTIVE.has(state);
+    $("btn-debug").disabled = state === "starting" || state === "running";
+    $("btn-debug-continue").disabled = !stopped;
+    for (const id of ["btn-debug-over", "btn-debug-into", "btn-debug-out"]) $(id).disabled = !stopped;
+    $("btn-debug-halt").disabled = state !== "running";
+    $("btn-debug-reset").disabled = !active;
+    $("btn-debug-stop").disabled = !active;
+    renderBreakpoints();
+    renderStack();
+    renderVariables();
+    renderRegisters();
+    $("debug-console").textContent = debugConsoleText;
+    const c = $("debug-console");
+    c.scrollTop = c.scrollHeight;
   }
 
-  function openSheet() {
-    if (!cfg) { toast("配置尚未加载，请稍候再试", true); return; }
-    draft = JSON.parse(JSON.stringify(cfg));
-    renderSheet();
-    $("sheet-mask").classList.remove("hidden");
+  function renderBreakpoints() {
+    const list = $("bp-list");
+    list.textContent = "";
+    if (!debugBreakpoints.length) {
+      const empty = document.createElement("div");
+      empty.className = "muted";
+      empty.textContent = "(no breakpoints)";
+      list.appendChild(empty);
+      return;
+    }
+    for (const bp of debugBreakpoints) {
+      const row = document.createElement("div");
+      row.className = "dbg-row";
+      const text = document.createElement("span");
+      text.className = "grow";
+      const where = bp.file ? `${bp.file}${bp.line != null ? ":" + bp.line : ""}` : (bp.addr || "");
+      text.textContent = `#${bp.number} ${bp.func || "?"}  ${where}`;
+      text.title = text.textContent;
+      const del = document.createElement("button");
+      del.className = "small";
+      del.textContent = "✕";
+      del.title = "删除断点";
+      del.addEventListener("click", () => send("debug.break_remove", { number: Number(bp.number) }));
+      row.appendChild(text);
+      row.appendChild(del);
+      list.appendChild(row);
+    }
   }
 
-  function closeSheet() {
-    draft = null;
-    $("sheet-mask").classList.add("hidden");
+  function renderStack() {
+    const list = $("stack-list");
+    list.textContent = "";
+    if (!debugFrames.length) { list.textContent = "(no stack)"; list.className = "list muted"; return; }
+    list.className = "list";
+    for (const frame of debugFrames) {
+      const where = frame.file ? `${frame.file}${frame.line != null ? ":" + frame.line : ""}` : (frame.addr || "");
+      const line = document.createElement("div");
+      line.textContent = `#${frame.level} ${frame.func || "??"}  ${where}`;
+      list.appendChild(line);
+    }
   }
 
-  function saveSheet() {
-    const next = collectDraft();
-    if (!next) return;
-    cfg = next;
-    send("config.save", { config: next });
-    syncToolbar();
-    closeSheet();
+  function renderVariables() {
+    const list = $("vars-list");
+    list.textContent = "";
+    if (!debugVariables.length) { list.textContent = "(no variables)"; list.className = "list muted"; return; }
+    list.className = "list";
+    for (const v of debugVariables) {
+      const line = document.createElement("div");
+      line.textContent = `${v.name} = ${v.value}${v.type ? "  : " + v.type : ""}`;
+      list.appendChild(line);
+    }
   }
 
-  // ---------- status strip ----------------------------------------------------
+  function renderRegisters() {
+    const list = $("reg-list");
+    list.textContent = "";
+    if (!debugRegisters.length) { list.textContent = "(no registers)"; list.className = "list muted"; return; }
+    list.className = "list";
+    for (const r of debugRegisters) {
+      const line = document.createElement("div");
+      line.textContent = `r${r.number} = ${r.value}`;
+      list.appendChild(line);
+    }
+  }
+
+  function appendDebugConsole(text) {
+    debugConsoleText += text;
+    if (debugConsoleText.length > DEBUG_CONSOLE_CAP) debugConsoleText = debugConsoleText.slice(debugConsoleText.length - Math.floor(DEBUG_CONSOLE_CAP * 0.75));
+    const el = $("debug-console");
+    el.textContent = debugConsoleText;
+    el.scrollTop = el.scrollHeight;
+  }
+
+  // ---------- serial terminal ----------------------------------------------------
+  function stripAnsi(text) {
+    return text.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b./g, "");
+  }
+
+  const ANSI_PALETTE = {
+    light: {
+      fg: ["#4b5563", "#c0392b", "#1e8449", "#9a7b0a", "#2563eb", "#8e44ad", "#0e7490", "#6b7280",
+           "#6b7280", "#e74c3c", "#27ae60", "#b8860b", "#3b82f6", "#a855f7", "#0891b2", "#374151"],
+      bg: ["#e5e7eb", "#fecaca", "#bbf7d0", "#fef08a", "#bfdbfe", "#e9d5ff", "#a5f3fc", "#f3f4f6",
+           "#d1d5db", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#d8b4fe", "#67e8f9", "#ffffff"],
+    },
+    dark: {
+      fg: ["#9ca3af", "#f87171", "#4ade80", "#facc15", "#60a5fa", "#c084fc", "#22d3ee", "#d1d5db",
+           "#6b7280", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#d8b4fe", "#67e8f9", "#ffffff"],
+      bg: ["#374151", "#7f1d1d", "#14532d", "#713f12", "#1e3a8a", "#581c87", "#164e63", "#4b5563",
+           "#4b5563", "#991b1b", "#166534", "#854d0e", "#1e40af", "#6b21a8", "#155e75", "#6b7280"],
+    },
+  };
+  let themeLight = true;
+
+  function newAnsiState() {
+    return { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false, inverse: false };
+  }
+  let ansiState = newAnsiState();
+
+  function detectLightTheme() {
+    const color = getComputedStyle(document.body).color || "";
+    const m = color.match(/\d+/g);
+    if (!m || m.length < 3) return true;
+    const [r, g, b] = m.slice(0, 3).map(Number);
+    return (r * 299 + g * 587 + b * 114) / 1000 > 128;
+  }
+  function basicAnsiColor(index, background) {
+    const table = (themeLight ? ANSI_PALETTE.light : ANSI_PALETTE.dark)[background ? "bg" : "fg"];
+    return table[index] || null;
+  }
+  function color256(n, background) {
+    if (!Number.isFinite(n) || n < 0 || n > 255) return null;
+    if (n < 16) return basicAnsiColor(n, background);
+    if (n < 232) {
+      const cube = [0, 95, 135, 175, 215, 255];
+      const i = n - 16;
+      const r = cube[Math.floor(i / 36)], g = cube[Math.floor(i / 6) % 6], b = cube[i % 6];
+      return background ? `rgba(${r}, ${g}, ${b}, ${themeLight ? 0.25 : 0.5})` : `rgb(${r}, ${g}, ${b})`;
+    }
+    const v = 8 + 10 * (n - 232);
+    return `rgb(${v}, ${v}, ${v})`;
+  }
+  function applySgr(state, codes) {
+    const list = codes.length ? codes : [0];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c === 0) Object.assign(state, newAnsiState());
+      else if (c === 1) state.bold = true;
+      else if (c === 2) state.dim = true;
+      else if (c === 3) state.italic = true;
+      else if (c === 4) state.underline = true;
+      else if (c === 7) state.inverse = true;
+      else if (c === 22) { state.bold = false; state.dim = false; }
+      else if (c === 23) state.italic = false;
+      else if (c === 24) state.underline = false;
+      else if (c === 27) state.inverse = false;
+      else if (c >= 30 && c <= 37) state.fg = basicAnsiColor(c - 30, false);
+      else if (c === 39) state.fg = null;
+      else if (c >= 40 && c <= 47) state.bg = basicAnsiColor(c - 40, true);
+      else if (c === 49) state.bg = null;
+      else if (c >= 90 && c <= 97) state.fg = basicAnsiColor(8 + c - 90, false);
+      else if (c >= 100 && c <= 107) state.bg = basicAnsiColor(8 + c - 100, true);
+      else if (c === 38 || c === 48) {
+        const background = c === 48;
+        if (list[i + 1] === 5 && i + 2 < list.length) {
+          const col = color256(list[i + 2], background);
+          if (background) state.bg = col; else state.fg = col;
+          i += 2;
+        } else if (list[i + 1] === 2 && i + 4 < list.length) {
+          const col = `rgb(${list[i + 2]}, ${list[i + 3]}, ${list[i + 4]})`;
+          if (background) state.bg = col; else state.fg = col;
+          i += 4;
+        } else {
+          i += 1;
+        }
+      }
+    }
+  }
+  function appendAnsi(parent, text, state) {
+    let buf = "";
+    const flush = () => {
+      if (!buf) return;
+      const span = document.createElement("span");
+      let fg = state.fg, bg = state.bg;
+      if (state.inverse) {
+        const oldFg = fg;
+        fg = bg || "var(--openidea-bg-sunken, #8882)";
+        bg = oldFg || (themeLight ? "#111827" : "#f9fafb");
+      }
+      if (fg) span.style.color = fg;
+      if (bg) span.style.backgroundColor = bg;
+      if (state.bold) span.style.fontWeight = "600";
+      if (state.dim) span.style.opacity = "0.7";
+      if (state.italic) span.style.fontStyle = "italic";
+      if (state.underline) span.style.textDecoration = "underline";
+      span.textContent = buf;
+      parent.appendChild(span);
+      buf = "";
+    };
+    let i = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\x1b") {
+        flush();
+        if (i + 1 >= text.length) break;
+        const kind = text[i + 1];
+        if (kind === "[") {
+          let j = i + 2;
+          while (j < text.length) {
+            const code = text.charCodeAt(j);
+            if (code >= 0x40 && code <= 0x7e) break;
+            j++;
+          }
+          if (j >= text.length) break;
+          if (text[j] === "m") {
+            const body = text.slice(i + 2, j);
+            const codes = body === "" ? [0] : body.split(";").map((part) => {
+              const n = parseInt(part, 10);
+              return Number.isFinite(n) ? n : 0;
+            });
+            applySgr(state, codes);
+          }
+          i = j + 1;
+          continue;
+        }
+        if (kind === "]") {
+          let j = i + 2;
+          while (j < text.length) {
+            if (text[j] === "\x07") { j++; break; }
+            if (text[j] === "\x1b" && text[j + 1] === "\\") { j += 2; break; }
+            j++;
+          }
+          i = j;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === "\r") { i++; continue; }
+      if (ch.charCodeAt(0) < 0x20 && ch !== "\t") { i++; continue; }
+      buf += ch;
+      i++;
+    }
+    flush();
+  }
+  function terminalLineText(raw) {
+    const cut = raw.lastIndexOf("\r");
+    return cut >= 0 ? raw.slice(cut + 1) : raw;
+  }
+
+  function renderBaudOptions(selected) {
+    const sel = $("serial-baud");
+    const values = [...BAUD_CHOICES];
+    if (selected && !values.includes(selected)) values.push(selected);
+    values.sort((a, b) => a - b);
+    sel.innerHTML = "";
+    for (const baud of values) {
+      const o = document.createElement("option");
+      o.value = String(baud);
+      o.textContent = String(baud);
+      sel.appendChild(o);
+    }
+    sel.value = String(selected || 115200);
+  }
+
+  function renderPortOptions(ports, selected) {
+    const sel = $("serial-port");
+    const current = selected || sel.value || (cfg ? cfg.serial_port : "") || "";
+    const list = (ports || []).map((p) => (typeof p === "string" ? p : p.port)).filter(Boolean);
+    if (current && !list.includes(current)) list.unshift(current);
+    sel.innerHTML = "";
+    if (list.length === 0) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = "(no ports)";
+      sel.appendChild(o);
+    } else {
+      for (const port of list) {
+        const o = document.createElement("option");
+        o.value = port;
+        o.textContent = port;
+        sel.appendChild(o);
+      }
+    }
+    if (current) sel.value = current;
+  }
+
+  function syncSerialControls() {
+    if (!cfg) return;
+    renderBaudOptions(cfg.serial_baud || 115200);
+    renderPortOptions(lastPorts, cfg.serial_port || "");
+    $("serial-ending").value = ({ "\r\n": "CRLF", "\n": "LF", "\r": "CRLF", "": "NONE" })[cfg.serial_line_ending] || "CRLF";
+  }
+
+  function setSerialConnected(connected, label) {
+    serialConnected = connected;
+    $("btn-serial-connect").textContent = connected ? "断开" : "连接";
+    $("btn-serial-connect").className = connected ? "danger" : "primary";
+    $("serial-status").textContent = label || (connected ? "已连接" : "未连接");
+    $("serial-status").className = "status " + (connected ? "ok" : "muted");
+  }
+
+  function pushSerialLine(raw, ts, tx = false) {
+    const text = terminalLineText(raw);
+    serialLines.push({ seq: ++serialSeq, ts, raw: text, plain: stripAnsi(text), tx });
+    if (serialLines.length > SERIAL_LINES_CAP) serialLines.splice(0, serialLines.length - SERIAL_LINES_CAP);
+  }
+
+  function feedSerialText(text) {
+    serialPending += text.replace(/\r\n/g, "\n");
+    let idx;
+    while ((idx = serialPending.indexOf("\n")) >= 0) {
+      const line = serialPending.slice(0, idx).replace(/\r$/, "");
+      serialPending = serialPending.slice(idx + 1);
+      pushSerialLine(line, new Date());
+    }
+    if (serialPending.length > 2000) {
+      pushSerialLine(terminalLineText(serialPending), new Date());
+      serialPending = "";
+    }
+    renderSerial();
+  }
+
+  function makeSerialLineElement(line, showTs) {
+    const div = document.createElement("div");
+    div.className = "serial-line";
+    if (showTs && line.ts) {
+      const ts = document.createElement("span");
+      ts.className = "serial-ts";
+      ts.textContent = `[${fmtTime(line.ts)}] `;
+      div.appendChild(ts);
+    }
+    if (line.tx) {
+      div.className = "serial-line serial-tx";
+      div.textContent = line.raw;
+    } else {
+      appendAnsi(div, line.raw, ansiState);
+    }
+    return div;
+  }
+
+  function renderSerial(force = false) {
+    if (serialPausedRender) return;
+    const wrap = $("serial-log-wrap");
+    const el = $("serial-log");
+    if (!pendingEl) {
+      pendingEl = document.createElement("div");
+      pendingEl.className = "serial-line";
+    }
+    const lightNow = detectLightTheme();
+    if (lightNow !== themeLight) { themeLight = lightNow; force = true; }
+    const stick = $("serial-follow").checked || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 30;
+    const filter = $("serial-filter").value.trim().toLowerCase();
+    const showTs = $("serial-ts").checked;
+    const key = JSON.stringify([filter, showTs, themeLight]);
+    const truncated = serialLines.length > 0 && lastRenderedSeq > 0 && serialLines[0].seq > lastRenderedSeq + 1;
+    if (force || key !== renderKey || truncated) {
+      ansiState = newAnsiState();
+      el.textContent = "";
+      lastRenderedSeq = serialLines.length ? serialLines[0].seq - 1 : serialSeq;
+      renderKey = key;
+      const frag = document.createDocumentFragment();
+      for (const line of serialLines) {
+        if (line.seq <= lastRenderedSeq) continue;
+        const div = makeSerialLineElement(line, showTs);
+        lastRenderedSeq = line.seq;
+        if (!filter || line.plain.toLowerCase().includes(filter)) frag.appendChild(div);
+      }
+      el.appendChild(frag);
+      el.appendChild(pendingEl);
+    } else {
+      const frag = document.createDocumentFragment();
+      let added = false;
+      for (const line of serialLines) {
+        if (line.seq <= lastRenderedSeq) continue;
+        const div = makeSerialLineElement(line, showTs);
+        lastRenderedSeq = line.seq;
+        if (!filter || line.plain.toLowerCase().includes(filter)) { frag.appendChild(div); added = true; }
+      }
+      if (added) el.insertBefore(frag, pendingEl);
+    }
+    pendingEl.textContent = "";
+    const pendingText = terminalLineText(serialPending);
+    if (pendingText && (!filter || stripAnsi(pendingText).toLowerCase().includes(filter))) {
+      appendAnsi(pendingEl, pendingText, { ...ansiState });
+    }
+    if (stick) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  function loadSerialSnapshot(text) {
+    serialLines = [];
+    serialPending = "";
+    lastRenderedSeq = 0;
+    if (text) {
+      for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+        if (line.endsWith("\r")) pushSerialLine(line.slice(0, -1), null);
+        else pushSerialLine(line, null);
+      }
+      if (serialLines.length && serialLines[serialLines.length - 1].raw === "") serialLines.pop();
+    }
+    renderSerial(true);
+  }
+
+  function sendSerialInput() {
+    if (!serialConnected) { toast("先连接串口", true); return; }
+    const input = $("serial-send-input");
+    const text = input.value;
+    if (!text) return;
+    send("serial.send", { text });
+    pushSerialLine("→ " + text, new Date(), true);
+    input.value = "";
+    renderSerial();
+  }
+
+  // ---------- status strip --------------------------------------------------------
   function updateElf(elf) {
     const el = $("elf-info");
     const matches = (elf && elf.matches) || [];
@@ -332,23 +1038,19 @@
     $("btn-probe").textContent = "检测探针";
   }
 
-  // ---------- messages from the plugin ----------------------------------------
+  // ---------- messages from the plugin --------------------------------------------
   function handleMessage(msg) {
     switch (msg.type) {
       case "config":
         cfg = msg.config;
-        syncToolbar();
-        if (!draft) break;
-        // While the sheet is open keep the user's edits, but refresh the
-        // preset list if the saved preset changed underneath.
+        renderConfig();
         break;
       case "detected": {
         const d = msg.detected || {};
         presets = (d.presets || []).map((p) => p.name).filter(Boolean);
         detectedActive = d.activeProfile || "";
         if (d.root) rootText = d.root;
-        syncToolbar();
-        if (draft) renderSheet();
+        renderConfig();
         break;
       }
       case "elf":
@@ -360,20 +1062,20 @@
       case "jobs":
         running = msg.active ? (msg.jobs || []).find((j) => j.jobId === msg.active) || null : null;
         busy = !!running;
-        updateButtons();
+        updateJobButtons();
         break;
       case "starting":
         busy = true;
         setJobStatus(`${msg.label || msg.kind} starting…`, "muted");
         appendBuildLog(`\n── ${msg.label || msg.kind} ──\n`);
-        updateButtons();
+        updateJobButtons();
         break;
       case "job":
         if (msg.status === "running") {
           running = { jobId: msg.jobId, kind: msg.kind, label: msg.label };
           busy = true;
           setJobStatus(`${msg.label} running…`, "muted");
-          updateButtons();
+          updateJobButtons();
         } else if (msg.status === "exit") {
           const label = (running && running.label) || msg.kind || "Task";
           running = null;
@@ -389,7 +1091,7 @@
             setJobStatus(`${label}: failed (${why})`, "error");
             appendBuildLog(`\n── ${label} failed (${why}) ──\n`);
           }
-          updateButtons();
+          updateJobButtons();
         }
         break;
       case "log":
@@ -405,6 +1107,76 @@
         }
         $("toolchain-out").textContent = toolchainOut;
         break;
+      case "ports":
+        lastPorts = msg.ports || [];
+        renderPortOptions(lastPorts, cfg ? cfg.serial_port : "");
+        if (msg.error) {
+          $("serial-status").textContent = "端口枚举失败: " + msg.error;
+          $("serial-status").className = "status error";
+        }
+        break;
+      case "serial":
+        feedSerialText(msg.text || "");
+        break;
+      case "serialLog":
+        loadSerialSnapshot(msg.text || "");
+        break;
+      case "serialStatus":
+        if (msg.connected) setSerialConnected(true, `已连接 ${msg.port || ""} @ ${msg.baud || ""}`.trim());
+        else {
+          const err = msg.error;
+          setSerialConnected(false, err ? `错误: ${err}` : "未连接");
+          if (err) { $("serial-status").className = "status error"; toast(err, true); }
+        }
+        break;
+      case "debugState":
+        debugState = msg.state || "idle";
+        if (debugState === "running" || debugState === "exited" || debugState === "idle") debugStop = null;
+        renderDebug();
+        break;
+      case "debugStopped":
+        debugStop = msg.stop || null;
+        debugState = "stopped";
+        renderDebug();
+        activateTab("debug");
+        break;
+      case "debugStack":
+        debugFrames = msg.frames || [];
+        renderStack();
+        break;
+      case "debugVariables":
+        debugVariables = msg.variables || [];
+        renderVariables();
+        break;
+      case "debugRegisters":
+        debugRegisters = msg.registers || [];
+        renderRegisters();
+        break;
+      case "debugBreakpoints":
+        debugBreakpoints = msg.breakpoints || [];
+        renderBreakpoints();
+        break;
+      case "debugConsole":
+        appendDebugConsole(msg.text || "");
+        break;
+      case "debugError":
+        appendDebugConsole(`\n[error] ${msg.msg || "debugger error"}\n`);
+        toast(msg.msg || "debugger error", true);
+        break;
+      case "debugSnapshot":
+        debugState = msg.state || "idle";
+        debugStop = msg.stop || null;
+        debugFrames = msg.frames || [];
+        debugVariables = msg.variables || [];
+        debugRegisters = msg.registers || [];
+        debugBreakpoints = msg.breakpoints || [];
+        debugFrames = Array.isArray(debugFrames) ? debugFrames : [];
+        debugVariables = Array.isArray(debugVariables) ? debugVariables : [];
+        debugRegisters = Array.isArray(debugRegisters) ? debugRegisters : [];
+        debugBreakpoints = Array.isArray(debugBreakpoints) ? debugBreakpoints : [];
+        debugConsoleText = msg.console || "";
+        renderDebug();
+        break;
       case "notice":
         toast(msg.message || "");
         break;
@@ -412,7 +1184,8 @@
         if (msg.running === false) {
           $("agent-status").textContent = msg.message || "Agent stopped";
           $("agent-status").className = "status error";
-          busy = false; running = null; updateButtons();
+          busy = false; running = null; updateJobButtons();
+          setSerialConnected(false, "Agent stopped");
         } else {
           $("agent-status").textContent = "Agent running";
           $("agent-status").className = "status muted";
@@ -427,7 +1200,11 @@
         toast(msg.message || "Error", true);
         if (JOB_OPS.has(msg.op) || ["flash", "configure", "build", "rebuild", "clean", "menuconfig", "build_flash", "job.start"].includes(msg.op)) {
           appendBuildLog(`\n[error] ${msg.message || "error"}\n`);
-          if (busy && !running) { busy = false; updateButtons(); setJobStatus("failed to start", "error"); }
+          if (busy && !running) { busy = false; updateJobButtons(); setJobStatus("failed to start", "error"); }
+        }
+        if (String(msg.op || "").startsWith("serial")) {
+          $("serial-status").textContent = msg.message || "serial error";
+          $("serial-status").className = "status error";
         }
         break;
       default:
@@ -435,8 +1212,27 @@
     }
   }
 
-  // ---------- wiring ----------------------------------------------------------
+  // ---------- wiring ----------------------------------------------------------------
   window.embeddedUi.onMessage(handleMessage);
+
+  for (const tab of document.querySelectorAll(".tab")) {
+    tab.addEventListener("click", () => { if (tab.dataset.tab) activateTab(tab.dataset.tab); });
+  }
+
+  makeSplitter($("split-v-config"), {
+    axis: "x", target: $("config-pane"), min: 220, max: () => 620,
+  });
+  makeSplitter($("split-v-serial"), {
+    axis: "x", target: $("serial-right-host"), min: 220, max: () => Math.max(300, $("workspace").clientWidth - 360),
+  });
+  makeSplitter($("split-h-serial"), {
+    axis: "y", target: $("serial-bottom-host"), min: 100, max: () => Math.max(160, $("work-col").clientHeight - 160),
+  });
+
+  $("btn-config").addEventListener("click", () => {
+    const hidden = $("config-pane").classList.toggle("hidden");
+    $("split-v-config").classList.toggle("hidden", hidden);
+  });
 
   $("preset-quick").addEventListener("change", () => {
     if (!cfg) return;
@@ -445,24 +1241,18 @@
     cfg = { ...cfg, preset };
     send("config.save", { config: cfg });
   });
-
-  $("btn-config").addEventListener("click", openSheet);
-  $("sheet-x").addEventListener("click", closeSheet);
-  $("sheet-cancel").addEventListener("click", closeSheet);
-  $("btn-save").addEventListener("click", saveSheet);
-  $("sheet-mask").addEventListener("mousedown", (event) => { if (event.target === $("sheet-mask")) closeSheet(); });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && draft) closeSheet(); });
-
-  $("cfg-preset").addEventListener("change", () => {
-    if (!draft) return;
-    draft.preset = $("cfg-preset").value;
-    defaultUi(draft);
-  });
+  $("cfg-preset").addEventListener("change", () => { if (cfg) { cfg = collectConfig(); defaultUi(); saveConfig(); } });
   $("btn-default").addEventListener("click", () => {
-    if (!draft) return;
-    draft.preset = $("cfg-preset").value;
-    if (draft.preset) { draft.default_preset = draft.preset; defaultUi(draft); }
+    const preset = $("cfg-preset").value;
+    if (preset) send("config.setDefault", { preset });
   });
+
+  const configInputs = [...TEXT_FIELDS.map((k) => "cfg-" + k), ...NUM_FIELDS.map((k) => "cfg-" + k),
+    ...SELECT_FIELDS.map((k) => "cfg-" + k), ...CHECK_FIELDS.map((k) => "cfg-" + k)];
+  for (const id of configInputs) {
+    const el = $(id);
+    if (el) el.addEventListener("change", saveConfig);
+  }
 
   $("btn-toolchain").addEventListener("click", () => {
     toolchainOut = "检测中…";
@@ -479,7 +1269,6 @@
   $("btn-flash").addEventListener("click", () => startJob("build.flash"));
   $("btn-build-flash").addEventListener("click", () => startJob("build.buildFlash"));
   $("btn-cancel").addEventListener("click", () => send("job.cancel"));
-  $("btn-open-serial").addEventListener("click", () => send("open.serial"));
   $("btn-probe").addEventListener("click", () => {
     $("probe-summary").textContent = "检测中…";
     $("probe-summary").className = "mono muted";
@@ -487,8 +1276,71 @@
     send("probe.refresh");
   });
 
-  syncToolbar();
-  updateButtons();
+  // debugger buttons
+  $("btn-debug").addEventListener("click", () => send("debug.start"));
+  $("btn-debug-continue").addEventListener("click", () => send("debug.continue"));
+  $("btn-debug-halt").addEventListener("click", () => send("debug.halt"));
+  $("btn-debug-over").addEventListener("click", () => send("debug.step_over"));
+  $("btn-debug-into").addEventListener("click", () => send("debug.step_into"));
+  $("btn-debug-out").addEventListener("click", () => send("debug.step_out"));
+  $("btn-debug-reset").addEventListener("click", () => send("debug.reset"));
+  $("btn-debug-stop").addEventListener("click", () => send("debug.stop"));
+  $("btn-dbg-refresh").addEventListener("click", () => send("debug.refresh"));
+  function addBreakpointFromInput() {
+    const input = $("bp-input");
+    const location = input.value.trim();
+    if (!location) return;
+    send("debug.break_add", { location });
+    input.value = "";
+  }
+  $("btn-bp-add").addEventListener("click", addBreakpointFromInput);
+  $("bp-input").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addBreakpointFromInput(); } });
+
+  // serial pane controls
+  $("serial-position").addEventListener("change", () => {
+    applySerialPlacement($("serial-position").value);
+    saveConfig();
+  });
+  $("btn-ports").addEventListener("click", () => send("serial.refresh"));
+  $("serial-port").addEventListener("change", saveConfig);
+  $("serial-baud").addEventListener("change", saveConfig);
+  $("serial-ending").addEventListener("change", saveConfig);
+  $("btn-serial-connect").addEventListener("click", () => {
+    if (serialConnected) { send("serial.disconnect"); return; }
+    const port = $("serial-port").value;
+    if (!port) { toast("没有可用的串口，先点 ⟳ 刷新", true); return; }
+    const baud = parseInt($("serial-baud").value, 10) || 115200;
+    $("serial-status").textContent = "连接中…";
+    $("serial-status").className = "status muted";
+    send("serial.connect", { port, baud });
+  });
+  $("serial-pause").addEventListener("change", () => {
+    serialPausedRender = $("serial-pause").checked;
+    if (!serialPausedRender) renderSerial(true);
+  });
+  $("serial-filter").addEventListener("input", () => { if (!serialPausedRender) renderSerial(true); });
+  $("serial-ts").addEventListener("change", () => { if (!serialPausedRender) renderSerial(true); });
+  $("serial-follow").addEventListener("change", () => { if (!serialPausedRender) renderSerial(); });
+  $("btn-clear").addEventListener("click", () => {
+    serialLines = [];
+    serialPending = "";
+    send("serial.clearLog");
+    renderSerial(true);
+  });
+  $("btn-save-log").addEventListener("click", () => send("serial.saveLog"));
+  $("btn-output").addEventListener("click", () => send("serial.revealOutput"));
+  $("btn-send").addEventListener("click", sendSerialInput);
+  $("serial-send-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); }
+  });
+
+  // initial paint
+  renderBaudOptions(115200);
+  renderPortOptions([], "");
+  setSerialConnected(false, "未连接");
+  applySerialPlacement("right");
+  updateJobButtons();
+  renderDebug();
   send("init");
   // The page can outlive a plugin reload: ask again if no configuration arrived.
   setTimeout(() => { if (!cfg) send("init"); }, 1200);

@@ -1,0 +1,746 @@
+//! In-IDE debugging backend: a GDB Server (probe-rs or SEGGER J-Link) plus
+//! `arm-none-eabi-gdb -i=mi` driven over GDB/MI. The Agent parses MI records
+//! and forwards state/stop/stack/variables/registers/breakpoints as JSON-RPC
+//! notifications to the plugin.
+
+use crate::jobs::{notify_line, Out};
+use serde_json::{json, Map, Value};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpStream;
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::Mutex as AsyncMutex;
+use tokio::task::JoinHandle;
+
+const TOKEN_STACK: u32 = 1;
+const TOKEN_VARIABLES: u32 = 2;
+const TOKEN_REGISTERS: u32 = 3;
+const TOKEN_BREAKPOINTS: u32 = 4;
+const TOKEN_SELECT: u32 = 0;
+
+fn query_lines() -> [String; 4] {
+    [
+        format!("{TOKEN_STACK}-stack-list-frames"),
+        format!("{TOKEN_VARIABLES}-stack-list-variables --all-values"),
+        format!("{TOKEN_REGISTERS}-data-list-register-values x"),
+        format!("{TOKEN_BREAKPOINTS}-break-list"),
+    ]
+}
+
+struct ActiveDebug {
+    #[allow(dead_code)]
+    id: u64,
+    server: Option<Child>,
+    gdb: Child,
+    gdb_in: Arc<AsyncMutex<ChildStdin>>,
+    #[allow(dead_code)]
+    reader: JoinHandle<()>,
+}
+
+#[derive(Default)]
+pub struct DebugManager {
+    next_id: u64,
+    session: Option<ActiveDebug>,
+}
+
+impl DebugManager {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub async fn start(&mut self, params: &Value, out: &Out) -> Result<Value, (i32, String)> {
+        self.stop_internal(out, false).await;
+
+        let backend = params.get("backend").and_then(Value::as_str).unwrap_or("jlink").to_lowercase();
+        let backend = if backend == "probe-rs" || backend == "probers" { "probe-rs" } else { "jlink" };
+        let elf = param_str(params, "elf");
+        if elf.is_empty() {
+            return Err((-32602, "debug.start needs 'elf'".into()));
+        }
+        if !Path::new(&elf).is_file() {
+            return Err((-32000, format!("debug: ELF file not found: {elf}")));
+        }
+        let protocol = {
+            let value = param_str(params, "protocol").to_lowercase();
+            if value == "jtag" { "JTAG".to_string() } else { "SWD".to_string() }
+        };
+        let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).max(100);
+        let default_port = if backend == "probe-rs" { 1337 } else { 2331 };
+        let port = params
+            .get("port")
+            .and_then(Value::as_u64)
+            .filter(|p| *p >= 1024 && *p <= 65535)
+            .unwrap_or(default_port) as u16;
+        let load = params.get("load").and_then(Value::as_bool).unwrap_or(false);
+        let reset_halt = params.get("reset_halt").and_then(Value::as_bool).unwrap_or(true);
+        let continue_after = params.get("continue").and_then(Value::as_bool).unwrap_or(false);
+
+        let server_program;
+        let mut server_args: Vec<String> = Vec::new();
+        if backend == "probe-rs" {
+            server_program = non_empty(param_str(params, "probe_rs"), "probe-rs");
+            server_args.push("gdb".into());
+            let chip = param_str(params, "chip");
+            if !chip.is_empty() {
+                server_args.push("--chip".into());
+                server_args.push(chip);
+            }
+            let chip_yaml = param_str(params, "chip_yaml");
+            if !chip_yaml.is_empty() {
+                server_args.push("--chip-description-path".into());
+                server_args.push(chip_yaml);
+            }
+            let proto = if protocol == "JTAG" { "jtag" } else { "swd" };
+            server_args.extend(["--protocol".into(), proto.into(), "--speed".into(), speed.to_string()]);
+            server_args.push("--gdb-connection-string".into());
+            server_args.push(format!("127.0.0.1:{port}"));
+            if reset_halt {
+                server_args.push("--reset-halt".into());
+            }
+        } else {
+            server_program = {
+                let configured = param_str(params, "jlink_gdbserver");
+                if configured.is_empty() { find_jlink_gdbserver().unwrap_or_else(|| "JLinkGDBServerCL".into()) } else { configured }
+            };
+            let device = param_str(params, "device");
+            if device.is_empty() {
+                return Err((-32602, "debug.start needs 'device' (J-Link device name, e.g. HC32F460xE)".into()));
+            }
+            server_args.extend([
+                "-select".into(), "USB".into(),
+                "-device".into(), device,
+                "-if".into(), protocol.clone(),
+                "-speed".into(), speed.to_string(),
+                "-port".into(), port.to_string(),
+                "-nogui".into(),
+            ]);
+        }
+
+        let server_log: Arc<std::sync::Mutex<String>> = Arc::new(std::sync::Mutex::new(String::new()));
+        let mut server_cmd = Command::new(&server_program);
+        server_cmd.args(&server_args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let mut server = server_cmd.spawn().map_err(|error| {
+            (-32000, format!("debug: cannot start GDB server `{server_program}`: {error}"))
+        })?;
+        record_stream(server.stdout.take(), server_log.clone());
+        record_stream(server.stderr.take(), server_log.clone());
+
+        // Wait until the GDB server listens on the port (or dies while starting).
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut ready = false;
+        loop {
+            if let Ok(Some(status)) = server.try_wait() {
+                let log = tail_of(&server_log);
+                let _ = out.send(notify_line("debug.error", json!({
+                    "msg": format!("GDB server exited before accepting connections ({status}). {log}"),
+                })));
+                return Err((-32000, format!("debug: GDB server exited early: {status}. {log}")));
+            }
+            if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+                ready = true;
+                break;
+            }
+            if Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        if !ready {
+            let log = tail_of(&server_log);
+            let _ = server.kill().await;
+            let message = format!("debug: GDB server did not open port {port} within 20 s. {log}");
+            let _ = out.send(notify_line("debug.error", json!({ "msg": message })));
+            return Err((-32000, message));
+        }
+
+        let gdb_path = non_empty(param_str(params, "gdb_path"), "arm-none-eabi-gdb");
+        let mut gdb_cmd = Command::new(&gdb_path);
+        gdb_cmd
+            .args(["-i=mi", "-q", &elf])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let mut gdb = gdb_cmd
+            .spawn()
+            .map_err(|error| (-32000, format!("debug: cannot start GDB `{gdb_path}`: {error}")))?;
+        let gdb_stdin = gdb.stdin.take().ok_or((-32000, "debug: GDB stdin unavailable".to_string()))?;
+        let gdb_in = Arc::new(AsyncMutex::new(gdb_stdin));
+        let stdout = gdb.stdout.take().ok_or((-32000, "debug: GDB stdout unavailable".to_string()))?;
+
+        self.next_id += 1;
+        let session_id = self.next_id;
+        let out_reader = out.clone();
+        let gdb_in_reader = gdb_in.clone();
+        let reader = tokio::spawn(async move {
+            read_gdb_output(stdout, out_reader, gdb_in_reader).await;
+        });
+
+        let mut commands: Vec<String> = vec![format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}")];
+        if backend == "jlink" && reset_halt {
+            commands.push("-interpreter-exec console \"monitor reset halt\"".into());
+        }
+        if load {
+            commands.push("-interpreter-exec console \"load\"".into());
+        }
+        if continue_after {
+            commands.push("-exec-continue".into());
+        } else {
+            commands.extend(query_lines());
+        }
+        for command in commands {
+            write_mi(&gdb_in, &command).await;
+        }
+
+        let _ = out.send(notify_line("debug.state", json!({
+            "state": if continue_after { "running" } else { "halted" },
+            "sessionId": session_id,
+            "backend": backend,
+            "port": port,
+        })));
+
+        self.session = Some(ActiveDebug { id: session_id, server: Some(server), gdb, gdb_in, reader });
+        Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
+    }
+
+    /// Sends one MI command to the running GDB.
+    pub async fn simple(&mut self, command: &str, out: &Out) -> Result<Value, (i32, String)> {
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        write_mi(&session.gdb_in, command).await;
+        let _ = out;
+        Ok(json!({ "sent": true }))
+    }
+
+    pub async fn queries(&mut self, out: &Out) -> Result<Value, (i32, String)> {
+        if self.session.is_none() {
+            return Err((-32001, "No debug session is running".into()));
+        }
+        if let Some(session) = self.session.as_ref() {
+            for line in query_lines() {
+                write_mi(&session.gdb_in, &line).await;
+            }
+        }
+        let _ = out;
+        Ok(json!({ "requested": true }))
+    }
+
+    pub async fn reset(&mut self, out: &Out) -> Result<Value, (i32, String)> {
+        if self.session.is_none() {
+            return Err((-32001, "No debug session is running".into()));
+        }
+        if let Some(session) = self.session.as_ref() {
+            write_mi(&session.gdb_in, "-interpreter-exec console \"monitor reset halt\"").await;
+            for line in query_lines() {
+                write_mi(&session.gdb_in, &line).await;
+            }
+            let _ = out;
+            let _ = out.send(notify_line("debug.state", json!({ "state": "halted" })));
+        }
+        Ok(json!({ "reset": true }))
+    }
+
+    pub async fn insert_breakpoint(&mut self, params: &Value, out: &Out) -> Result<Value, (i32, String)> {
+        let location = param_str(params, "location");
+        if location.is_empty() {
+            return Err((-32602, "debug.break_insert needs 'location' (file:line or function)".into()));
+        }
+        let escaped = location.replace('\\', "\\\\").replace('"', "\\\"");
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        write_mi(&session.gdb_in, &format!("-break-insert \"{escaped}\"")).await;
+        write_mi(&session.gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
+        let _ = out;
+        Ok(json!({ "requested": true }))
+    }
+
+    pub async fn delete_breakpoint(&mut self, params: &Value, out: &Out) -> Result<Value, (i32, String)> {
+        let number = params.get("number").and_then(Value::as_u64).ok_or((-32602, "debug.break_delete needs 'number'".into()))?;
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        write_mi(&session.gdb_in, &format!("-break-delete {number}")).await;
+        write_mi(&session.gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
+        let _ = out;
+        Ok(json!({ "requested": true }))
+    }
+
+    pub async fn stop(&mut self, out: &Out) -> Result<Value, (i32, String)> {
+        self.stop_internal(out, true).await;
+        Ok(json!({ "stopped": true }))
+    }
+
+    async fn stop_internal(&mut self, out: &Out, notify: bool) {
+        if let Some(mut session) = self.session.take() {
+            session.reader.abort();
+            let _ = session.gdb.kill().await;
+            if let Some(mut server) = session.server.take() {
+                let _ = server.kill().await;
+            }
+            if notify {
+                let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));
+            }
+        }
+    }
+}
+
+fn param_str(params: &Value, key: &str) -> String {
+    params.get(key).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string()
+}
+
+fn non_empty(value: String, fallback: &str) -> String {
+    if value.is_empty() { fallback.to_string() } else { value }
+}
+
+pub fn find_jlink_gdbserver() -> Option<String> {
+    if let Ok(path) = std::env::var("JLINK_GDBSERVER") {
+        if Path::new(&path).is_file() {
+            return Some(path);
+        }
+    }
+    let candidates = [
+        r"D:/armtools/JLink_V950/JLinkGDBServerCL.exe",
+        r"C:/Program Files/SEGGER/JLink/JLinkGDBServerCL.exe",
+        r"C:/Program Files (x86)/SEGGER/JLink/JLinkGDBServerCL.exe",
+    ];
+    candidates.iter().find(|path| Path::new(path).is_file()).map(|path| (*path).to_string())
+}
+
+fn record_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    stream: Option<R>,
+    log: Arc<std::sync::Mutex<String>>,
+) {
+    let Some(mut stream) = stream else { return };
+    tokio::spawn(async move {
+        let mut buf = [0u8; 2048];
+        loop {
+            use tokio::io::AsyncReadExt;
+            match stream.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    let text = String::from_utf8_lossy(&buf[..n]);
+                    if let Ok(mut guard) = log.lock() {
+                        guard.push_str(&text);
+                        if guard.len() > 8192 {
+                            let cut = guard.len() - 4096;
+                            let cut = (cut..guard.len()).find(|i| guard.is_char_boundary(*i)).unwrap_or(guard.len());
+                            guard.drain(..cut);
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+fn tail_of(log: &Arc<std::sync::Mutex<String>>) -> String {
+    let text = log.lock().map(|g| g.clone()).unwrap_or_default();
+    let trimmed = text.trim();
+    if trimmed.len() <= 600 { trimmed.to_string() } else { format!("…{}", &trimmed[trimmed.len() - 600..]) }
+}
+
+async fn write_mi(gdb_in: &Arc<AsyncMutex<ChildStdin>>, command: &str) {
+    let mut stdin = gdb_in.lock().await;
+    let _ = stdin.write_all(format!("{command}\n").as_bytes()).await;
+    let _ = stdin.flush().await;
+}
+
+async fn read_gdb_output(stdout: tokio::process::ChildStdout, out: Out, gdb_in: Arc<AsyncMutex<ChildStdin>>) {
+    let mut lines = BufReader::new(stdout).lines();
+    let mut last_result: Option<MiRecord> = None;
+    while let Ok(Some(line)) = lines.next_line().await {
+        let Some(record) = parse_mi_line(&line) else { continue };
+        match record.kind {
+            '~' | '&' | '@' => {
+                if !record.text.is_empty() {
+                    let _ = out.send(notify_line("debug.console", json!({ "text": record.text })));
+                }
+            }
+            '*' => {
+                if record.class == "stopped" {
+                    let reason = record.fields["reason"].as_str().unwrap_or("stopped").to_string();
+                    let frame = &record.fields["frame"];
+                    let stop = json!({
+                        "reason": reason,
+                        "func": frame["func"].as_str().unwrap_or(""),
+                        "file": frame["file"].as_str().unwrap_or(""),
+                        "fullname": frame["fullname"].as_str().unwrap_or(""),
+                        "line": frame["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
+                        "threadId": record.fields["thread-id"].as_str().unwrap_or(""),
+                    });
+                    let _ = out.send(notify_line("debug.state", json!({ "state": if reason == "exited-normally" || reason == "exited" { "exited" } else { "stopped" } })));
+                    let _ = out.send(notify_line("debug.stopped", stop));
+                    for query in query_lines() {
+                        write_mi(&gdb_in, &query).await;
+                    }
+                } else if record.class == "running" {
+                    let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
+                }
+            }
+            '^' => {
+                if record.class == "running" {
+                    let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
+                } else if record.class == "error" {
+                    let _ = out.send(notify_line("debug.error", json!({ "msg": record.fields["msg"].as_str().unwrap_or("GDB error") })));
+                } else if record.class == "done" {
+                    match record.token {
+                        Some(TOKEN_STACK) => {
+                            let frames = map_stack(&record.fields);
+                            let _ = out.send(notify_line("debug.stack", json!({ "frames": frames })));
+                        }
+                        Some(TOKEN_VARIABLES) => {
+                            let variables = map_variables(&record.fields);
+                            let _ = out.send(notify_line("debug.variables", json!({ "variables": variables })));
+                        }
+                        Some(TOKEN_REGISTERS) => {
+                            let registers = map_registers(&record.fields);
+                            let _ = out.send(notify_line("debug.registers", json!({ "registers": registers })));
+                        }
+                        Some(TOKEN_BREAKPOINTS) => {
+                            let breakpoints = map_breakpoints(&record.fields);
+                            let _ = out.send(notify_line("debug.breakpoints", json!({ "breakpoints": breakpoints })));
+                        }
+                        _ => {}
+                    }
+                }
+                last_result = Some(record);
+            }
+            _ => {}
+        }
+    }
+    let _ = last_result;
+    let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));
+}
+
+fn map_stack(fields: &Value) -> Vec<Value> {
+    let list = fields["stack"].as_array().cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|item| {
+            let frame = item.get("frame").unwrap_or(item);
+            Some(json!({
+                "level": frame["level"].as_str().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0),
+                "func": frame["func"].as_str().unwrap_or("??"),
+                "file": frame["file"].as_str().unwrap_or(""),
+                "fullname": frame["fullname"].as_str().unwrap_or(""),
+                "line": frame["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
+                "addr": frame["addr"].as_str().unwrap_or(""),
+            }))
+        })
+        .collect()
+}
+
+fn map_variables(fields: &Value) -> Vec<Value> {
+    let list = fields["variables"].as_array().cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|item| {
+            let name = item.get("name").and_then(Value::as_str)?;
+            Some(json!({
+                "name": name,
+                "value": item.get("value").and_then(Value::as_str).unwrap_or(""),
+                "type": item.get("type").and_then(Value::as_str).unwrap_or(""),
+            }))
+        })
+        .collect()
+}
+
+fn map_registers(fields: &Value) -> Vec<Value> {
+    let list = fields["register-values"].as_array().cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|item| {
+            Some(json!({
+                "number": item.get("number").and_then(Value::as_str).unwrap_or(""),
+                "value": item.get("value").and_then(Value::as_str).unwrap_or(""),
+            }))
+        })
+        .collect()
+}
+
+fn map_breakpoints(fields: &Value) -> Vec<Value> {
+    let table = &fields["BreakpointTable"];
+    let rows = table["body"].as_array().cloned().unwrap_or_default();
+    rows.iter()
+        .filter_map(|row| {
+            let bkpt = row.get("bkpt").unwrap_or(row);
+            Some(json!({
+                "number": bkpt["number"].as_str().unwrap_or(""),
+                "type": bkpt["type"].as_str().unwrap_or(""),
+                "enabled": bkpt["enabled"].as_str().unwrap_or("n") == "y",
+                "func": bkpt["func"].as_str().unwrap_or(""),
+                "file": bkpt["file"].as_str().unwrap_or(""),
+                "line": bkpt["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
+                "addr": bkpt["addr"].as_str().unwrap_or(""),
+            }))
+        })
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// GDB/MI output parser
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MiRecord {
+    pub token: Option<u32>,
+    pub kind: char,
+    pub class: String,
+    pub fields: Value,
+    pub text: String,
+}
+
+/// Parses one line of GDB/MI output. Returns `None` for lines that are not MI
+/// records (for example the `(gdb)` prompt).
+pub fn parse_mi_line(line: &str) -> Option<MiRecord> {
+    let line = line.trim_end_matches(['\r', '\n']);
+    if line.is_empty() || line.starts_with("(gdb)") {
+        return None;
+    }
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0usize;
+    while i < chars.len() && chars[i].is_ascii_digit() {
+        i += 1;
+    }
+    let token = if i > 0 && i < chars.len() && matches!(chars[i], '^' | '*' | '+' | '=' | '~' | '@' | '&') {
+        line[..i].parse::<u32>().ok()
+    } else {
+        i = 0;
+        None
+    };
+    let kind = *chars.get(i)?;
+    if !matches!(kind, '^' | '*' | '+' | '=' | '~' | '@' | '&') {
+        return None;
+    }
+    i += 1;
+    if matches!(kind, '~' | '@' | '&') {
+        let text = if chars.get(i) == Some(&'"') {
+            parse_mi_string(&chars, &mut i)
+        } else {
+            chars[i..].iter().collect::<String>()
+        };
+        return Some(MiRecord { token, kind, class: String::new(), fields: Value::Null, text });
+    }
+    let mut class = String::new();
+    while i < chars.len() && chars[i] != ',' {
+        class.push(chars[i]);
+        i += 1;
+    }
+    let mut fields = Value::Object(Map::new());
+    if i < chars.len() && chars[i] == ',' {
+        i += 1;
+        fields = parse_fields(&chars, &mut i);
+    }
+    Some(MiRecord { token, kind, class, fields, text: String::new() })
+}
+
+fn parse_fields(c: &[char], i: &mut usize) -> Value {
+    let mut map = Map::new();
+    while *i < c.len() {
+        while *i < c.len() && c[*i] == ',' {
+            *i += 1;
+        }
+        if *i >= c.len() || matches!(c[*i], '}' | ']') {
+            break;
+        }
+        let Some(key) = parse_key(c, i) else { break };
+        if c.get(*i) == Some(&'=') {
+            *i += 1;
+            let value = parse_value(c, i);
+            map.insert(key, value);
+        } else {
+            // Bare word without '=': keep it as a key with a null value.
+            map.insert(key, Value::Null);
+        }
+        if c.get(*i) == Some(&',') {
+            *i += 1;
+        }
+    }
+    Value::Object(map)
+}
+
+fn parse_key(c: &[char], i: &mut usize) -> Option<String> {
+    let start = *i;
+    while *i < c.len() && !matches!(c[*i], '=' | ',' | '}' | ']' | '{' | '[' | '"') {
+        *i += 1;
+    }
+    if *i == start {
+        return None;
+    }
+    Some(c[start..*i].iter().collect())
+}
+
+fn parse_value(c: &[char], i: &mut usize) -> Value {
+    match c.get(*i) {
+        Some('"') => Value::String(parse_mi_string(c, i)),
+        Some('{') => {
+            *i += 1;
+            let value = parse_fields(c, i);
+            if c.get(*i) == Some(&'}') {
+                *i += 1;
+            }
+            value
+        }
+        Some('[') => {
+            *i += 1;
+            let mut items = Vec::new();
+            while *i < c.len() {
+                while *i < c.len() && c[*i] == ',' {
+                    *i += 1;
+                }
+                if *i >= c.len() {
+                    break;
+                }
+                if c[*i] == ']' {
+                    *i += 1;
+                    break;
+                }
+                items.push(parse_list_item(c, i));
+            }
+            Value::Array(items)
+        }
+        _ => {
+            let mut text = String::new();
+            while *i < c.len() && !matches!(c[*i], ',' | ']' | '}') {
+                text.push(c[*i]);
+                *i += 1;
+            }
+            Value::String(text.trim().to_string())
+        }
+    }
+}
+
+/// A list item is either a plain value or a `key=value` pair (MI writes lists
+/// of tuples as `[frame={...},frame={...}]`).
+fn parse_list_item(c: &[char], i: &mut usize) -> Value {
+    if matches!(c.get(*i), Some('"') | Some('{') | Some('[')) {
+        return parse_value(c, i);
+    }
+    let start = *i;
+    while *i < c.len() && !matches!(c[*i], '=' | ',' | ']' | '}' | '{' | '[' | '"') {
+        *i += 1;
+    }
+    let word: String = c[start..*i].iter().collect();
+    if c.get(*i) == Some(&'=') {
+        *i += 1;
+        let value = parse_value(c, i);
+        let mut map = Map::new();
+        map.insert(word, value);
+        Value::Object(map)
+    } else {
+        Value::String(word.trim().to_string())
+    }
+}
+
+fn parse_mi_string(c: &[char], i: &mut usize) -> String {
+    // *i points at the opening quote.
+    *i += 1;
+    let mut out = String::new();
+    while *i < c.len() {
+        let ch = c[*i];
+        *i += 1;
+        match ch {
+            '"' => break,
+            '\\' if *i < c.len() => {
+                let esc = c[*i];
+                *i += 1;
+                match esc {
+                    'n' => out.push('\n'),
+                    't' => out.push('\t'),
+                    'r' => out.push('\r'),
+                    'a' => out.push('\u{07}'),
+                    'b' => out.push('\u{08}'),
+                    'f' => out.push('\u{0c}'),
+                    'v' => out.push('\u{0b}'),
+                    'e' => out.push('\u{1b}'),
+                    '0'..='7' => {
+                        let mut value = esc.to_digit(8).unwrap_or(0);
+                        let mut count = 0;
+                        while count < 2 && *i < c.len() {
+                            if let Some(digit) = c[*i].to_digit(8) {
+                                value = value * 8 + digit;
+                                *i += 1;
+                                count += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        if let Some(ch) = char::from_u32(value) {
+                            out.push(ch);
+                        }
+                    }
+                    other => out.push(other),
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_stopped_record_with_frame() {
+        let line = r#"*stopped,reason="breakpoint-hit",disp="keep",bkptno="1",frame={addr="0x08000100",func="main",args=[],file="src/main.c",fullname="C:/p/src/main.c",line="42"},thread-id="1",stopped-threads="all""#;
+        let record = parse_mi_line(line).unwrap();
+        assert_eq!(record.kind, '*');
+        assert_eq!(record.class, "stopped");
+        assert_eq!(record.fields["reason"], "breakpoint-hit");
+        assert_eq!(record.fields["frame"]["func"], "main");
+        assert_eq!(record.fields["frame"]["file"], "src/main.c");
+        assert_eq!(record.fields["frame"]["line"], "42");
+        assert_eq!(record.fields["thread-id"], "1");
+    }
+
+    #[test]
+    fn parses_tokenised_stack_and_variables() {
+        let line = r#"12^done,stack=[frame={level="0",addr="0x08000100",func="main",file="main.c",line="42"},frame={level="1",addr="0x08000200",func="Reset_Handler",file="startup.c",line="10"}]"#;
+        let record = parse_mi_line(line).unwrap();
+        assert_eq!(record.token, Some(12));
+        assert_eq!(record.class, "done");
+        let frames = map_stack(&record.fields);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0]["func"], "main");
+        assert_eq!(frames[0]["line"], 42);
+        assert_eq!(frames[1]["func"], "Reset_Handler");
+
+        let vars = parse_mi_line(r#"2^done,variables=[{name="count",value="3"},{name="name",value="\"abc\""}]"#).unwrap();
+        let vars = map_variables(&vars.fields);
+        assert_eq!(vars[0]["name"], "count");
+        assert_eq!(vars[0]["value"], "3");
+        assert_eq!(vars[1]["value"], "\"abc\"");
+    }
+
+    #[test]
+    fn parses_register_values_and_breakpoints() {
+        let regs = parse_mi_line(r#"3^done,register-values=[{number="0",value="0x0"},{number="15",value="0x20001000"}]"#).unwrap();
+        let regs = map_registers(&regs.fields);
+        assert_eq!(regs[1]["value"], "0x20001000");
+
+        let table = r#"4^done,BreakpointTable={nr_rows="1",nr_cols="6",hdr=[],body=[bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x08000100",func="main",file="main.c",line="42",thread-groups=["i1"],times="0"}]}"#;
+        let bp = parse_mi_line(table).unwrap();
+        let bps = map_breakpoints(&bp.fields);
+        assert_eq!(bps.len(), 1);
+        assert_eq!(bps[0]["number"], "1");
+        assert_eq!(bps[0]["func"], "main");
+        assert_eq!(bps[0]["line"], 42);
+        assert_eq!(bps[0]["enabled"], true);
+    }
+
+    #[test]
+    fn parses_console_and_errors_and_escapes() {
+        let console = parse_mi_line(r#"~"Loading section .text, size 0x400 lma 0x8000000\n""#).unwrap();
+        assert_eq!(console.kind, '~');
+        assert_eq!(console.text, "Loading section .text, size 0x400 lma 0x8000000\n");
+        let error = parse_mi_line(r#"^error,msg="No symbol table is loaded.  Use the \"file\" command.""#).unwrap();
+        assert_eq!(error.class, "error");
+        assert_eq!(error.fields["msg"], "No symbol table is loaded.  Use the \"file\" command.");
+        assert!(parse_mi_line("(gdb)").is_none());
+        assert!(parse_mi_line("=thread-selected,id=\"1\"").is_some());
+    }
+}

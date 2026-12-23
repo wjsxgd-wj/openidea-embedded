@@ -1,37 +1,89 @@
 id = "openidea.embedded"
 name = "OpenIDEA Embedded"
 version = "0.1.0"
-description = "Cortex-M embedded development: CMake, ARM GCC, J-Link and serial tools."
+description = "Cortex-M embedded development: CMake, ARM GCC, J-Link, in-IDE debugging and serial tools."
 authors = ["OpenIDEA Embedded"]
 license = "MIT"
 categories = ["tools"]
 engines.openidea = "^1.24"
 wasm = "dist/plugin.wasm"
-activation = ["on-view:embedded.workbench", "on-view:embedded.serial"]
+activation = ["on-view:embedded.workbench"]
 
 [capabilities]
 required = []
 optional = ["project.read", "storage", "process:openidea-embedded-agent"]
 
 [capabilities.reasons]
-"project.read" = "Reads the open project's root and configuration files (CMakePresets.json, .openidea/settings.toml) to pre-fill the workbench configuration."
-"storage" = "Stores the workbench configuration (preset, commands, serial port) per project so it survives restarts."
-"process:openidea-embedded-agent" = "Starts the local OpenIDEA Embedded Agent (openidea-embedded-agent.exe) to inspect the project, detect the ARM GCC / CMake / Ninja toolchain, run build/flash jobs and talk to serial ports."
+"project.read" = "Reads the open project's root and configuration files (CMakePresets.json, .openidea/settings.toml, mcu-tools.toml) to pre-fill the workbench configuration."
+"storage" = "Stores the workbench configuration (preset, commands, debug backend, serial port, layout) per project so it survives restarts."
+"process:openidea-embedded-agent" = "Starts the local OpenIDEA Embedded Agent (openidea-embedded-agent.exe) to inspect the project, detect the ARM GCC / CMake / Ninja toolchain, run build/flash jobs, drive the debugger (GDB Server + GDB/MI) and talk to serial ports."
 
 [[contributes.commands]]
 id = "embedded.agent.ping"
 title = "Embedded: Ping Agent"
 category = "Embedded"
 
+[[contributes.commands]]
+id = "embedded.build"
+title = "Embedded: Build"
+category = "Embedded"
+
+[[contributes.commands]]
+id = "embedded.flash"
+title = "Embedded: Flash"
+category = "Embedded"
+
+[[contributes.commands]]
+id = "embedded.buildFlash"
+title = "Embedded: Build + Flash"
+category = "Embedded"
+
+[[contributes.commands]]
+id = "embedded.debug"
+title = "Embedded: Debug / Continue"
+category = "Embedded"
+
+[[contributes.commands]]
+id = "embedded.debug.halt"
+title = "Embedded: Halt"
+category = "Embedded"
+
+[[contributes.commands]]
+id = "embedded.debug.reset"
+title = "Embedded: Reset"
+category = "Embedded"
+
+[[contributes.commands]]
+id = "embedded.debug.stop"
+title = "Embedded: Stop Debugging"
+category = "Embedded"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.build"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.flash"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug.halt"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug.reset"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug.stop"
+
 [[contributes.views]]
 id = "embedded.workbench"
 title = "Embedded"
 location = "bottom"
 web = "web/workbench.html"
-
-[[contributes.views]]
-id = "embedded.serial"
-title = "Embedded Serial"
-location = "bottom"
-secondary = true
-web = "web/serial.html"

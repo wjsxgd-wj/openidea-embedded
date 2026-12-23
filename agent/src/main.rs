@@ -1,3 +1,4 @@
+mod debug;
 mod inspect;
 mod jobs;
 mod probe;
@@ -26,6 +27,7 @@ async fn main() {
 struct App {
     jobs: JobManager,
     serial: serial::SerialManager,
+    debug: debug::DebugManager,
 }
 
 async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -51,7 +53,11 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     });
 
     let mut reader = BufReader::new(stdin);
-    let mut app = App { jobs: JobManager::new(), serial: serial::SerialManager::new() };
+    let mut app = App {
+        jobs: JobManager::new(),
+        serial: serial::SerialManager::new(),
+        debug: debug::DebugManager::new(),
+    };
     let mut line = Vec::with_capacity(4096);
 
     loop {
@@ -89,6 +95,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // stdin closed: stop the jobs we started, then let the writer drain.
     app.jobs.cancel_all();
     app.serial.close_all();
+    let _ = app.debug.stop(&out_tx).await;
     drop(out_tx);
     let _ = writer.await;
     Ok(())
@@ -139,6 +146,18 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
         "serial.open" => app.serial.open(&params, out),
         "serial.write" => app.serial.write(&params),
         "serial.close" => app.serial.close(&params),
+        "debug.start" => app.debug.start(&params, out).await,
+        "debug.stop" => app.debug.stop(out).await,
+        "debug.continue" => app.debug.simple("-exec-continue", out).await,
+        "debug.halt" => app.debug.simple("-exec-interrupt", out).await,
+        "debug.step_over" => app.debug.simple("-exec-next", out).await,
+        "debug.step_into" => app.debug.simple("-exec-step", out).await,
+        "debug.step_out" => app.debug.simple("-exec-finish", out).await,
+        "debug.reset" => app.debug.reset(out).await,
+        "debug.refresh" => app.debug.queries(out).await,
+        "debug.break_list" => app.debug.queries(out).await,
+        "debug.break_insert" => app.debug.insert_breakpoint(&params, out).await,
+        "debug.break_delete" => app.debug.delete_breakpoint(&params, out).await,
         _ => Err((-32601, format!("Method not found: {}", request.method))),
     };
 
@@ -217,7 +236,11 @@ mod tests {
             params: Value::Null,
         };
         let (tx, _rx) = mpsc::unbounded_channel();
-        let mut app = App { jobs: JobManager::new(), serial: serial::SerialManager::new() };
+        let mut app = App {
+            jobs: JobManager::new(),
+            serial: serial::SerialManager::new(),
+            debug: debug::DebugManager::new(),
+        };
         let response = dispatch(request, &mut app, &tx).await.unwrap();
         assert_eq!(response.error.unwrap().code, -32601);
     }
@@ -231,7 +254,11 @@ mod tests {
             params: Value::Null,
         };
         let (tx, _rx) = mpsc::unbounded_channel();
-        let mut app = App { jobs: JobManager::new(), serial: serial::SerialManager::new() };
+        let mut app = App {
+            jobs: JobManager::new(),
+            serial: serial::SerialManager::new(),
+            debug: debug::DebugManager::new(),
+        };
         let response = dispatch(request, &mut app, &tx).await.unwrap();
         assert_eq!(response.result.unwrap()["protocolVersion"], PROTOCOL_VERSION);
     }
