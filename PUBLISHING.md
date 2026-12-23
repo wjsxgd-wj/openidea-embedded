@@ -91,12 +91,12 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 本次 v0.1.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（223,381 字节，已签名 by `wjsxgd`）
-- SHA-256：`eacccd3289fa16746e87ab8d189817aa905888f1e7b59dec4b26dc4f128e7bad`
-- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,009,318 字节）
-- Windows Agent SHA-256：`ac7dde2f4b328302ee4109c1510a957f6da2dea798d91c91e82d11c6c3bfc81c`
-- `release-out/openidea-embedded-agent-linux-x86_64`（3,024,472 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
-- Linux Agent SHA-256：`70f1d657a920e5ab32756a8bdfc64e102f0a56e58dec5f9fb9dd3d8c825b4d51`
+- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（223,602 字节，已签名 by `wjsxgd`）
+- SHA-256：`89316aeb45f165803a5e8a8b061288c89afc0d45947f6528abbb9fe879f7fd27`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,090,843 字节）
+- Windows Agent SHA-256：`4bbf2711e6aeb9d3ae4a4ccbd95f36fcababfcae41885281d28785e265de9591`
+- `release-out/openidea-embedded-agent-linux-x86_64`（3,059,600 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
+- Linux Agent SHA-256：`8291a5b7de8860509ef85cd26f7b40e35cd248e8ea83ed37dbad10dcd00832dd`
 - `release-out/SHA256SUMS.txt`
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。

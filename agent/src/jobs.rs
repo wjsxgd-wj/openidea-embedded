@@ -107,7 +107,13 @@ impl JobManager {
 
 async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out) {
     let mut cmd = Command::new(&program);
-    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let (path_key, path_value) = crate::toolpath::path_env();
+    cmd.args(&args)
+        .env(path_key, path_value)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {

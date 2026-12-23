@@ -16,3 +16,6 @@ toml = "0.8"
 serialport = "4"
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.52"

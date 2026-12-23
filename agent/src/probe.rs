@@ -16,7 +16,13 @@ pub async fn probe_list(params: &Value) -> Result<Value, (i32, String)> {
         .to_owned();
 
     let mut cmd = Command::new(&program);
-    cmd.arg("list").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let (path_key, path_value) = crate::toolpath::path_env();
+    cmd.arg("list")
+        .env(path_key, path_value)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
     match timeout(Duration::from_secs(10), cmd.output()).await {
         Err(_) => {
             let error = format!("`{program} list` timed out");

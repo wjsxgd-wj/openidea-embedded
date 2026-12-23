@@ -1088,6 +1088,9 @@ impl SessionState {
                 return;
             }
         };
+        // Switch the workbench to the Output tab even when the task was started
+        // from the IDE main toolbar instead of a button inside the page.
+        post(&json!({ "type": "activateTab", "tab": "output" }));
         let pending = Pending::StartJob { kind: job_kind.to_owned(), label: label.to_owned(), chain_flash };
         let params = json!({ "kind": job_kind, "label": label, "program": program, "args": args });
         match self.agent_request("job.start", params, pending) {

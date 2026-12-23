@@ -131,7 +131,14 @@ impl DebugManager {
 
         let server_log: Arc<std::sync::Mutex<String>> = Arc::new(std::sync::Mutex::new(String::new()));
         let mut server_cmd = Command::new(&server_program);
-        server_cmd.args(&server_args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        let (path_key, path_value) = crate::toolpath::path_env();
+        server_cmd
+            .args(&server_args)
+            .env(path_key, path_value)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
         let mut server = server_cmd.spawn().map_err(|error| {
             (-32000, format!("debug: cannot start GDB server `{server_program}`: {error}"))
         })?;
@@ -172,8 +179,10 @@ impl DebugManager {
 
         let gdb_path = non_empty(param_str(params, "gdb_path"), "arm-none-eabi-gdb");
         let mut gdb_cmd = Command::new(&gdb_path);
+        let (path_key, path_value) = crate::toolpath::path_env();
         gdb_cmd
             .args(["-i=mi", "-q", &elf])
+            .env(path_key, path_value)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

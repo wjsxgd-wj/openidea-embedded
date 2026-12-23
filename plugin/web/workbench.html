@@ -689,6 +689,7 @@
 
   function startJob(op) {
     if (busy) return;
+    activateTab("output");
     busy = true;
     updateJobButtons();
     send(op);
@@ -1418,6 +1419,10 @@
         break;
       case "notice":
         toast(msg.message || "");
+        break;
+      case "activateTab":
+        if (typeof msg.tab === "string") activateTab(msg.tab);
+        else if (msg.tab === "config") activateTab("config");
         break;
       case "agent":
         if (msg.running === false) {

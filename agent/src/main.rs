@@ -3,6 +3,7 @@ mod inspect;
 mod jobs;
 mod probe;
 mod serial;
+mod toolpath;
 mod ws;
 
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
@@ -195,8 +196,10 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
 }
 
 async fn probe(program: &str, args: &[&str]) -> Value {
+    let (path_key, path_value) = toolpath::path_env();
     let output = Command::new(program)
         .args(args)
+        .env(path_key, path_value)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
