@@ -309,7 +309,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 - **`menuconfig` 非交互**：工作台的命令任务 stdin 为空，`menuconfig` 这类交互式 TUI 需要终端输入；
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：8N1、无流控；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）。
-- **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；串口缓冲 2 MiB、显示最多 4000 行。
+- **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；串口终端显示最多 4000 行。
 - 本仓库的 `rust-toolchain.toml` / `.cargo/config.toml` / 本地 SDK 路径依赖是本机环境适配，换机器请按 3.2 节调整。
 
 ---
