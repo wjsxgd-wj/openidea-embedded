@@ -27,40 +27,57 @@ category = "Embedded"
 id = "embedded.build"
 title = "Embedded: Build"
 category = "Embedded"
+icon = "icons/build.svg"
+
+[[contributes.commands]]
+id = "embedded.clean"
+title = "Embedded: Clean"
+category = "Embedded"
+icon = "icons/clean.svg"
 
 [[contributes.commands]]
 id = "embedded.flash"
 title = "Embedded: Flash"
 category = "Embedded"
+icon = "icons/flash.svg"
 
 [[contributes.commands]]
 id = "embedded.build-flash"
 title = "Embedded: Build + Flash"
 category = "Embedded"
+icon = "icons/build-flash.svg"
 
 [[contributes.commands]]
 id = "embedded.debug"
 title = "Embedded: Debug / Continue"
 category = "Embedded"
+icon = "icons/debug.svg"
 
 [[contributes.commands]]
 id = "embedded.debug.halt"
 title = "Embedded: Halt"
 category = "Embedded"
+icon = "icons/halt.svg"
 
 [[contributes.commands]]
 id = "embedded.debug.reset"
 title = "Embedded: Reset"
 category = "Embedded"
+icon = "icons/reset.svg"
 
 [[contributes.commands]]
 id = "embedded.debug.stop"
 title = "Embedded: Stop Debugging"
 category = "Embedded"
+icon = "icons/stop.svg"
 
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "embedded.build"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.clean"
 
 [[contributes.menus]]
 menu = "mainToolbar"
@@ -85,5 +102,6 @@ command = "embedded.debug.stop"
 [[contributes.views]]
 id = "embedded.workbench"
 title = "Embedded"
+icon = "icons/embedded.svg"
 location = "bottom"
 web = "web/workbench.html"

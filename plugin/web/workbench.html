@@ -3,8 +3,11 @@
 <link rel="stylesheet" href="shared.css">
 <style>
   html, body { height: 100%; }
-  body { margin: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px;
+  body { position: fixed; inset: 0; margin: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px;
          color: var(--openidea-fg, inherit); background: var(--openidea-bg, transparent); }
+  .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+  .ico { width: 13px; height: 13px; flex: none; vertical-align: -2px; margin-right: 3px; pointer-events: none; }
+  #btn-config .ico { margin-right: 0; }
   .muted { opacity: .7; }
   .spacer { flex: 1; }
   .mono { font: 12px/1.4 ui-monospace, Consolas, "Cascadia Mono", monospace; }
@@ -128,28 +131,47 @@
 </style>
 </head>
 <body>
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M8 1.6v1.8M8 12.6v1.8M1.6 8h1.8M12.6 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3"/></symbol>
+  <symbol id="i-menuconfig" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.6" fill="currentColor"/><circle cx="10.5" cy="8" r="1.6" fill="currentColor"/><circle cx="6.5" cy="11.5" r="1.6" fill="currentColor"/></symbol>
+  <symbol id="i-build" viewBox="0 0 16 16"><path fill="currentColor" d="M10.9 1.6a3.6 3.6 0 0 0-3.4 4.8L2 11.9a1.2 1.2 0 0 0 0 1.7l.4.4a1.2 1.2 0 0 0 1.7 0l5.5-5.5a3.6 3.6 0 0 0 4.8-3.4l-2.1 1.3-1.7-.4-.4-1.7z"/></symbol>
+  <symbol id="i-rebuild" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13.5 2.5v3.2h-3.2"/></symbol>
+  <symbol id="i-clean" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.5h6.6l.7-8.5M6.7 7v3.7M9.3 7v3.7"/></symbol>
+  <symbol id="i-cancel" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" d="M4 4l8 8M12 4l-8 8"/></symbol>
+  <symbol id="i-flash" viewBox="0 0 16 16"><path fill="currentColor" d="M9.2 1 3 9h4l-1 6 6.5-8.2h-4z"/></symbol>
+  <symbol id="i-buildflash" viewBox="0 0 16 16"><path fill="currentColor" d="M6.5 1 2 8h3.2l-.7 5L9 6.4H5.8z"/><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M11 8.2v4.6M8.7 10.5h4.6"/></symbol>
+  <symbol id="i-debug" viewBox="0 0 16 16"><path fill="currentColor" d="M5 3.2v9.6L13 8z"/></symbol>
+  <symbol id="i-continue" viewBox="0 0 16 16"><path fill="currentColor" d="M4.5 3v10L10 8z"/><rect x="11" y="3" width="2" height="10" rx=".6" fill="currentColor"/></symbol>
+  <symbol id="i-halt" viewBox="0 0 16 16"><rect x="4" y="3" width="3" height="10" rx=".6" fill="currentColor"/><rect x="9" y="3" width="3" height="10" rx=".6" fill="currentColor"/></symbol>
+  <symbol id="i-stepover" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 2.5v6.8M5.2 6.8 8 9.6l2.8-2.8M3.2 13h9.6"/></symbol>
+  <symbol id="i-stepinto" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 2v7.2M5.2 6.6 8 9.4l2.8-2.8"/><circle cx="8" cy="12.8" r="1.3" fill="currentColor"/></symbol>
+  <symbol id="i-stepout" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M8 9.6V2.8M5.2 5.6 8 2.8l2.8 2.8M3.2 13h9.6"/></symbol>
+  <symbol id="i-reset" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M3 8a5 5 0 1 0 1.5-3.5"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M3 2.5v3h3"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 8a5 5 0 1 1-1.5-3.6"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 2.5v3.2h-3.2"/></symbol>
+</svg>
 <div id="topbar">
-  <button id="btn-config" class="icon" title="显示 / 隐藏左侧配置栏">⚙</button>
+  <button id="btn-config" class="icon" title="显示 / 隐藏左侧配置栏"><svg class="ico"><use href="#i-gear"/></svg></button>
   <select id="preset-quick" title="当前 CMake 预设（切换后立即生效）"></select>
   <span class="vsep"></span>
-  <button id="btn-configure" title="CMake configure">Configure</button>
-  <button id="btn-menuconfig" title="Kconfig menuconfig" hidden>menuconfig</button>
-  <button id="btn-build" class="primary" title="Build">Build</button>
-  <button id="btn-rebuild">Rebuild</button>
-  <button id="btn-clean">Clean</button>
-  <button id="btn-cancel" class="danger" disabled>Cancel</button>
+  <button id="btn-configure" title="CMake configure"><svg class="ico"><use href="#i-gear"/></svg>Configure</button>
+  <button id="btn-menuconfig" title="Kconfig menuconfig" hidden><svg class="ico"><use href="#i-menuconfig"/></svg>menuconfig</button>
+  <button id="btn-build" class="primary" title="Build"><svg class="ico"><use href="#i-build"/></svg>Build</button>
+  <button id="btn-rebuild" title="Rebuild"><svg class="ico"><use href="#i-rebuild"/></svg>Rebuild</button>
+  <button id="btn-clean" title="Clean"><svg class="ico"><use href="#i-clean"/></svg>Clean</button>
+  <button id="btn-cancel" class="danger" title="Cancel the running task" disabled><svg class="ico"><use href="#i-cancel"/></svg>Cancel</button>
   <span class="vsep"></span>
-  <button id="btn-flash" title="Program the target with the configured flash command">Flash</button>
-  <button id="btn-build-flash" title="Build, then program the target if the build succeeded">Build + Flash</button>
+  <button id="btn-flash" title="Program the target with the configured flash command"><svg class="ico"><use href="#i-flash"/></svg>Flash</button>
+  <button id="btn-build-flash" title="Build, then program the target if the build succeeded"><svg class="ico"><use href="#i-buildflash"/></svg>Build + Flash</button>
   <span class="vsep"></span>
-  <button id="btn-debug" class="primary dbg-btn" title="Start a debug session (flash/attach + halt)">▶ Debug</button>
-  <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled>Continue</button>
-  <button id="btn-debug-halt" class="dbg-btn" title="Halt" disabled>Halt</button>
-  <button id="btn-debug-over" class="dbg-btn" title="Step Over" disabled>Step Over</button>
-  <button id="btn-debug-into" class="dbg-btn" title="Step Into" disabled>Step Into</button>
-  <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled>Step Out</button>
-  <button id="btn-debug-reset" class="dbg-btn" title="Reset and halt" disabled>Reset</button>
-  <button id="btn-debug-stop" class="danger dbg-btn" title="Stop debugging" disabled>Stop</button>
+  <button id="btn-debug" class="primary dbg-btn" title="Start a debug session (flash/attach + halt)"><svg class="ico"><use href="#i-debug"/></svg>Debug</button>
+  <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled><svg class="ico"><use href="#i-continue"/></svg>Continue</button>
+  <button id="btn-debug-halt" class="dbg-btn" title="Halt" disabled><svg class="ico"><use href="#i-halt"/></svg>Halt</button>
+  <button id="btn-debug-over" class="dbg-btn" title="Step Over" disabled><svg class="ico"><use href="#i-stepover"/></svg>Step Over</button>
+  <button id="btn-debug-into" class="dbg-btn" title="Step Into" disabled><svg class="ico"><use href="#i-stepinto"/></svg>Step Into</button>
+  <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled><svg class="ico"><use href="#i-stepout"/></svg>Step Out</button>
+  <button id="btn-debug-reset" class="dbg-btn" title="Reset and halt" disabled><svg class="ico"><use href="#i-reset"/></svg>Reset</button>
+  <button id="btn-debug-stop" class="danger dbg-btn" title="Stop debugging" disabled><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
   <span class="spacer"></span>
   <span id="job-status" class="status muted"></span>
 </div>
@@ -452,8 +474,10 @@
       const startSize = axis === "x" ? rect.width : rect.height;
       const move = (ev) => {
         const delta = (axis === "x" ? ev.clientX : ev.clientY) - start;
-        // config pane / right serial grow to the right; bottom serial grows upward
-        const grow = target.id === "serial-bottom-host" ? -delta : delta;
+        // The config pane sits left of its splitter, so dragging right widens it.
+        // The right serial pane and the bottom serial pane sit after/below their
+        // splitter, so dragging towards them makes them smaller.
+        const grow = (target.id === "serial-bottom-host" || target.id === "serial-right-host") ? -delta : delta;
         const size = Math.min(max(), Math.max(min, startSize + grow));
         target.style[axis === "x" ? "width" : "height"] = `${Math.round(size)}px`;
       };
