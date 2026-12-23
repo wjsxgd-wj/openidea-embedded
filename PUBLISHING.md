@@ -32,13 +32,25 @@ cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.62 i
 openidea-plugin --version
 ```
 
-Agent（仓库根目录，Windows 产物；其他平台需在对应系统构建）：
+Agent（仓库根目录）：
 
 ```sh
 cargo test --workspace
 cargo build --release -p openidea-embedded-agent
-# 产物：target/release/openidea-embedded-agent.exe
+# Windows 产物：target/release/openidea-embedded-agent.exe
+# Linux 产物：target/release/openidea-embedded-agent
 ```
+
+Debian 13（含 WSL Debian）构建 Linux Agent 的前置与命令（已验证可编译，12 个单元测试通过）：
+
+```sh
+apt-get install -y build-essential pkg-config libudev-dev cargo rustc
+# Debian 13 主仓库 rustc 1.85 不支持 let-chains，需 >=1.88；用 backports 的 rustc 1.99：
+# apt-get install -y -t trixie-backports cargo rustc
+CARGO_TARGET_DIR=/tmp/embedded-target-linux cargo build --release -p openidea-embedded-agent
+```
+
+（`serialport` 在 Linux 上依赖 `libudev-dev` 和 `pkg-config`。）
 
 插件（`plugin/` 目录）：
 
@@ -82,10 +94,12 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 本次 v0.1.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（214,767 字节，已签名 by `wjsxgd`）
-- SHA-256：`078670398d75335e9fd5992515ea820fc35b988d29244f51e401f664f758ad7d`
+- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（214,816 字节，已签名 by `wjsxgd`）
+- SHA-256：`2611c20c07c4c058a1cbcfc73d0014a7462943706836dca963e0f6424b2d6f0a`
 - `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,307,207 字节）
-- Agent SHA-256：`b1d5cccebebc8e1c8c169ad1a437cbcaa6eef21940829e19b5f9a9893746bc03`
+- Windows Agent SHA-256：`b1d5cccebebc8e1c8c169ad1a437cbcaa6eef21940829e19b5f9a9893746bc03`
+- `release-out/openidea-embedded-agent-linux-x86_64`（2,570,768 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
+- Linux Agent SHA-256：`23956eefbe67827a696758a20990357d54ead4496022e61b75d18fca2814e554`
 - `release-out/SHA256SUMS.txt`
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
@@ -96,7 +110,8 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 ```
 wjsxgd.embedded-0.1.0.oiplugin
-openidea-embedded-agent.exe                # 或带平台后缀：openidea-embedded-agent-windows-x86_64.exe
+openidea-embedded-agent-windows-x86_64.exe
+openidea-embedded-agent-linux-x86_64
 SHA256SUMS.txt
 ```
 

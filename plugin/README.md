@@ -35,9 +35,10 @@ Source, releases and the companion Agent executable: <https://github.com/wjsxgd>
 - For debugging (optional): `arm-none-eabi-gdb` plus either SEGGER J-Link
   (`JLinkGDBServerCL`) or `probe-rs` (and a chip description YAML if the chip is not
   in probe-rs's built-in table).
-- Platform status: the plugin UI is platform independent, but the current 0.1.0 Agent
-  build is produced and verified on Windows only. Other platforms need their own Agent
-  build.
+- Platform status: the plugin UI is platform independent. 0.1.0 ships Agent builds for
+  Windows x86-64 and Linux x86-64 (built and smoke-tested on WSL Debian 13); real
+  hardware debugging and serial access have not been verified on Linux, and macOS needs
+  its own Agent build.
 
 ## Installation
 

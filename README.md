@@ -331,7 +331,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：8N1、无流控；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；串口终端显示最多 4000 行。
-- **平台**：当前 0.1.0 的 Agent 只在 Windows 上构建和验证；插件 UI 本身是跨平台的，macOS/Linux 需要各自构建 Agent。
+- **平台**：插件 UI 是跨平台的；0.1.0 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 13 编译并通过 12 项单测与 `system.ping/info` 冒烟测试），但真机调试和串口尚未在 Linux 上验证；macOS 需要另行构建 Agent。
 - **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` 由用户自行安装，插件不自动下载；`probe-rs` 可在 Config → `probe-rs program` 填绝对路径，默认走 PATH 中的 `probe-rs`。
 
 ---
