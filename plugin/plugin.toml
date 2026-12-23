@@ -33,4 +33,5 @@ web = "web/workbench.html"
 id = "embedded.serial"
 title = "Embedded Serial"
 location = "bottom"
+secondary = true
 web = "web/serial.html"

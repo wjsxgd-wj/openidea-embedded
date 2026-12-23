@@ -3,7 +3,7 @@ mod config;
 use config::{apply_detected, build_command, elf_pattern_of, sanitize, ProjectConfig};
 use openidea_plugin::{
     host::{self, Child, Command},
-    register_plugin, Error, Event, Invocation, Plugin,
+    register_plugin, Error, Event, Invocation, LogLevel, Plugin,
     views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
@@ -30,7 +30,12 @@ const SNAPSHOT_LOG_CAP: usize = 128 * 1024;
 // ---------------------------------------------------------------------------
 
 fn post_to(view: &str, value: &Value) {
-    let _ = host::post_view_message(view, &value.to_string());
+    if let Err(error) = host::post_view_message(view, &value.to_string()) {
+        host::log(
+            LogLevel::Warn,
+            &format!("openidea-embedded: post to {view} failed: {error} (type={})", value["type"]),
+        );
+    }
 }
 
 fn post_wb(value: &Value) {
