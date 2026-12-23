@@ -461,6 +461,8 @@
   let pendingEl = null;
   let serialConnected = false;
   let serialPausedRender = false;
+  let serialRenderQueued = false;
+  let lastThemeCheck = 0;
 
   // debug state
   let debugState = "idle";
@@ -1020,6 +1022,15 @@
     if (serialLines.length > SERIAL_LINES_CAP) serialLines.splice(0, serialLines.length - SERIAL_LINES_CAP);
   }
 
+  function scheduleSerialRender() {
+    if (serialRenderQueued) return;
+    serialRenderQueued = true;
+    requestAnimationFrame(() => {
+      serialRenderQueued = false;
+      renderSerial();
+    });
+  }
+
   function feedSerialText(text) {
     serialPending += text.replace(/\r\n/g, "\n");
     let idx;
@@ -1032,7 +1043,7 @@
       pushSerialLine(terminalLineText(serialPending), new Date());
       serialPending = "";
     }
-    renderSerial();
+    scheduleSerialRender();
   }
 
   function makeSerialLineElement(line, showTs) {
@@ -1061,8 +1072,15 @@
       pendingEl = document.createElement("div");
       pendingEl.className = "serial-line";
     }
-    const lightNow = detectLightTheme();
-    if (lightNow !== themeLight) { themeLight = lightNow; force = true; }
+    // getComputedStyle forces a style flush; checking the theme on every chunk
+    // makes fast serial streams noticeably slower, so throttle it to full renders
+    // or about once per second.
+    const now = Date.now();
+    if (force || now - lastThemeCheck > 1000) {
+      lastThemeCheck = now;
+      const lightNow = detectLightTheme();
+      if (lightNow !== themeLight) { themeLight = lightNow; force = true; }
+    }
     const stick = $("serial-follow").checked || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 30;
     const filter = $("serial-filter").value.trim().toLowerCase();
     const showTs = $("serial-ts").checked;
@@ -1092,6 +1110,9 @@
         if (!filter || line.plain.toLowerCase().includes(filter)) { frag.appendChild(div); added = true; }
       }
       if (added) el.insertBefore(frag, pendingEl);
+      // Keep the DOM bounded like serialLines: without this the old line nodes
+      // stayed in the document forever and long sessions became sluggish.
+      while (el.children.length > SERIAL_LINES_CAP + 1) el.removeChild(el.firstElementChild);
     }
     pendingEl.textContent = "";
     const pendingText = terminalLineText(serialPending);
