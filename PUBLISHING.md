@@ -1,13 +1,10 @@
 # 发布与上架指南（plugin id `wjsxgd.embedded`）
 
-发布者 id：`wjsxgd`（GitHub：<https://github.com/wjsxgd>）  
+发布者 id：`wjsxgd`（所有者 GitHub：<https://github.com/wjsxgd-wj>）  
 插件 id：`wjsxgd.embedded`（发布者 `wjsxgd` 拥有 `wjsxgd.*` 前缀）  
+源码仓库：<https://github.com/wjsxgd-wj/openidea-embedded>  
+Release 地址：<https://github.com/wjsxgd-wj/openidea-embedded/releases>  
 登记仓库：<https://github.com/l0ng-ai/openidea-plugins>
-
-> 下文的 GitHub 仓库地址统一假设为 `https://github.com/wjsxgd/<repo>`。创建公开仓库后，
-> 请把 `<repo>` 替换为实际仓库名（例如 `openidea-embedded`），并同步修改本文件、`README.md`、
-> `plugin/README.md`、`plugin/plugin.toml` 的 `homepage`、以及 `plugin/src/lib.rs` 与
-> `plugin/web/workbench.html` 里的 Agent 下载链接（搜索 `github.com/wjsxgd`）。
 
 上架到默认插件市场的对象只有 **一个插件**（`wjsxgd.embedded`）。Agent 不是插件，不能单独上架，
 它作为同一 GitHub Release 里的配套二进制发布，由插件引导用户下载后在权限页选定。
@@ -94,8 +91,8 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 本次 v0.1.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（214,816 字节，已签名 by `wjsxgd`）
-- SHA-256：`2611c20c07c4c058a1cbcfc73d0014a7462943706836dca963e0f6424b2d6f0a`
+- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（214,863 字节，已签名 by `wjsxgd`）
+- SHA-256：`511b5d9cd7d3134be53b2e08cbf0c7d4e2d7d6a5ecca674a9bfcf99624ab817e`
 - `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,307,207 字节）
 - Windows Agent SHA-256：`b1d5cccebebc8e1c8c169ad1a437cbcaa6eef21940829e19b5f9a9893746bc03`
 - `release-out/openidea-embedded-agent-linux-x86_64`（2,570,768 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
@@ -137,7 +134,7 @@ Fork <https://github.com/l0ng-ai/openidea-plugins>，首次提交两个文件。
 
 ```toml
 name = "wjsxgd"
-owners = ["wjsxgd"]          # 允许修改条目的 GitHub 账号
+owners = ["wjsxgd-wj"]       # 允许修改条目的 GitHub 账号
 keys = ["<keygen 打印的公钥>"]
 revoked-keys = []
 ```
@@ -145,13 +142,13 @@ revoked-keys = []
 ### `plugins/wjsxgd.embedded.toml`
 
 ```toml
-repository = "https://github.com/wjsxgd/<repo>"
+repository = "https://github.com/wjsxgd-wj/openidea-embedded/openidea-embedded"
 # 可选：在“为当前项目推荐”中出现，最多 8 项
 suggest = ["CMakePresets.json", "mcu-tools.toml", "*.ioc", "*.uvprojx"]
 
 [[versions]]
 version = "0.1.0"
-package = "https://github.com/wjsxgd/<repo>/releases/download/v0.1.0/wjsxgd.embedded-0.1.0.oiplugin"
+package = "https://github.com/wjsxgd-wj/openidea-embedded/openidea-embedded/releases/download/v0.1.0/wjsxgd.embedded-0.1.0.oiplugin"
 sha256 = "<.oiplugin 的 SHA-256>"
 ```
 

@@ -4,7 +4,7 @@ Cortex-M embedded development inside OpenIDEA: project detection, CMake build/fl
 an in-IDE GDB/MI debugger, an ANSI serial terminal and per-project configuration, all
 in one **Embedded** tool window.
 
-Source, releases and the companion Agent executable: <https://github.com/wjsxgd>
+Source, releases and the companion Agent executable: <https://github.com/wjsxgd-wj/openidea-embedded>
 
 ## What the plugin does
 
@@ -45,7 +45,7 @@ Source, releases and the companion Agent executable: <https://github.com/wjsxgd>
 1. Install the plugin from the OpenIDEA marketplace, or from a `.oiplugin` package
    via **Settings › Plugins › gear menu › Install from package file…**.
 2. Download `openidea-embedded-agent` from the GitHub **Releases** page of
-   <https://github.com/wjsxgd> and unpack it to a permanent location.
+   <https://github.com/wjsxgd-wj/openidea-embedded> and unpack it to a permanent location.
 3. Open **Settings › Plugins › OpenIDEA Embedded › Permissions** and grant:
    - `project.read`
    - `storage`

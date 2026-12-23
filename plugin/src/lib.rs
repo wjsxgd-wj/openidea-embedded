@@ -12,10 +12,9 @@ use std::collections::{BTreeMap, HashMap};
 /// Must match the `process:<program>` capability in plugin.toml. The user pins
 /// the real executable (openidea-embedded-agent.exe) in Settings -> Plugins.
 const AGENT_PROGRAM: &str = "openidea-embedded-agent";
-/// Where users download the companion Agent executable. Update to the repository
-/// Releases page once the public repository is created.
-const AGENT_DOWNLOAD_URL: &str = "https://github.com/wjsxgd";
-const AGENT_HELP: &str = "Download the companion OpenIDEA Embedded Agent from https://github.com/wjsxgd (Releases), then grant process:openidea-embedded-agent and select the executable in Settings > Plugins.";
+/// Where users download the companion Agent executable.
+const AGENT_DOWNLOAD_URL: &str = "https://github.com/wjsxgd-wj/openidea-embedded/releases";
+const AGENT_HELP: &str = "Download the companion OpenIDEA Embedded Agent from https://github.com/wjsxgd-wj/openidea-embedded/releases, then grant process:openidea-embedded-agent and select the executable in Settings > Plugins.";
 /// The single Embedded tool window: toolbar, status strip, configuration column,
 /// output/debug panes and the serial pane all live in this one web view.
 const WORKBENCH_VIEW: &str = "embedded.workbench";
@@ -716,7 +715,7 @@ impl SessionState {
             }
             "ui.openUrl" => {
                 let url = message.get("url").and_then(Value::as_str).unwrap_or("");
-                if url == AGENT_DOWNLOAD_URL || url.starts_with("https://github.com/wjsxgd") {
+                if url == AGENT_DOWNLOAD_URL || url.starts_with("https://github.com/wjsxgd-wj/openidea-embedded") {
                     if let Err(error) = host::open_url(url) {
                         post_error("ui.openUrl", &error.to_string());
                     }

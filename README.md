@@ -182,7 +182,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 插件 id 为 `wjsxgd.embedded`（发布者 `wjsxgd`）。插件包（`.oiplugin`）里只有 WASM 插件和页面，
 **不含 Agent**；Agent 作为同仓库 GitHub Release 的配套二进制单独下载。
 
-1. **获取 Agent 可执行文件**：从 GitHub Release（<https://github.com/wjsxgd> 仓库的 Releases）
+1. **获取 Agent 可执行文件**：从 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
    下载 `openidea-embedded-agent`（当前 0.1.0 仅提供 Windows 构建），解压到固定目录；
    也可以自行从本仓库源码编译（见 3.3）。
 2. **安装/加载插件**：
