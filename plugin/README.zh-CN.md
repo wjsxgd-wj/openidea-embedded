@@ -37,13 +37,15 @@
 
 ## 为什么需要这些能力
 
-插件只申请三个 optional 能力，**不申请任何网络能力**：
+插件只申请 optional 能力，不访问外部网络（仅本机回环中继）：
 
 | 能力 | 风险 | 用途 |
 |---|---|---|
 | `project.read` | 低 | 读取当前工程根目录和 `CMakePresets.json`、`.openidea/settings.toml`、`mcu-tools.toml`、`Kconfig` 等配置文件，用于自动填充配置；不写工程文件 |
 | `storage` | 低 | 按工程在插件私有存储中保存工作台配置（预设、命令模板、调试后端、串口、常用命令），重载/重启后保留 |
 | `process:openidea-embedded-agent` | **高** | 启动同仓库开源的配套 Agent 进程：工程探测、工具链检测、执行用户配置的构建/烧录命令、启动 GDB Server 和 GDB、读写串口。OpenIDEA 的 WASM 沙箱没有串口、原始 TCP 和长期进程树接口，同步调用模型也不适合长期会话，因此这些操作放在原生 Agent 中 |
+| `events` | 低 | 订阅 `websocket-ready` 事件，让本地 Agent 的串口/调试输出立即送达而不是每 250ms 轮询；拒绝时退回 250ms 轮询 |
+| `net:127.0.0.1` | 中 | 仅连接 Agent 启动的本机回环 WebSocket 中继，用于低延迟串口/调试更新，不访问外部主机；拒绝时退回 250ms 轮询 |
 
 拒绝 `process:openidea-embedded-agent` 时仍可打开界面和编辑配置，但工程探测、构建、烧录、调试和串口不可用。
 Agent 只以 `openidea-embedded-agent` 名称调用；`cmake`、`arm-none-eabi-gdb`、`JLinkGDBServerCL`、`probe-rs` 等外部工具由 Agent 作为子进程启动，插件不直接调用，需用户自行安装。

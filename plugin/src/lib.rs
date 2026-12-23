@@ -2,8 +2,8 @@ mod config;
 
 use config::{apply_detected, build_command, elf_pattern_of, sanitize, ProjectConfig};
 use openidea_plugin::{
-    host::{self, Child, Command},
-    register_plugin, Error, Event, Invocation, LogLevel, Plugin, Position, Range,
+    host::{self, Child, Command, WebSocketRequest},
+    register_plugin, Error, Event, EventKind, Invocation, LogLevel, Plugin, Position, Range,
     views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
@@ -21,7 +21,12 @@ const WORKBENCH_VIEW: &str = "embedded.workbench";
 /// `host::schedule` rejects delays below 250 ms, so the Agent poll timer uses
 /// exactly that; an invalid delay would silently leave us without timers.
 const POLL_MS: u32 = 250;
+/// While the event-driven WebSocket relay is connected there is no 250 ms poll;
+/// this slow watchdog only notices an Agent process that died without closing
+/// the socket cleanly and keeps the plugin session from being idle-reclaimed.
+const WS_WATCH_MS: u32 = 2000;
 const POLL_TIMER_PREFIX: &str = "embedded.poll.";
+const WS_TIMER_PREFIX: &str = "embedded.ws.";
 const OUTPUT_CHANNEL: &str = "embedded-serial";
 const SERIAL_LOG_CAP: usize = 2 * 1024 * 1024;
 const SNAPSHOT_LOG_CAP: usize = 128 * 1024;
@@ -218,6 +223,13 @@ struct SessionState {
     output_pending: String,
     /// A build/flash command clicked before the configuration finished loading.
     queued_job: Option<String>,
+    // ----- event-driven transport (loopback WebSocket relay) -----------------
+    /// Loopback WebSocket URL announced by the Agent (`agent.transport`).
+    ws_url: Option<String>,
+    ws: Option<host::WebSocket>,
+    ws_id: Option<u64>,
+    ws_subscribed: bool,
+    ws_failed: bool,
     // ----- debugger ---------------------------------------------------------
     debug_state: String,
     debug_stop: Value,
@@ -266,18 +278,36 @@ fn tail_chars(text: &str, cap: usize) -> &str {
     &text[start..]
 }
 
-/// Poll timer id for a project root (host ids are 1-128 bytes; hash the path).
-fn poll_timer_id(root: &str) -> String {
+fn path_hash(root: &str) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in root.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
-    format!("{POLL_TIMER_PREFIX}{hash:016x}")
+    hash
+}
+
+/// Poll timer id for a project root (host ids are 1-128 bytes; hash the path).
+fn poll_timer_id(root: &str) -> String {
+    format!("{POLL_TIMER_PREFIX}{:016x}", path_hash(root))
+}
+
+fn ws_timer_id(root: &str) -> String {
+    format!("{WS_TIMER_PREFIX}{:016x}", path_hash(root))
 }
 
 impl SessionState {
+    fn ws_active(&self) -> bool {
+        self.ws.is_some() && self.ws_id.is_some()
+    }
+
     fn needs_poll(&self) -> bool {
+        // With the loopback WebSocket relay connected, every response and
+        // notification arrives through `websocket-ready` events, so the 250 ms
+        // stdout poll timer is not needed at all.
+        if self.ws_active() {
+            return false;
+        }
         match &self.agent {
             None => false,
             Some(agent) => {
@@ -290,8 +320,104 @@ impl SessionState {
         }
     }
 
+    /// Connects the host-owned background WebSocket to the Agent relay when
+    /// `events` and `net:127.0.0.1` are granted. On any failure the session
+    /// keeps working through the stdout poll fallback.
+    fn ensure_websocket(&mut self, ctx: &Invocation) {
+        if self.ws_active() || self.ws_failed {
+            return;
+        }
+        let Some(url) = self.ws_url.clone() else { return };
+        let Some(project) = ctx.project() else { return };
+        if project.root().ok().as_deref() != Some(self.project_root.as_str()) {
+            return;
+        }
+        if !self.ws_subscribed {
+            match host::subscribe(EventKind::WebsocketReady) {
+                Ok(()) => self.ws_subscribed = true,
+                Err(error) => {
+                    self.ws_failed = true;
+                    host::log(
+                        LogLevel::Info,
+                        &format!("openidea-embedded: event stream unavailable (grant 'events'; using 250 ms polling): {error}"),
+                    );
+                    return;
+                }
+            }
+        }
+        let request = WebSocketRequest { url, headers: Vec::new(), subprotocol: String::new() };
+        match host::WebSocket::connect(&project, &request) {
+            Ok(ws) => {
+                self.ws_id = Some(ws.id());
+                self.ws = Some(ws);
+                // Replace any pending 250 ms poll timer with the slow watchdog.
+                self.arm_poll();
+                host::log(LogLevel::Info, "openidea-embedded: event-driven Agent transport connected");
+            }
+            Err(error) => {
+                self.ws_failed = true;
+                host::log(
+                    LogLevel::Info,
+                    &format!("openidea-embedded: event stream unavailable (grant 'events' and 'net:127.0.0.1'; using 250 ms polling): {error}"),
+                );
+            }
+        }
+    }
+
+    /// Drains every complete JSON line delivered by the Agent over the
+    /// loopback WebSocket and processes them exactly like stdout lines.
+    fn drain_websocket(&mut self) {
+        let mut lines: Vec<String> = Vec::new();
+        let mut closed = false;
+        if let Some(ws) = self.ws.as_ref() {
+            loop {
+                match ws.drain(256) {
+                    Ok(batch) => {
+                        let had_messages = !batch.messages.is_empty();
+                        for bytes in batch.messages {
+                            let text = String::from_utf8_lossy(&bytes);
+                            for line in text.lines() {
+                                let line = line.trim();
+                                if !line.is_empty() {
+                                    lines.push(line.to_string());
+                                }
+                            }
+                        }
+                        if batch.closed {
+                            closed = true;
+                            break;
+                        }
+                        if !had_messages {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        host::log(LogLevel::Warn, &format!("openidea-embedded: websocket drain failed: {error}"));
+                        closed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if closed {
+            self.ws = None;
+            self.ws_id = None;
+            self.ws_failed = true;
+        }
+        for line in lines {
+            self.handle_agent_line(&line);
+        }
+        if closed {
+            // Check whether the Agent process exited, and fall back to stdout
+            // polling only if it is still running.
+            self.poll_agent();
+        }
+    }
+
     fn arm_poll(&self) {
-        if self.needs_poll() {
+        if self.ws_active() {
+            let _ = host::schedule(&ws_timer_id(&self.project_root), WS_WATCH_MS);
+        } else if self.needs_poll() {
             let _ = host::schedule(&poll_timer_id(&self.project_root), POLL_MS);
         }
     }
@@ -361,20 +487,28 @@ impl SessionState {
     fn poll_agent(&mut self) {
         let mut lines: Vec<String> = Vec::new();
         let mut ended: Option<String> = None;
+        // While the WebSocket relay is active, stdout carries a duplicate of
+        // every line already delivered over the relay; poll only for process
+        // status and discard the text so nothing is handled twice.
+        let ws_active = self.ws_active();
         if let Some(agent) = self.agent.as_mut() {
             match agent.child.poll(64 * 1024) {
                 Ok(chunk) => {
                     if !chunk.stdout.is_empty() {
-                        agent.buf.push_str(&chunk.stdout);
-                        while let Some(pos) = agent.buf.find('\n') {
-                            let line: String = agent.buf.drain(..=pos).collect();
-                            let line = line.trim().to_string();
-                            if !line.is_empty() {
-                                lines.push(line);
-                            }
-                        }
-                        if agent.buf.len() > 4 * 1024 * 1024 {
+                        if ws_active {
                             agent.buf.clear();
+                        } else {
+                            agent.buf.push_str(&chunk.stdout);
+                            while let Some(pos) = agent.buf.find('\n') {
+                                let line: String = agent.buf.drain(..=pos).collect();
+                                let line = line.trim().to_string();
+                                if !line.is_empty() {
+                                    lines.push(line);
+                                }
+                            }
+                            if agent.buf.len() > 4 * 1024 * 1024 {
+                                agent.buf.clear();
+                            }
                         }
                     }
                     if let Some(status) = chunk.status {
@@ -389,6 +523,9 @@ impl SessionState {
         }
         if let Some(reason) = ended {
             self.agent = None;
+            self.ws = None;
+            self.ws_id = None;
+            self.ws_failed = true;
             self.active_job = None;
             self.serial_session = None;
             self.chain_flash_after_build = false;
@@ -409,6 +546,13 @@ impl SessionState {
         if let Some(method) = value.get("method").and_then(Value::as_str) {
             let params = &value["params"];
             match method {
+                "agent.transport" => {
+                    if let Some(url) = params["websocket"].as_str() {
+                        if url.starts_with("ws://127.0.0.1:") {
+                            self.ws_url = Some(url.to_owned());
+                        }
+                    }
+                }
                 "job.output" => post(&json!({
                     "type": "log",
                     "jobId": params["jobId"],
@@ -1268,25 +1412,59 @@ impl Plugin for EmbeddedPlugin {
         }
     }
 
-    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
+    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
         let mut roots: Vec<String> = Vec::new();
+        let mut ws_ids: Vec<u64> = Vec::new();
         for event in events {
-            if let Event::Timer(id) = event {
-                let matching = self
-                    .sessions
-                    .iter()
-                    .find(|(root, _)| poll_timer_id(root) == *id)
-                    .map(|(root, _)| root.clone());
-                if let Some(root) = matching
-                    && !roots.contains(&root)
-                {
-                    roots.push(root);
+            match event {
+                Event::Timer(id) => {
+                    let matching = self
+                        .sessions
+                        .iter()
+                        .find(|(root, _)| poll_timer_id(root) == *id || ws_timer_id(root) == *id)
+                        .map(|(root, _)| root.clone());
+                    if let Some(root) = matching
+                        && !roots.contains(&root)
+                    {
+                        roots.push(root);
+                    }
                 }
+                Event::WebSocketReady(ready) => {
+                    if !ws_ids.contains(&ready.connection) {
+                        ws_ids.push(ready.connection);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for connection in ws_ids {
+            let root = self
+                .sessions
+                .iter()
+                .find(|(_, session)| session.ws_id == Some(connection))
+                .map(|(root, _)| root.clone());
+            if let Some(root) = root
+                && let Some(session) = self.sessions.get_mut(&root)
+            {
+                session.drain_websocket();
             }
         }
         for root in roots {
             if let Some(session) = self.sessions.get_mut(&root) {
                 session.poll_agent();
+            }
+        }
+        // Connect the event stream once a session knows the Agent's relay URL,
+        // and retry on subsequent timer events if the project was not available yet.
+        let pending: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| session.ws_url.is_some() && !session.ws_active() && !session.ws_failed)
+            .map(|(root, _)| root.clone())
+            .collect();
+        for root in pending {
+            if let Some(session) = self.sessions.get_mut(&root) {
+                session.ensure_websocket(ctx);
             }
         }
     }

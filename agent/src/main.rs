@@ -3,6 +3,7 @@ mod inspect;
 mod jobs;
 mod probe;
 mod serial;
+mod ws;
 
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
 use jobs::{JobManager, Out};
@@ -34,12 +35,22 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
+    // Loopback WebSocket relay for event-driven plugins (optional: the plugin
+    // falls back to stdout polling when it cannot connect).
+    let (ws_tx, ws_url) = match ws::start().await {
+        Some((tx, url)) => (Some(tx), Some(url)),
+        None => (None, None),
+    };
+
     // One writer task owns stdout so responses and job/serial notifications
-    // never interleave mid-line.
+    // never interleave mid-line. Every line is mirrored to the WebSocket relay.
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
         let mut writer = tokio::io::BufWriter::new(stdout);
         while let Some(line) = out_rx.recv().await {
+            if let Some(tx) = &ws_tx {
+                let _ = tx.send(line.clone());
+            }
             if writer.write_all(line.as_bytes()).await.is_err() {
                 break;
             }
@@ -51,6 +62,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
+    if let Some(url) = ws_url {
+        let _ = out_tx.send(jobs::notify_line("agent.transport", json!({ "websocket": url })));
+    }
 
     let mut reader = BufReader::new(stdin);
     let mut app = App {
