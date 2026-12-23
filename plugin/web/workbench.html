@@ -62,7 +62,8 @@
      strip below the Output/Debug panes when the serial pane was on the right). */
   .serial-host:empty { display: none !important; }
   #split-v-serial.hidden, #split-h-serial.hidden { display: none !important; }
-  #serial-right-host { width: 430px; min-width: 220px; max-width: 70%; }
+  /* Serial starts with half of the workspace width on the right; drag the splitter to change it. */
+  #serial-right-host { width: 50%; min-width: 240px; max-width: 80%; }
   #serial-bottom-host { height: 230px; min-height: 90px; max-height: 75%; }
   #serial-tab-host { flex: 1; min-height: 0; display: flex; }
 
