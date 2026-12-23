@@ -69,11 +69,21 @@ impl DebugManager {
         };
         let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).max(100);
         let default_port = if backend == "probe-rs" { 1337 } else { 2331 };
-        let port = params
+        let requested_port = params
             .get("port")
             .and_then(Value::as_u64)
-            .filter(|p| *p >= 1024 && *p <= 65535)
-            .unwrap_or(default_port) as u16;
+            .filter(|p| (1024..=65535).contains(p))
+            .map(|p| p as u16);
+        // Port 0 means automatic: use the backend default when it can be bound on
+        // loopback, otherwise find a free port. On Windows/Hyper-V/WSL the default
+        // 1337 often falls inside a reserved (`excludedportrange`) range, which makes
+        // probe-rs fail with WSAEACCES (os error 10013).
+        let port = match requested_port {
+            Some(port) => port,
+            None => pick_free_port(default_port).ok_or_else(|| {
+                (-32000, "debug: no free loopback TCP port is available for the GDB server".to_string())
+            })?,
+        };
         let load = params.get("load").and_then(Value::as_bool).unwrap_or(false);
         let reset_halt = params.get("reset_halt").and_then(Value::as_bool).unwrap_or(true);
         let continue_after = params.get("continue").and_then(Value::as_bool).unwrap_or(false);
@@ -134,10 +144,14 @@ impl DebugManager {
         loop {
             if let Ok(Some(status)) = server.try_wait() {
                 let log = tail_of(&server_log);
-                let _ = out.send(notify_line("debug.error", json!({
-                    "msg": format!("GDB server exited before accepting connections ({status}). {log}"),
-                })));
-                return Err((-32000, format!("debug: GDB server exited early: {status}. {log}")));
+                let mut message = format!("GDB server exited before accepting connections ({status}). {log}");
+                if log.contains("10013") || log.contains("access permissions") || log.contains("访问套接字") {
+                    message.push_str(&format!(
+                        " Hint: TCP port {port} is blocked or reserved on this machine (Windows/Hyper-V/WSL excluded port range or another process). Set Debug → Port to 0 (auto) or another free port."
+                    ));
+                }
+                let _ = out.send(notify_line("debug.error", json!({ "msg": message })));
+                return Err((-32000, format!("debug: GDB server exited early: {status}. {message}")));
             }
             if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
                 ready = true;
@@ -295,6 +309,30 @@ fn param_str(params: &Value, key: &str) -> String {
 
 fn non_empty(value: String, fallback: &str) -> String {
     if value.is_empty() { fallback.to_string() } else { value }
+}
+
+/// True when the Agent can bind the loopback port. On Windows this also rejects
+/// ports inside an excluded/reserved port range (WSAEACCES), which is why the
+/// default probe-rs port 1337 sometimes cannot be used.
+fn port_is_free(port: u16) -> bool {
+    std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
+}
+
+fn pick_free_port(preferred: u16) -> Option<u16> {
+    if port_is_free(preferred) {
+        return Some(preferred);
+    }
+    for port in 2331..=2400 {
+        if port != preferred && port_is_free(port) {
+            return Some(port);
+        }
+    }
+    for port in 1024..=65535 {
+        if port != preferred && !(2331..=2400).contains(&port) && port_is_free(port) {
+            return Some(port);
+        }
+    }
+    None
 }
 
 pub fn find_jlink_gdbserver() -> Option<String> {

@@ -3,7 +3,7 @@ mod config;
 use config::{apply_detected, build_command, elf_pattern_of, sanitize, ProjectConfig};
 use openidea_plugin::{
     host::{self, Child, Command},
-    register_plugin, Error, Event, Invocation, LogLevel, Plugin,
+    register_plugin, Error, Event, Invocation, LogLevel, Plugin, Position, Range,
     views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
@@ -448,6 +448,18 @@ impl SessionState {
                 "debug.stopped" => {
                     self.debug_state = "stopped".into();
                     self.debug_stop = params.clone();
+                    // Reveal the stop position in the editor, like a native debugger.
+                    let fullname = params["fullname"].as_str().unwrap_or("").trim();
+                    let line = params["line"].as_u64().unwrap_or(0) as u32;
+                    if !fullname.is_empty() && line > 0 {
+                        let pos = Position::new(line.saturating_sub(1), 0);
+                        if let Err(error) = host::open_editor(fullname, Some(Range::new(pos, pos))) {
+                            host::log(
+                                LogLevel::Warn,
+                                &format!("openidea-embedded: cannot open {fullname}:{line}: {error}"),
+                            );
+                        }
+                    }
                     post(&json!({ "type": "debugStopped", "stop": params }));
                 }
                 "debug.stack" => {

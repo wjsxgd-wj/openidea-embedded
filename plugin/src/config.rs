@@ -52,7 +52,7 @@ pub struct ProjectConfig {
     pub debug_protocol: String,
     /// SWD/JTAG speed in kHz.
     pub debug_speed: u32,
-    /// GDB server port; 0 picks the backend default (2331 J-Link, 1337 probe-rs).
+    /// GDB server port; 0 auto-picks a free loopback port (preferring 2331 J-Link, 1337 probe-rs).
     pub debug_port: u32,
     pub gdb_path: String,
     /// Download the ELF before debugging.

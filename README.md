@@ -52,7 +52,7 @@ All configuration is stored per project root in plugin-private storage (`embedde
 | Debug | `debug_backend` | `jlink` (J-Link GDBServer) or `probe-rs` (`probe-rs gdb`) |
 | Debug | `jlink_device`, `jlink_gdbserver` | J-Link device name (e.g. `HC32F460xE`) and `JLinkGDBServerCL` path (auto-detected when empty) |
 | Debug | `probe_rs_chip`, `probe_rs_chip_yaml`, `probe_rs_program` | probe-rs target chip, optional custom chip-description YAML, probe-rs executable path |
-| Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = backend default 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
+| Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = auto-pick a free loopback port, preferring 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
 | Debug | `debug_load`, `debug_reset_halt` | Whether to `load` the ELF after connecting, and whether to reset and halt |
 | Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_line_ending` | Serial pane position `right` / `bottom` / `tab`, default port/baud/line ending |
 | Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`) |
@@ -86,7 +86,8 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 - Debug tab: **Breakpoints** (list + input to add + delete), **Call Stack**, **Variables** (locals/arguments),
   **Registers** (raw numbers and values), **Debug Console** (GDB console/errors).
 - `debug_load=true` loads the ELF first; `debug_reset_halt=false` attaches without resetting.
-- The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop.
+- The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop, and when a stop has a source position the matching file is opened in the IDE editor at that line (the Debug tab itself shows stack/variables/registers, not an embedded code viewer).
+- Port `0` (auto) tries the backend default and falls back to the first bindable loopback port; this avoids Windows/Hyper-V/WSL reserved port ranges (e.g. 1337 blocked with `os error 10013`).
 
 ### 1.5 Serial terminal
 

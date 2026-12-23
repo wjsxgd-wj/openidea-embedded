@@ -50,7 +50,7 @@
 | Debug | `debug_backend` | `jlink`（J-Link GDBServer）或 `probe-rs`（`probe-rs gdb`） |
 | Debug | `jlink_device`、`jlink_gdbserver` | J-Link 器件名（如 `HC32F460xE`）与 `JLinkGDBServerCL` 路径（留空自动查找） |
 | Debug | `probe_rs_chip`、`probe_rs_chip_yaml`、`probe_rs_program` | probe-rs 目标芯片、可选自定义芯片描述 YAML、probe-rs 程序路径 |
-| Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=按后端默认 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
+| Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=自动选择可用回环端口，优先 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
 | Debug | `debug_load`、`debug_reset_halt` | 连接后是否 `load` 下载 ELF、是否复位并暂停 |
 | Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_line_ending` | 串口面板位置 `right` / `bottom` / `tab`、默认端口/波特率/行尾 |
 | Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`） |
@@ -83,7 +83,8 @@
 - Debug 标签页：**Breakpoints**（列表 + 输入框添加 + ✕ 删除）、**Call Stack**、**Variables**（局部变量/参数）、
   **Registers**（原始编号与值）、**Debug Console**（GDB 控制台/错误）。
 - 设置 `debug_load=true` 时先 `load` 再调试；`debug_reset_halt=false` 时只挂接不复位。
-- 状态条显示 `debug: stopped at main.c:42 (func)` 之类的状态；暂停时自动切到 Debug 标签页。
+- 状态条显示 `debug: stopped at main.c:42 (func)` 之类的状态；暂停时自动切到 Debug 标签页；停止事件带有源码位置时会在 IDE 编辑器中打开对应文件并定位到该行（Debug 标签页本身只显示调用栈/变量/寄存器，不内嵌代码视图）。
+- 端口 `0`（auto）会先试后端默认端口，不可用时自动选第一个可绑定的回环端口，避免 Windows/Hyper-V/WSL 保留端口段（例如 1337 被占用导致 `os error 10013`）。
 
 ### 1.5 串口终端
 
