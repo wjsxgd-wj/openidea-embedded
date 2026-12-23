@@ -8,6 +8,10 @@
 # Per-user OpenIDEA IDE state
 /.openidea/
 
+# Release signing keys and local build artifacts (never commit private keys)
+/.release-keys/
+/release-out/
+
 # OS/editor noise
 .DS_Store
 Thumbs.db

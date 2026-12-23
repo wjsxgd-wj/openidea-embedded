@@ -60,6 +60,15 @@ openidea-plugin keygen wjsxgd.key
 # 终端会打印公钥（base64），记下来
 ```
 
+已生成的发布者密钥（本地，已被 `.gitignore` 忽略）：
+
+- 私钥文件：`.release-keys/wjsxgd.key`（**务必离线备份，不要提交/外传**）
+- 公钥：`8ZpTbSmZ5BxR/que/aofT79jZfgOySc7UjqYWJZ5iVQ=`
+
+> 本机开发环境没有安装 Windows 版 CLI；可用官方 Linux 版 `openidea-plugin-linux-x86_64`
+> 在 WSL（Debian）里对 `/mnt/g/...` 下的仓库执行 `check` / `pack`，见下方输出示例。
+> 每次重新构建 `plugin/dist/plugin.wasm` 后需重新 `pack`，包文件和 SHA-256 会变化。
+
 每次发版：
 
 ```sh
@@ -70,6 +79,16 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 产物包内应包含：`plugin.toml`、`dist/plugin.wasm`、`web/*`、`icons/*`、`README.md`、`LICENSE`、
 `SIGNATURE.json`（`publisher` / `key` / `signature`）。
+
+本次 v0.1.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
+
+- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（214,767 字节，已签名 by `wjsxgd`）
+- SHA-256：`078670398d75335e9fd5992515ea820fc35b988d29244f51e401f664f758ad7d`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,307,207 字节）
+- Agent SHA-256：`b1d5cccebebc8e1c8c169ad1a437cbcaa6eef21940829e19b5f9a9893746bc03`
+- `release-out/SHA256SUMS.txt`
+
+`release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
 
 ## 4. 创建 GitHub Release
 
