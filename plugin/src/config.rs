@@ -7,6 +7,14 @@ use serde_json::Value;
 pub const ELF_PATTERN_WITH_PRESET: &str = "{build_dir}/{preset}/*.elf";
 pub const ELF_PATTERN_PLAIN: &str = "{build_dir}/*.elf";
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct QuickCommand {
+    pub name: String,
+    pub text: String,
+    pub ending: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectConfig {
@@ -31,6 +39,10 @@ pub struct ProjectConfig {
     pub serial_line_ending: String,
     /// Where the serial pane sits inside the Embedded page: "right" | "bottom" | "tab".
     pub serial_position: String,
+    /// Show the quick-command column next to the serial terminal.
+    pub serial_quick_visible: bool,
+    /// User-defined serial quick commands; `ending` is "CRLF" | "LF" | "NONE".
+    pub serial_quick_commands: Vec<QuickCommand>,
     /// In-plugin debugging backend: "jlink" (J-Link GDBServer) | "probe-rs".
     pub debug_backend: String,
     pub jlink_device: String,
@@ -67,6 +79,8 @@ impl Default for ProjectConfig {
             serial_baud: 115200,
             serial_line_ending: "\r\n".into(),
             serial_position: "right".into(),
+            serial_quick_visible: true,
+            serial_quick_commands: Vec::new(),
             debug_backend: "jlink".into(),
             jlink_device: String::new(),
             jlink_gdbserver: String::new(),
@@ -140,6 +154,21 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
         "tab" => "tab".into(),
         _ => "right".into(),
     };
+    config.serial_quick_commands = config
+        .serial_quick_commands
+        .into_iter()
+        .take(64)
+        .map(|command| QuickCommand {
+            name: clean(command.name, 64),
+            text: clean(command.text, 500),
+            ending: match command.ending.as_str() {
+                "LF" => "LF".into(),
+                "NONE" => "NONE".into(),
+                _ => "CRLF".into(),
+            },
+        })
+        .filter(|command| !command.text.is_empty() || !command.name.is_empty())
+        .collect();
     config.debug_backend = if config.debug_backend.eq_ignore_ascii_case("probe-rs") {
         "probe-rs".into()
     } else {

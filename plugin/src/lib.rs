@@ -1075,7 +1075,13 @@ impl SessionState {
             return;
         };
         let text = message.get("text").and_then(Value::as_str).unwrap_or("");
-        let ending = self.config.as_ref().map(|c| c.serial_line_ending.as_str()).unwrap_or("\r\n");
+        // Quick commands carry their own terminator; the send box uses the configured one.
+        let ending: String = match message.get("ending").and_then(Value::as_str) {
+            Some("CRLF") => "\r\n".into(),
+            Some("LF") => "\n".into(),
+            Some("NONE") => String::new(),
+            _ => self.config.as_ref().map(|c| c.serial_line_ending.clone()).unwrap_or_else(|| "\r\n".into()),
+        };
         let payload = format!("{text}{ending}");
         if let Err(error) = self.agent_request(
             "serial.write",

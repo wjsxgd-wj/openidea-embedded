@@ -3,7 +3,7 @@
 <link rel="stylesheet" href="shared.css">
 <style>
   html, body { height: 100%; }
-  body { position: fixed; inset: 0; margin: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px;
+  body { position: fixed; inset: 0; margin: 0; padding: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px;
          color: var(--openidea-fg, inherit); background: var(--openidea-bg, transparent); }
   .sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
   .ico { width: 13px; height: 13px; flex: none; vertical-align: -2px; margin-right: 3px; pointer-events: none; }
@@ -117,6 +117,24 @@
                 border-bottom: 1px solid var(--openidea-border, #8885);
                 background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
   #serial-bar strong { font-size: 12px; }
+  #serial-body { flex: 1; min-height: 0; display: flex; }
+  #serial-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+  #serial-quick { flex: none; width: 176px; min-width: 0; display: flex; flex-direction: column;
+                  border-left: 1px solid var(--openidea-border, #8885);
+                  background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  .q-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+            border-bottom: 1px solid var(--openidea-border, #8885); font-size: 11px; font-weight: 600; opacity: .85; }
+  .q-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 5px; display: flex; flex-direction: column; gap: 3px; }
+  .q-item { display: flex; align-items: center; gap: 2px; }
+  .q-run { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+           font: 11px ui-monospace, Consolas, monospace; padding: 2px 6px; }
+  .q-item .q-act { padding: 0 4px; font-size: 10px; line-height: 1.55; opacity: .7; }
+  .q-end { font-size: 10px; opacity: .5; flex: none; }
+  .q-empty { opacity: .55; font-size: 11px; line-height: 1.5; padding: 2px; }
+  .q-editor { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 5px 6px;
+              border-top: 1px solid var(--openidea-border, #8885); }
+  .q-editor input, .q-editor select { width: 100%; box-sizing: border-box; font-size: 11px; padding: 2px 4px; }
+  .q-row { display: flex; align-items: center; gap: 4px; }
   #serial-log-wrap { flex: 1; min-height: 0; overflow: auto; padding: 5px 9px; }
   #serial-log { font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; margin: 0;
                 white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -319,17 +337,45 @@
     <button id="btn-clear" class="small" title="清空视图与缓冲">清空</button>
     <button id="btn-save-log" class="small" title="保存为日志文件并在编辑器打开">保存</button>
     <button id="btn-output" class="small" title="在 IDE Output 面板显示（纯文本）">输出窗口</button>
+    <button id="btn-quick-toggle" class="small active" title="显示 / 隐藏常用命令栏">常用命令</button>
   </header>
-  <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
-  <div id="serial-sendrow">
-    <span class="tx-prompt">TX</span>
-    <input id="serial-send-input" type="text" placeholder="发送内容，回车发送" spellcheck="false">
-    <select id="serial-ending" title="发送时追加的行尾">
-      <option value="CRLF">CRLF</option>
-      <option value="LF">LF</option>
-      <option value="NONE">无行尾</option>
-    </select>
-    <button id="btn-send" class="primary">发送</button>
+  <div id="serial-body">
+    <div id="serial-main">
+      <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
+      <div id="serial-sendrow">
+        <span class="tx-prompt">TX</span>
+        <input id="serial-send-input" type="text" placeholder="发送内容，回车发送" spellcheck="false">
+        <select id="serial-ending" title="发送时追加的行尾">
+          <option value="CRLF">CRLF</option>
+          <option value="LF">LF</option>
+          <option value="NONE">无行尾</option>
+        </select>
+        <button id="btn-send" class="primary small">发送</button>
+      </div>
+    </div>
+    <aside id="serial-quick">
+      <div class="q-head">
+        <span>常用命令</span>
+        <span class="spacer"></span>
+        <button id="btn-quick-add" class="small" title="新增常用命令">＋</button>
+        <button id="btn-quick-close" class="small" title="关闭常用命令栏">✕</button>
+      </div>
+      <div id="quick-list" class="q-list"></div>
+      <div id="quick-editor" class="q-editor hidden">
+        <input id="quick-name" type="text" placeholder="名称（可选）" spellcheck="false">
+        <input id="quick-text" type="text" placeholder="命令内容，例如 help" spellcheck="false">
+        <div class="q-row">
+          <select id="quick-ending" title="结束符">
+            <option value="CRLF">CRLF</option>
+            <option value="LF">LF</option>
+            <option value="NONE">无结束符</option>
+          </select>
+          <span class="spacer"></span>
+          <button id="quick-save" class="small primary">保存</button>
+          <button id="quick-cancel" class="small">取消</button>
+        </div>
+      </div>
+    </aside>
   </div>
 </section>
 
@@ -366,6 +412,9 @@
 
   // serial state
   let lastPorts = [];
+  let quickCommands = [];
+  let quickVisible = true;
+  let quickEditing = -1;
   let serialLines = [];
   let serialSeq = 0;
   let serialPending = "";
@@ -560,6 +609,8 @@
     next.serial_line_ending = Object.prototype.hasOwnProperty.call(endings, $("serial-ending").value)
       ? endings[$("serial-ending").value] : "\r\n";
     next.serial_position = $("serial-position").value;
+    next.serial_quick_visible = quickVisible;
+    next.serial_quick_commands = quickCommands.map((q) => ({ name: q.name || "", text: q.text || "", ending: q.ending || "CRLF" }));
     return next;
   }
 
@@ -1024,6 +1075,93 @@
     renderSerial(true);
   }
 
+  // ---------- serial quick commands -------------------------------------------
+  function renderQuick() {
+    $("serial-quick").classList.toggle("hidden", !quickVisible);
+    $("btn-quick-toggle").classList.toggle("active", quickVisible);
+    const list = $("quick-list");
+    list.textContent = "";
+    if (!quickCommands.length) {
+      const empty = document.createElement("div");
+      empty.className = "q-empty";
+      empty.textContent = "暂无常用命令，点 ＋ 添加";
+      list.appendChild(empty);
+      return;
+    }
+    quickCommands.forEach((q, index) => {
+      const row = document.createElement("div");
+      row.className = "q-item";
+      const run = document.createElement("button");
+      run.className = "q-run";
+      run.textContent = q.name || q.text || "(空)";
+      run.title = `${q.text}  [${q.ending === "NONE" ? "无结束符" : q.ending}]`;
+      run.addEventListener("click", () => runQuick(q));
+      const end = document.createElement("span");
+      end.className = "q-end";
+      end.textContent = q.ending === "LF" ? "LF" : q.ending === "NONE" ? "∅" : "CRLF";
+      end.title = "结束符";
+      const edit = document.createElement("button");
+      edit.className = "q-act";
+      edit.textContent = "✎";
+      edit.title = "编辑";
+      edit.addEventListener("click", () => openQuickEditor(index));
+      const del = document.createElement("button");
+      del.className = "q-act";
+      del.textContent = "✕";
+      del.title = "删除";
+      del.addEventListener("click", () => {
+        quickCommands.splice(index, 1);
+        if (quickEditing === index) closeQuickEditor();
+        persistQuick();
+      });
+      row.appendChild(run);
+      row.appendChild(end);
+      row.appendChild(edit);
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+  }
+  function persistQuick() {
+    if (!cfg) return;
+    cfg = collectConfig();
+    send("config.save", { config: cfg });
+    renderQuick();
+  }
+  function endingChars(token) {
+    return token === "LF" ? "\n" : token === "NONE" ? "" : "\r\n";
+  }
+  function runQuick(q) {
+    if (!serialConnected) { toast("先连接串口", true); return; }
+    if (!q.text) return;
+    send("serial.send", { text: q.text, ending: q.ending || "CRLF" });
+    pushSerialLine("→ " + q.text, new Date(), true);
+    renderSerial();
+  }
+  function openQuickEditor(index) {
+    quickEditing = index;
+    const q = index >= 0 ? quickCommands[index] : { name: "", text: "", ending: "CRLF" };
+    $("quick-name").value = q.name || "";
+    $("quick-text").value = q.text || "";
+    $("quick-ending").value = ["CRLF", "LF", "NONE"].includes(q.ending) ? q.ending : "CRLF";
+    $("quick-editor").classList.remove("hidden");
+    $("quick-text").focus();
+  }
+  function closeQuickEditor() {
+    quickEditing = -1;
+    $("quick-editor").classList.add("hidden");
+  }
+  function saveQuickEditor() {
+    const text = $("quick-text").value.trim();
+    const name = $("quick-name").value.trim();
+    if (!text) { toast("请输入命令内容", true); return; }
+    const item = { name, text, ending: $("quick-ending").value };
+    if (quickEditing >= 0) quickCommands[quickEditing] = item;
+    else quickCommands.push(item);
+    closeQuickEditor();
+    if (!quickVisible) quickVisible = true;
+    persistQuick();
+  }
+
   function sendSerialInput() {
     if (!serialConnected) { toast("先连接串口", true); return; }
     const input = $("serial-send-input");
@@ -1074,6 +1212,15 @@
     switch (msg.type) {
       case "config":
         cfg = msg.config;
+        quickCommands = Array.isArray(cfg.serial_quick_commands)
+          ? cfg.serial_quick_commands.map((q) => ({
+              name: q.name || "",
+              text: q.text || "",
+              ending: ["CRLF", "LF", "NONE"].includes(q.ending) ? q.ending : "CRLF",
+            }))
+          : [];
+        quickVisible = cfg.serial_quick_visible !== false;
+        renderQuick();
         renderConfig();
         break;
       case "detected": {
@@ -1364,10 +1511,29 @@
   $("serial-send-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); }
   });
+  $("btn-quick-toggle").addEventListener("click", () => {
+    quickVisible = !quickVisible;
+    if (!quickVisible) closeQuickEditor();
+    persistQuick();
+  });
+  $("btn-quick-close").addEventListener("click", () => {
+    quickVisible = false;
+    closeQuickEditor();
+    persistQuick();
+  });
+  $("btn-quick-add").addEventListener("click", () => {
+    if (!cfg) { toast("配置尚未加载", true); return; }
+    openQuickEditor(-1);
+  });
+  $("quick-save").addEventListener("click", saveQuickEditor);
+  $("quick-cancel").addEventListener("click", closeQuickEditor);
+  $("quick-text").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveQuickEditor(); } });
+  $("quick-name").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveQuickEditor(); } });
 
   // initial paint
   renderBaudOptions(115200);
   renderPortOptions([], "");
+  renderQuick();
   setSerialConnected(false, "未连接");
   applySerialPlacement("right");
   updateJobButtons();
