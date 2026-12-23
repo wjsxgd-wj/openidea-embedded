@@ -50,8 +50,6 @@
 
   /* ---------- workspace ---------- */
   #workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
-  #config-pane { width: 330px; flex: none; overflow: auto; padding: 8px 10px;
-                 border-right: 1px solid var(--openidea-border, #8885); }
   #work-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
   #upper-row { flex: 1; min-height: 0; min-width: 0; display: flex; }
   #main-col { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
@@ -101,11 +99,11 @@
             font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; }
 
   /* ---------- config pane ---------- */
-  #config-pane .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
-  #config-pane .section:first-child { margin-top: 0; }
-  #config-pane label.field { display: block; margin: 0 0 7px; font-size: 12px; }
-  #config-pane label.field > span { display: block; opacity: .7; margin-bottom: 2px; }
-  #config-pane .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .cfg-group .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
+  .cfg-group .section:first-child { margin-top: 0; }
+  .cfg-group label.field { display: block; margin: 0 0 7px; font-size: 12px; }
+  .cfg-group label.field > span { display: block; opacity: .7; margin-bottom: 2px; }
+  .cfg-group .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
   .hint { font-size: 11px; opacity: .65; line-height: 1.45; margin: 4px 0; }
 
   /* ---------- serial pane ---------- */
@@ -144,10 +142,21 @@
   #serial-sendrow { flex: none; display: flex; align-items: flex-end; gap: 5px; padding: 5px 8px;
                     border-top: 1px solid var(--openidea-border, #8885);
                     background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
-  #serial-send-input { flex: 1; min-width: 60px; height: 54px; min-height: 36px; max-height: 260px; resize: vertical;
+  #serial-send-input { flex: 1; min-width: 60px; height: 70px; min-height: 36px; max-height: 280px; resize: vertical;
                        font: 12px/1.45 ui-monospace, Consolas, monospace; padding: 3px 6px; box-sizing: border-box; }
   #sendrow .tx-prompt, #sendrow select, #sendrow button { align-self: flex-end; }
   .tx-prompt { font: 11px ui-monospace, Consolas, monospace; opacity: .6; }
+
+  /* ---------- configuration tab (multi-column, balanced) ---------- */
+  #tab-config { overflow: auto; padding: 10px 14px; }
+  #tab-config.active { display: block; }
+  #config-cols { column-width: 270px; column-gap: 24px; }
+  .cfg-group { break-inside: avoid; margin: 0 0 8px; }
+  .cfg-group .section { margin-top: 0; text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; opacity: .8; }
+  .cfg-group .field { margin-bottom: 5px; }
+  .cfg-group input.wide, .cfg-group select.wide { padding: 3px 6px; }
+  .cfg-group .hint { margin: 2px 0; }
+  #serial-send-input.expanded { height: 176px; }
 
   .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
            background: var(--openidea-bg-elevated, #222); border: 1px solid var(--openidea-border, #8886);
@@ -177,7 +186,7 @@
   <symbol id="i-refresh" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 8a5 5 0 1 1-1.5-3.6"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 2.5v3.2h-3.2"/></symbol>
 </svg>
 <div id="topbar">
-  <button id="btn-config" class="icon" title="显示 / 隐藏左侧配置栏"><svg class="ico"><use href="#i-gear"/></svg></button>
+  <button id="btn-config" class="icon" title="打开 Config 标签页"><svg class="ico"><use href="#i-gear"/></svg></button>
   <select id="preset-quick" title="当前 CMake 预设（切换后立即生效）"></select>
   <span class="vsep"></span>
   <button id="btn-configure" title="CMake configure"><svg class="ico"><use href="#i-gear"/></svg>Configure</button>
@@ -215,65 +224,13 @@
 </div>
 
 <div id="workspace">
-  <aside id="config-pane">
-    <div class="section">Preset</div>
-    <div class="row">
-      <select id="cfg-preset" title="CMake preset used for the next task"></select>
-      <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
-    </div>
-    <div class="hint" id="default-info"></div>
-    <div class="hint" id="detected-info"></div>
-
-    <div class="section">Build</div>
-    <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
-    <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>, <code>*</code>)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
-    <label class="field"><span>Configure</span><textarea id="cfg-configure_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-    <label class="field"><span>menuconfig（留空则隐藏按钮）</span><textarea id="cfg-menuconfig_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-    <label class="field"><span>Build</span><textarea id="cfg-build_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-    <label class="field"><span>Rebuild</span><textarea id="cfg-rebuild_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-    <label class="field"><span>Clean</span><textarea id="cfg-clean_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-    <label class="field"><span>Flash</span><textarea id="cfg-flash_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
-
-    <div class="section">Debug</div>
-    <label class="field"><span>Backend</span>
-      <select id="cfg-debug_backend" class="wide">
-        <option value="jlink">J-Link GDB Server</option>
-        <option value="probe-rs">probe-rs gdb</option>
-      </select>
-    </label>
-    <label class="field"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" spellcheck="false"></label>
-    <label class="field"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
-    <label class="field"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" spellcheck="false" placeholder="STM32F407VG"></label>
-    <label class="field"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
-    <div class="row" style="margin-bottom:7px">
-      <label class="field" style="margin:0"><span>Protocol</span>
-        <select id="cfg-debug_protocol"><option value="swd">SWD</option><option value="jtag">JTAG</option></select>
-      </label>
-      <label class="field" style="margin:0"><span>Speed (kHz)</span><input id="cfg-debug_speed" type="number" min="100" max="50000" step="100"></label>
-      <label class="field" style="margin:0"><span>Port (0 = default)</span><input id="cfg-debug_port" type="number" min="0" max="65535"></label>
-    </div>
-    <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb"></label>
-    <div class="row" style="margin-bottom:6px">
-      <label class="chk"><input type="checkbox" id="cfg-debug_load">Download ELF before debugging</label>
-    </div>
-    <div class="row" style="margin-bottom:6px">
-      <label class="chk"><input type="checkbox" id="cfg-debug_reset_halt">Reset &amp; halt on attach</label>
-    </div>
-
-    <div class="section">Probe / Toolchain</div>
-    <label class="field"><span>Probe tool (<code>&lt;program&gt; list</code>)</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
-    <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect">重新检测工程</button></div>
-    <pre id="toolchain-out" class="log" style="margin-top:6px;max-height:100px;overflow:auto;opacity:.85"></pre>
-    <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code> 生成默认值；修改自动保存到插件存储，不改工程文件。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，按空格/引号拆分，不经过 shell。</p>
-  </aside>
-  <div id="split-v-config" class="splitter vertical" title="拖动调整配置栏宽度"></div>
-
   <div id="work-col">
     <div id="upper-row">
       <main id="main-col">
         <div class="tabs">
           <button class="tab active" data-tab="output">Output</button>
           <button class="tab" data-tab="debug">Debug</button>
+          <button class="tab" data-tab="config"><svg class="ico"><use href="#i-gear"/></svg>Config</button>
           <button class="tab" id="tab-btn-serial" data-tab="serialpane" hidden>Serial</button>
           <span class="spacer"></span>
           <select id="serial-position" title="串口面板位置">
@@ -311,6 +268,71 @@
               <div id="debug-console" class="list"></div>
             </div>
           </div>
+          <div id="tab-config" class="tabpane">
+            <div id="config-cols">
+              <section class="cfg-group">
+                <div class="section">Preset</div>
+                <div class="row">
+                  <select id="cfg-preset" style="flex:1;min-width:0" title="CMake preset used by the next task"></select>
+                  <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
+                </div>
+                <div class="hint" id="default-info"></div>
+                <div class="hint" id="detected-info"></div>
+                <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code>（以及根目录 <code>Kconfig</code>）生成默认值；修改自动保存到插件存储，不改工程文件。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，按空格/引号拆分，不经过 shell。</p>
+              </section>
+
+              <section class="cfg-group">
+                <div class="section">Build</div>
+                <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
+                <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>, <code>*</code>)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
+                <label class="field"><span>Configure</span><input id="cfg-configure_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>menuconfig（留空则隐藏按钮）</span><input id="cfg-menuconfig_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>Build</span><input id="cfg-build_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>Rebuild</span><input id="cfg-rebuild_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>Clean</span><input id="cfg-clean_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>Flash</span><input id="cfg-flash_cmd" class="wide mono" type="text" spellcheck="false"></label>
+              </section>
+
+              <section class="cfg-group">
+                <div class="section">Debug · backend</div>
+                <label class="field"><span>Backend</span>
+                  <select id="cfg-debug_backend" class="wide">
+                    <option value="jlink">J-Link GDB Server</option>
+                    <option value="probe-rs">probe-rs gdb</option>
+                  </select>
+                </label>
+                <label class="field"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" spellcheck="false"></label>
+                <label class="field"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
+                <label class="field"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" spellcheck="false" placeholder="STM32F407VG"></label>
+                <label class="field"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
+                <label class="field"><span>probe-rs program</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
+              </section>
+
+              <section class="cfg-group">
+                <div class="section">Debug · target</div>
+                <div class="row" style="margin-bottom:6px">
+                  <label class="field" style="margin:0;flex:1;min-width:80px"><span>Protocol</span>
+                    <select id="cfg-debug_protocol" class="wide"><option value="swd">SWD</option><option value="jtag">JTAG</option></select>
+                  </label>
+                  <label class="field" style="margin:0;width:84px"><span>Speed kHz</span><input id="cfg-debug_speed" class="wide" type="number" min="100" max="50000" step="100"></label>
+                  <label class="field" style="margin:0;width:84px"><span>Port (0=auto)</span><input id="cfg-debug_port" class="wide" type="number" min="0" max="65535"></label>
+                </div>
+                <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb"></label>
+                <div class="row" style="margin-bottom:5px">
+                  <label class="chk"><input type="checkbox" id="cfg-debug_load">下载 ELF 后调试（load）</label>
+                </div>
+                <div class="row" style="margin-bottom:5px">
+                  <label class="chk"><input type="checkbox" id="cfg-debug_reset_halt">连接后复位并暂停（reset &amp; halt）</label>
+                </div>
+              </section>
+
+              <section class="cfg-group">
+                <div class="section">Probe / Toolchain</div>
+                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button></div>
+                <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:96px;overflow:auto;opacity:.85"></pre>
+              </section>
+            </div>
+          </div>
           <div id="tab-serialpane" class="tabpane"></div>
         </div>
       </main>
@@ -346,7 +368,8 @@
       <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
       <div id="serial-sendrow">
         <span class="tx-prompt">TX</span>
-        <textarea id="serial-send-input" rows="3" placeholder="发送内容（Enter 发送，Shift+Enter 换行；可拖右下角调高度）" spellcheck="false"></textarea>
+        <textarea id="serial-send-input" rows="3" placeholder="发送内容（Enter 发送，Shift+Enter 换行）" spellcheck="false"></textarea>
+        <button id="btn-tx-expand" class="small" title="展开 / 收起发送输入框">⤢</button>
         <select id="serial-ending" title="发送时追加的行尾">
           <option value="CRLF">CRLF</option>
           <option value="LF">LF</option>
@@ -414,6 +437,7 @@
 
   // serial state
   let lastPorts = [];
+  let activeTab = "output";
   let quickCommands = [];
   let quickVisible = true;
   let quickEditing = -1;
@@ -485,12 +509,14 @@
 
   // ---------- layout: tabs, splitters, serial placement ------------------------
   function activateTab(name) {
+    activeTab = name;
     for (const tab of document.querySelectorAll(".tab")) {
       tab.classList.toggle("active", tab.dataset.tab === name);
     }
-    for (const id of ["tab-output", "tab-debug", "tab-serialpane"]) {
+    for (const id of ["tab-output", "tab-debug", "tab-config", "tab-serialpane"]) {
       $(id).classList.toggle("active", id === "tab-" + name);
     }
+    $("btn-config").classList.toggle("active", name === "config");
     if (name === "serialpane" && !serialPausedRender) renderSerial(true);
   }
 
@@ -1399,9 +1425,6 @@
     tab.addEventListener("click", () => { if (tab.dataset.tab) activateTab(tab.dataset.tab); });
   }
 
-  makeSplitter($("split-v-config"), {
-    axis: "x", target: $("config-pane"), min: 220, max: () => 620,
-  });
   makeSplitter($("split-v-serial"), {
     axis: "x", target: $("serial-right-host"), min: 220, max: () => Math.max(300, $("workspace").clientWidth - 360),
   });
@@ -1410,8 +1433,7 @@
   });
 
   $("btn-config").addEventListener("click", () => {
-    const hidden = $("config-pane").classList.toggle("hidden");
-    $("split-v-config").classList.toggle("hidden", hidden);
+    activateTab(activeTab === "config" ? "output" : "config");
   });
 
   $("preset-quick").addEventListener("change", () => {
@@ -1510,6 +1532,11 @@
   $("btn-save-log").addEventListener("click", () => send("serial.saveLog"));
   $("btn-output").addEventListener("click", () => send("serial.revealOutput"));
   $("btn-send").addEventListener("click", sendSerialInput);
+  $("btn-tx-expand").addEventListener("click", () => {
+    const expanded = $("serial-send-input").classList.toggle("expanded");
+    $("btn-tx-expand").classList.toggle("active", expanded);
+    $("btn-tx-expand").title = expanded ? "收起发送输入框" : "展开发送输入框";
+  });
   $("serial-send-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); }
   });
