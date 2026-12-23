@@ -25,6 +25,10 @@ const POLL_MS: u32 = 250;
 /// this slow watchdog only notices an Agent process that died without closing
 /// the socket cleanly and keeps the plugin session from being idle-reclaimed.
 const WS_WATCH_MS: u32 = 2000;
+/// The host rejects drain limits outside the small per-call window (256 is
+/// rejected as "invalid drain limit"); 16 stays inside the small window and
+/// the loop drains the rest.
+const WS_DRAIN_LIMIT: u32 = 16;
 const POLL_TIMER_PREFIX: &str = "embedded.poll.";
 const WS_TIMER_PREFIX: &str = "embedded.ws.";
 const OUTPUT_CHANNEL: &str = "embedded-serial";
@@ -371,7 +375,7 @@ impl SessionState {
         let mut closed = false;
         if let Some(ws) = self.ws.as_ref() {
             loop {
-                match ws.drain(256) {
+                match ws.drain(WS_DRAIN_LIMIT) {
                     Ok(batch) => {
                         let had_messages = !batch.messages.is_empty();
                         for bytes in batch.messages {
