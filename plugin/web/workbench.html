@@ -58,6 +58,10 @@
   .splitter.horizontal { height: 5px; cursor: row-resize; }
   .splitter:hover, .splitter.dragging { background: var(--openidea-accent, #4c8dff); opacity: .35; }
   .serial-host { flex: none; display: flex; min-width: 0; min-height: 0; }
+  /* The unused serial drop host must not reserve space (it caused the blank
+     strip below the Output/Debug panes when the serial pane was on the right). */
+  .serial-host:empty { display: none !important; }
+  #split-v-serial.hidden, #split-h-serial.hidden { display: none !important; }
   #serial-right-host { width: 430px; min-width: 220px; max-width: 70%; }
   #serial-bottom-host { height: 230px; min-height: 90px; max-height: 75%; }
   #serial-tab-host { flex: 1; min-height: 0; display: flex; }
