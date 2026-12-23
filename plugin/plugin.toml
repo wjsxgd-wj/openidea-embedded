@@ -34,7 +34,7 @@ title = "Embedded: Flash"
 category = "Embedded"
 
 [[contributes.commands]]
-id = "embedded.buildFlash"
+id = "embedded.build-flash"
 title = "Embedded: Build + Flash"
 category = "Embedded"
 

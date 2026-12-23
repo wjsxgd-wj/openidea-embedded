@@ -1195,7 +1195,7 @@ impl Plugin for EmbeddedPlugin {
                 self.command_action(ctx, |session| session.run_or_queue_job("build"));
                 Ok(None)
             }
-            "embedded.buildFlash" => {
+            "embedded.build-flash" => {
                 self.command_action(ctx, |session| session.run_or_queue_job("build_flash"));
                 Ok(None)
             }
