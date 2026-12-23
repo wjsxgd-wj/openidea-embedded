@@ -141,10 +141,12 @@
   .serial-line { min-height: 1.45em; }
   .serial-ts { opacity: .5; }
   .serial-tx { color: var(--openidea-accent, #4c8dff); }
-  #serial-sendrow { flex: none; display: flex; align-items: center; gap: 5px; padding: 5px 8px;
+  #serial-sendrow { flex: none; display: flex; align-items: flex-end; gap: 5px; padding: 5px 8px;
                     border-top: 1px solid var(--openidea-border, #8885);
                     background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
-  #serial-send-input { flex: 1; min-width: 60px; }
+  #serial-send-input { flex: 1; min-width: 60px; height: 54px; min-height: 36px; max-height: 260px; resize: vertical;
+                       font: 12px/1.45 ui-monospace, Consolas, monospace; padding: 3px 6px; box-sizing: border-box; }
+  #sendrow .tx-prompt, #sendrow select, #sendrow button { align-self: flex-end; }
   .tx-prompt { font: 11px ui-monospace, Consolas, monospace; opacity: .6; }
 
   .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
@@ -344,7 +346,7 @@
       <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
       <div id="serial-sendrow">
         <span class="tx-prompt">TX</span>
-        <input id="serial-send-input" type="text" placeholder="发送内容，回车发送" spellcheck="false">
+        <textarea id="serial-send-input" rows="3" placeholder="发送内容（Enter 发送，Shift+Enter 换行；可拖右下角调高度）" spellcheck="false"></textarea>
         <select id="serial-ending" title="发送时追加的行尾">
           <option value="CRLF">CRLF</option>
           <option value="LF">LF</option>
@@ -1168,7 +1170,7 @@
     const text = input.value;
     if (!text) return;
     send("serial.send", { text });
-    pushSerialLine("→ " + text, new Date(), true);
+    for (const line of text.split(/\r?\n/)) pushSerialLine("→ " + line, new Date(), true);
     input.value = "";
     renderSerial();
   }

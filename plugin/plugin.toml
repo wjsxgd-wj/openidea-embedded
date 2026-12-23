@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Cortex-M embedded development: CMake, ARM GCC, J-Link, in-IDE debugging and serial tools."
 authors = ["OpenIDEA Embedded"]
 license = "MIT"
+icon = "icons/embedded.svg"
 categories = ["tools"]
 engines.openidea = "^1.24"
 wasm = "dist/plugin.wasm"
