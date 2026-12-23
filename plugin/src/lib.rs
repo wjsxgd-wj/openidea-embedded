@@ -648,6 +648,11 @@ impl SessionState {
             "build.flash" => self.start_job("flash"),
             "build.buildFlash" => self.start_job("build_flash"),
             "job.cancel" => self.op_cancel_job(),
+            "open.serial" => {
+                if let Err(error) = host::reveal_view(SERIAL_VIEW) {
+                    post_error(WORKBENCH_VIEW, "open.serial", &error.to_string());
+                }
+            }
             "probe.refresh" => {
                 if let Err(error) = self.request_probe() {
                     post_error(WORKBENCH_VIEW, "probe.refresh", &error);

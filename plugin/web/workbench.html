@@ -80,6 +80,8 @@
   <span class="vsep"></span>
   <button id="btn-flash" title="Program the target with the configured flash command">Flash</button>
   <button id="btn-build-flash" title="Build, then program the target if the build succeeded">Build + Flash</button>
+  <span class="vsep"></span>
+  <button id="btn-open-serial" title="打开/切换到串口终端窗口（Embedded Serial）">Serial</button>
   <span class="spacer"></span>
   <span id="job-status" class="status muted"></span>
 </div>
@@ -477,6 +479,7 @@
   $("btn-flash").addEventListener("click", () => startJob("build.flash"));
   $("btn-build-flash").addEventListener("click", () => startJob("build.buildFlash"));
   $("btn-cancel").addEventListener("click", () => send("job.cancel"));
+  $("btn-open-serial").addEventListener("click", () => send("open.serial"));
   $("btn-probe").addEventListener("click", () => {
     $("probe-summary").textContent = "检测中…";
     $("probe-summary").className = "mono muted";
