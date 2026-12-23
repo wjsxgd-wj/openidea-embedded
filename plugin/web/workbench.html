@@ -11,7 +11,9 @@
   .muted { opacity: .7; }
   .spacer { flex: 1; }
   .mono { font: 12px/1.4 ui-monospace, Consolas, "Cascadia Mono", monospace; }
-  .vsep { width: 1px; height: 18px; background: var(--openidea-border, #8885); margin: 0 2px; flex: none; }
+  .vsep { width: 1px; height: 18px; background: var(--openidea-border, #8888); margin: 0 3px; flex: none; opacity: .85; }
+  /* stronger separator around the debugger group (reads like a visible "|") */
+  .vsep.group { height: 20px; margin: 0 7px; opacity: .55; background: var(--openidea-fg, #888); }
   .hidden { display: none !important; }
 
   /* ---------- top toolbar + status strip ---------- */
@@ -167,7 +169,7 @@
   <span class="vsep"></span>
   <button id="btn-flash" title="Program the target with the configured flash command"><svg class="ico"><use href="#i-flash"/></svg>Flash</button>
   <button id="btn-build-flash" title="Build, then program the target if the build succeeded"><svg class="ico"><use href="#i-buildflash"/></svg>Build + Flash</button>
-  <span class="vsep"></span>
+  <span class="vsep group" aria-hidden="true"></span>
   <button id="btn-debug" class="primary dbg-btn" title="Start a debug session (flash/attach + halt)"><svg class="ico"><use href="#i-debug"/></svg>Debug</button>
   <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled><svg class="ico"><use href="#i-continue"/></svg>Continue</button>
   <button id="btn-debug-halt" class="dbg-btn" title="Halt" disabled><svg class="ico"><use href="#i-halt"/></svg>Halt</button>
@@ -176,6 +178,7 @@
   <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled><svg class="ico"><use href="#i-stepout"/></svg>Step Out</button>
   <button id="btn-debug-reset" class="dbg-btn" title="Reset and halt" disabled><svg class="ico"><use href="#i-reset"/></svg>Reset</button>
   <button id="btn-debug-stop" class="danger dbg-btn" title="Stop debugging" disabled><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
+  <span class="vsep group" aria-hidden="true"></span>
   <span class="spacer"></span>
   <span id="job-status" class="status muted"></span>
 </div>
