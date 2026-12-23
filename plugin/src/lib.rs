@@ -200,9 +200,27 @@ struct JobState {
     running: bool,
 }
 
+/// Tool windows get their own Agent session so that each one is polled in the
+/// window context that last used it (a floating Serial window must keep
+/// receiving serial data even while the workbench window runs a build).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum Channel {
+    #[default]
+    Workbench,
+    Serial,
+}
+
+fn session_key(root: &str, channel: Channel) -> String {
+    format!("{root}|{}", match channel {
+        Channel::Workbench => "wb",
+        Channel::Serial => "serial",
+    })
+}
+
 #[derive(Default)]
 struct SessionState {
     project_root: String,
+    channel: Channel,
     has_kconfig: bool,
     agent: Option<AgentSession>,
     config: Option<ProjectConfig>,
@@ -230,6 +248,9 @@ struct EmbeddedPlugin {
     /// One session per open project root: the same plugin instance serves every
     /// window, and two windows may have different projects open.
     sessions: HashMap<String, SessionState>,
+    /// Project root most recently served; floating tool windows have no project
+    /// of their own and fall back to it.
+    last_root: Option<String>,
     toolchain: Option<Value>,
     last_action: String,
 }
@@ -280,9 +301,13 @@ impl SessionState {
         }
     }
 
+    fn timer_id(&self) -> String {
+        poll_timer_id(&session_key(&self.project_root, self.channel))
+    }
+
     fn arm_poll(&self) {
         if self.needs_poll() {
-            let _ = host::schedule(&poll_timer_id(&self.project_root), POLL_MS);
+            let _ = host::schedule(&self.timer_id(), POLL_MS);
         }
     }
 
@@ -953,20 +978,44 @@ impl SessionState {
 impl EmbeddedPlugin {
     /// Resolves the invoking window's project and makes sure its session (and
     /// persistent Agent child, running in that project root) exists.
-    fn ensure_session(&mut self, ctx: &Invocation) -> Result<String, String> {
-        let project = ctx
-            .project()
-            .ok_or_else(|| "Open a project folder to use the Embedded tools.".to_string())?;
-        let root = project.root().map_err(|error| {
-            format!("{error}. Grant 'project.read' to OpenIDEA Embedded in Settings > Plugins.")
-        })?;
-        if !self.sessions.contains_key(&root) {
+    fn ensure_session(&mut self, ctx: &Invocation, channel: Channel) -> Result<String, String> {
+        let grant_hint = "Grant 'project.read' to OpenIDEA Embedded in Settings > Plugins.";
+        let (project, root) = match ctx.project() {
+            Some(project) => {
+                let root = project.root().map_err(|error| format!("{error}. {grant_hint}"))?;
+                (project, root)
+            }
+            None => {
+                // A floating tool window has no workspace of its own: use the last
+                // project this plugin served (or the only/first open project).
+                let mut projects =
+                    host::projects().map_err(|error| format!("{error}. {grant_hint}"))?;
+                if projects.is_empty() {
+                    return Err("Open a project folder to use the Embedded tools.".to_string());
+                }
+                let index = self
+                    .last_root
+                    .as_ref()
+                    .and_then(|last| {
+                        projects.iter().position(|p| p.root().ok().as_deref() == Some(last.as_str()))
+                    })
+                    .unwrap_or(0);
+                let project = projects.swap_remove(index);
+                let root = project.root().map_err(|error| format!("{error}. {grant_hint}"))?;
+                (project, root)
+            }
+        };
+        self.last_root = Some(root.clone());
+        let key = session_key(&root, channel);
+        if !self.sessions.contains_key(&key) {
             // A Kconfig file at the project root suggests a menuconfig target.
             let has_kconfig = project.read_file("Kconfig").is_ok();
-            self.sessions
-                .insert(root.clone(), SessionState { project_root: root.clone(), has_kconfig, ..Default::default() });
+            self.sessions.insert(
+                key.clone(),
+                SessionState { project_root: root.clone(), channel, has_kconfig, ..Default::default() },
+            );
         }
-        let needs_agent = self.sessions.get(&root).map(|s| s.agent.is_none()).unwrap_or(true);
+        let needs_agent = self.sessions.get(&key).map(|s| s.agent.is_none()).unwrap_or(true);
         if needs_agent {
             let command = Command::new(AGENT_PROGRAM);
             let child = host::start(&command, Some(&project)).map_err(|error| {
@@ -974,17 +1023,29 @@ impl EmbeddedPlugin {
                     "Cannot start {AGENT_PROGRAM}: {error}. Grant process:openidea-embedded-agent and pin the executable in Settings > Plugins."
                 )
             })?;
-            if let Some(session) = self.sessions.get_mut(&root) {
+            if let Some(session) = self.sessions.get_mut(&key) {
                 session.agent =
                     Some(AgentSession { child, buf: String::new(), next_id: 0, pending: HashMap::new() });
             }
-            post_wb(&json!({ "type": "agent", "running": true }));
+            if channel == Channel::Workbench {
+                post_wb(&json!({ "type": "agent", "running": true }));
+            }
         }
-        Ok(root)
+        Ok(key)
     }
 
-    fn session_for_timer(&self, timer_id: &str) -> Option<String> {
-        self.sessions.keys().find(|root| poll_timer_id(root) == timer_id).cloned()
+    /// Copies a configuration saved by one tool window to the sibling session of
+    /// the same project, so the two never overwrite each other's settings.
+    fn sync_sibling_config(&mut self, key: &str) {
+        let Some(source) = self.sessions.get(key) else { return };
+        let Some(config) = source.config.clone() else { return };
+        let other_key = match source.channel {
+            Channel::Workbench => session_key(&source.project_root, Channel::Serial),
+            Channel::Serial => session_key(&source.project_root, Channel::Workbench),
+        };
+        if let Some(other) = self.sessions.get_mut(&other_key) {
+            other.config = Some(config);
+        }
     }
 }
 
@@ -1015,17 +1076,23 @@ impl Plugin for EmbeddedPlugin {
     }
 
     fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
-        let mut roots: Vec<String> = Vec::new();
+        let mut keys: Vec<String> = Vec::new();
         for event in events {
-            if let Event::Timer(id) = event
-                && let Some(root) = self.session_for_timer(id)
-                && !roots.contains(&root)
-            {
-                roots.push(root);
+            if let Event::Timer(id) = event {
+                let matching = self
+                    .sessions
+                    .iter()
+                    .find(|(_, session)| session.timer_id() == *id)
+                    .map(|(key, _)| key.clone());
+                if let Some(key) = matching
+                    && !keys.contains(&key)
+                {
+                    keys.push(key);
+                }
             }
         }
-        for root in roots {
-            if let Some(session) = self.sessions.get_mut(&root) {
+        for key in keys {
+            if let Some(session) = self.sessions.get_mut(&key) {
                 session.poll_agent();
             }
         }
@@ -1056,20 +1123,22 @@ impl Views for EmbeddedPlugin {
         let ViewEvent::Message(text) = event else {
             return Ok(());
         };
-        let root = match self.ensure_session(ctx) {
-            Ok(root) => root,
+        let channel = if view == WORKBENCH_VIEW { Channel::Workbench } else { Channel::Serial };
+        let key = match self.ensure_session(ctx, channel) {
+            Ok(key) => key,
             Err(error) => {
                 post_to(view, &json!({ "type": "fatal", "message": error }));
                 return Ok(());
             }
         };
-        if let Some(session) = self.sessions.get_mut(&root) {
-            if view == WORKBENCH_VIEW {
+        if let Some(session) = self.sessions.get_mut(&key) {
+            if channel == Channel::Workbench {
                 session.handle_workbench(&text, ctx);
             } else {
                 session.handle_serial(&text, ctx);
             }
         }
+        self.sync_sibling_config(&key);
         Ok(())
     }
 }
@@ -1180,10 +1249,12 @@ mod tests {
         plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into()), &host.invocation()).unwrap();
         host.set_project_root(Some("G:/work/beta"));
         plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into()), &host.invocation()).unwrap();
-        assert!(plugin.sessions.contains_key("G:/work/alpha"));
-        assert!(plugin.sessions.contains_key("G:/work/beta"));
-        assert!(plugin.sessions["G:/work/alpha"].agent.is_some());
-        assert!(plugin.sessions["G:/work/beta"].agent.is_some());
+        let alpha = session_key("G:/work/alpha", Channel::Workbench);
+        let beta = session_key("G:/work/beta", Channel::Workbench);
+        assert!(plugin.sessions.contains_key(&alpha));
+        assert!(plugin.sessions.contains_key(&beta));
+        assert!(plugin.sessions[&alpha].agent.is_some());
+        assert!(plugin.sessions[&beta].agent.is_some());
     }
 
     #[test]
