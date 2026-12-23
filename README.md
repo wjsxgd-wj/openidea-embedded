@@ -141,16 +141,15 @@
 - 原生工具（按需）：`arm-none-eabi-gcc`、`cmake`、`ninja`（构建用）；`arm-none-eabi-gdb`、
   `JLinkGDBServerCL.exe` 或 `probe-rs`（调试用）；串口驱动（串口用）。
 
-### 3.2 本地构建环境（这台机器特有的配置，已提交在仓库里）
+### 3.2 SDK 依赖与本地构建环境
 
-这台机器**没有可用的 MSVC 链接器**，且直连 GitHub 很慢，因此做了以下本地化配置：
-
-- 根目录和 `plugin/` 各有一个 `rust-toolchain.toml`，锁定 `stable-x86_64-pc-windows-gnu`（用 TDM-GCC 链接）。
-- 根目录和 `plugin/` 各有一个 `.cargo/config.toml`，设置 `LIBRARY_PATH=G:/work/code/openidea-sdk/mingw-compat/lib`。
-  该目录里的 `libgcc_eh.a` 是 TDM-GCC `libgcc.a` 的副本（TDM-GCC 不自带 `libgcc_eh.a`，而 rustc 的 GNU 目标需要它）。
-- `plugin/Cargo.toml` 依赖的是本地下载的 v0.1.61 SDK：`openidea-plugin = { path = "../../openidea-sdk/openidea-plugin" }`。
-  在能正常访问 GitHub 的机器上可以改回 `{ git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }`，
-  并删掉上面两个 `rust-toolchain.toml`/`.cargo/config.toml`（装有 MSVC Build Tools 时直接用默认 msvc 工具链即可）。
+- `plugin/Cargo.toml` 依赖官方 v0.1.61 SDK：
+  `openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }`。
+  首次构建需要能访问 GitHub（Cargo 会把 git 依赖缓存到 `~/.cargo/git`）。
+- 装有 MSVC Build Tools 的 Windows 机器或 macOS/Linux 机器直接用默认工具链即可。
+- 这台开发机没有 MSVC 链接器，使用 TDM-GCC（`stable-x86_64-pc-windows-gnu`）并通过本地
+  `.cargo/config.toml` 设置 `LIBRARY_PATH` 指向 `libgcc_eh.a` 的副本。这些机器相关文件**不提交**
+  （见 `.gitignore`）；换机器时不需要它们，如有需要可按同样方式在本地创建。
 
 ### 3.3 构建 Agent
 
@@ -172,24 +171,46 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 ```
 
 如果安装了官方 CLI（`cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.61 ide-host --bin openidea-plugin`），
-等价于 `openidea-plugin build`，另外还有 `openidea-plugin check` / `openidea-plugin link`。
+等价于 `openidea-plugin build`，另外还有 `openidea-plugin check` / `openidea-plugin link` / `openidea-plugin pack`。
+
+发布/打包/上架的完整步骤和登记文件模板见 [`PUBLISHING.md`](PUBLISHING.md)。
 
 ---
 
 ## 4. 安装与加载
 
-1. **放置 Agent 可执行文件**：`openidea-embedded-agent.exe` 必须在 PATH 中（或授权时手动选择）能被找到。
-   本机做法是复制到 `C:\Users\peiga\.cargo\bin\openidea-embedded-agent.exe`（该目录在用户 PATH 中）。
-2. **加载插件**：
+插件 id 为 `wjsxgd.embedded`（发布者 `wjsxgd`）。插件包（`.oiplugin`）里只有 WASM 插件和页面，
+**不含 Agent**；Agent 作为同仓库 GitHub Release 的配套二进制单独下载。
+
+1. **获取 Agent 可执行文件**：从 GitHub Release（<https://github.com/wjsxgd> 仓库的 Releases）
+   下载 `openidea-embedded-agent`（当前 0.1.0 仅提供 Windows 构建），解压到固定目录；
+   也可以自行从本仓库源码编译（见 3.3）。
+2. **安装/加载插件**：
+   - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`；
    - 开发模式：在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本仓库 `plugin` 目录的绝对路径
      （CLI 的 `openidea-plugin link` 做的就是这件事）；然后 设置 → 插件 → 重新加载。
-   - 或者用 IDE 的设置 → 插件界面从磁盘安装（需要打包成 `.oiplugin`）。
 3. **授权**（设置 → 插件 → OpenIDEA Embedded → 权限）：
    - `project.read`（低）：读取工程根目录与配置文件、Kconfig 检测
    - `storage`（低）：按工程保存工作台配置
-   - `process:openidea-embedded-agent`（高）：启动 Agent。勾选后会把 `openidea-embedded-agent.exe` 解析成绝对路径并固定文件哈希；
-     **每次重新编译 Agent 后哈希变化，需要取消勾选再重新勾选一次**（IDE 会拒绝旧哈希的可执行文件）。
+   - `process:openidea-embedded-agent`（高）：启动 Agent。授权时让 IDE 在 PATH 中找到
+     `openidea-embedded-agent.exe`，或在权限页手动选择第 1 步下载的可执行文件；IDE 会固定其绝对路径和文件哈希。
+     **每次重新编译/替换 Agent 后哈希变化，需要取消授权再重新选择一次**（IDE 会拒绝旧哈希的可执行文件）。
 4. 在需要使用的工程窗口打开工具窗口 **Embedded**（默认在底部；也可直接点 IDE 主工具栏上的插件图标，会自动唤出并执行）。
+
+### 4.1 权限说明（为什么需要这些能力）
+
+插件只申请三个 **optional** 能力，不申请任何 `network:` 能力：
+
+| 能力 | 风险 | 用途 |
+|---|---|---|
+| `project.read` | 低 | 读取当前工程根目录与 `CMakePresets.json`、`.openidea/settings.toml`、`mcu-tools.toml`、`Kconfig` 等，用于自动填充配置；不写工程文件 |
+| `storage` | 低 | 按工程保存工作台配置（预设、命令模板、调试后端、串口、常用命令等），重载/重启后保留 |
+| `process:openidea-embedded-agent` | **高** | 启动同仓库开源的本地 Agent 进程：工程探测、工具链检测、执行用户配置的构建/烧录命令、启动 GDB Server 与 GDB、读写串口。OpenIDEA 的 WASM 沙箱没有串口、原始 TCP 和长期进程树接口，且同步调用模型不适合长期会话，因此这些操作放在原生 Agent 中 |
+
+拒绝 `process:openidea-embedded-agent` 时界面仍能打开和编辑配置，但工程探测、构建、烧录、调试和串口不可用。
+外部工具（`cmake`、`arm-none-eabi-gcc`、`arm-none-eabi-gdb`、`JLinkGDBServerCL` 或 `probe-rs`）由用户自行安装，
+由 Agent 作为子进程调用，插件本身不直接声明它们的 `process:` 能力。缺少 Agent 或权限时，工作台会显示提示条并
+提供“打开权限设置”和“下载 Agent”按钮。
 
 > 提示：不要将插件工具窗口设为"悬浮/浮动"模式——OpenIDEA 0.1.62 对悬浮工具窗口内的插件 web 视图
 > 消息回传不完整（init 能到插件，回包和点击会丢）。停靠使用即可；串口已经内置在工作台页面里，不需要独立窗口。
@@ -310,7 +331,8 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：8N1、无流控；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；串口终端显示最多 4000 行。
-- 本仓库的 `rust-toolchain.toml` / `.cargo/config.toml` / 本地 SDK 路径依赖是本机环境适配，换机器请按 3.2 节调整。
+- **平台**：当前 0.1.0 的 Agent 只在 Windows 上构建和验证；插件 UI 本身是跨平台的，macOS/Linux 需要各自构建 Agent。
+- **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` 由用户自行安装，插件不自动下载；`probe-rs` 可在 Config → `probe-rs program` 填绝对路径，默认走 PATH 中的 `probe-rs`。
 
 ---
 

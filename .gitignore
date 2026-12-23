@@ -11,3 +11,8 @@
 # OS/editor noise
 .DS_Store
 Thumbs.db
+# Machine-specific build environment overrides (not part of the published source)
+/.cargo/
+/rust-toolchain.toml
+/plugin/.cargo/
+/plugin/rust-toolchain.toml

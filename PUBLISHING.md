@@ -1,0 +1,153 @@
+# 发布与上架指南（plugin id `wjsxgd.embedded`）
+
+发布者 id：`wjsxgd`（GitHub：<https://github.com/wjsxgd>）  
+插件 id：`wjsxgd.embedded`（发布者 `wjsxgd` 拥有 `wjsxgd.*` 前缀）  
+登记仓库：<https://github.com/l0ng-ai/openidea-plugins>
+
+> 下文的 GitHub 仓库地址统一假设为 `https://github.com/wjsxgd/<repo>`。创建公开仓库后，
+> 请把 `<repo>` 替换为实际仓库名（例如 `openidea-embedded`），并同步修改本文件、`README.md`、
+> `plugin/README.md`、`plugin/plugin.toml` 的 `homepage`、以及 `plugin/src/lib.rs` 与
+> `plugin/web/workbench.html` 里的 Agent 下载链接（搜索 `github.com/wjsxgd`）。
+
+上架到默认插件市场的对象只有 **一个插件**（`wjsxgd.embedded`）。Agent 不是插件，不能单独上架，
+它作为同一 GitHub Release 里的配套二进制发布，由插件引导用户下载后在权限页选定。
+
+---
+
+## 1. 公开仓库准备清单
+
+- [ ] 在 GitHub 创建公开仓库（含 MIT `LICENSE`，根目录和 `plugin/` 各一份已就绪）。
+- [ ] 推送源码；不要提交机器相关文件（`.cargo/`、`rust-toolchain.toml` 已在 `.gitignore`）。
+- [ ] `plugin/Cargo.toml` 使用官方 SDK（`git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61"`）。
+- [ ] 在 README 中写清：插件做什么、每个高风险能力为什么需要（`plugin/README.md` 与根 README 4.1 节已写）。
+- [ ] 确认仓库里没有 `peiga`、`D:/armtools` 等本机私有路径（Agent 探测代码中的常规安装路径可以保留）。
+- [ ] 确认源码未混淆/未压缩，`plugin/web/` 是可读的原始 HTML/CSS/JS。
+
+## 2. 构建与检查
+
+安装官方 CLI（与目标 OpenIDEA release 对齐；本机已验证 0.1.62 / API 1.25，组件仍按 v0.1.61 / API 1.24 构建）：
+
+```sh
+cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.62 ide-host --bin openidea-plugin
+openidea-plugin --version
+```
+
+Agent（仓库根目录，Windows 产物；其他平台需在对应系统构建）：
+
+```sh
+cargo test --workspace
+cargo build --release -p openidea-embedded-agent
+# 产物：target/release/openidea-embedded-agent.exe
+```
+
+插件（`plugin/` 目录）：
+
+```sh
+openidea-plugin build          # cargo build --release --target wasm32-wasip2 + 复制到 dist/plugin.wasm + check
+openidea-plugin check          # 单独再确认一次：清单、贡献点、组件、能力
+```
+
+`check` 会打印最终平台/API 信息、分类、命令数以及安装时用户要授予的能力。  
+**`check` 必须通过且没有影响上架的警告**（分类不超过 3 个、id 合法、图标有效）。
+
+## 3. 签名与打包
+
+只做一次（私钥不要提交到仓库、不要外传；公钥贴到登记仓库的 `publishers/wjsxgd.toml`）：
+
+```sh
+cd plugin
+openidea-plugin keygen wjsxgd.key
+# 终端会打印公钥（base64），记下来
+```
+
+每次发版：
+
+```sh
+openidea-plugin build
+openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
+# 产出：wjsxgd.embedded-0.1.0.oiplugin
+```
+
+产物包内应包含：`plugin.toml`、`dist/plugin.wasm`、`web/*`、`icons/*`、`README.md`、`LICENSE`、
+`SIGNATURE.json`（`publisher` / `key` / `signature`）。
+
+## 4. 创建 GitHub Release
+
+在仓库 Releases 创建 tag（如 `v0.1.0`），上传同一版本的全部资产：
+
+```
+wjsxgd.embedded-0.1.0.oiplugin
+openidea-embedded-agent.exe                # 或带平台后缀：openidea-embedded-agent-windows-x86_64.exe
+SHA256SUMS.txt
+```
+
+生成校验和：
+
+```sh
+shasum -a 256 wjsxgd.embedded-0.1.0.oiplugin openidea-embedded-agent.exe
+```
+
+注意：
+
+- `.oiplugin` 的下载 URL 在登记文件里要写完整 release 资产地址；
+- Agent 可执行文件名必须能让 IDE 以 `openidea-embedded-agent` 解析（Windows 下 `.exe` 后缀可省略）；
+  若加平台后缀，用户下载后重命名或在权限页手动选择该文件即可；
+- 发布前在一台干净机器上验证：安装 `.oiplugin` → 下载 Agent → 授权并选定 Agent →
+  打开 Embedded → 构建/串口/调试。
+
+## 5. 向社区登记仓库提交 PR
+
+Fork <https://github.com/l0ng-ai/openidea-plugins>，首次提交两个文件。
+
+### `publishers/wjsxgd.toml`
+
+```toml
+name = "wjsxgd"
+owners = ["wjsxgd"]          # 允许修改条目的 GitHub 账号
+keys = ["<keygen 打印的公钥>"]
+revoked-keys = []
+```
+
+### `plugins/wjsxgd.embedded.toml`
+
+```toml
+repository = "https://github.com/wjsxgd/<repo>"
+# 可选：在“为当前项目推荐”中出现，最多 8 项
+suggest = ["CMakePresets.json", "mcu-tools.toml", "*.ioc", "*.uvprojx"]
+
+[[versions]]
+version = "0.1.0"
+package = "https://github.com/wjsxgd/<repo>/releases/download/v0.1.0/wjsxgd.embedded-0.1.0.oiplugin"
+sha256 = "<.oiplugin 的 SHA-256>"
+```
+
+提交 PR 后，登记仓库 CI 会：
+
+1. 下载 `.oiplugin` 并校验 SHA-256；
+2. 用最新 OpenIDEA release 运行 `openidea-plugin check`；
+3. 用 `publishers/wjsxgd.toml` 里的公钥验证 `SIGNATURE.json`；
+4. 生成 `index.json` 并镜像包；OpenIDEA 的工作流会在一小时内把索引合并进 release 的
+   `plugins-index.json`。
+
+维护者会人工审核：公开源码仓库与许可证、源码与包一致、申请的能力及 README 中的理由、
+是否与现有插件重复。新发布者和新插件首次审核较严格；之后版本更新只需通过检查并由维护者合并。
+
+## 6. 发新版本
+
+1. 更新 `plugin/plugin.toml` 的 `version`、`plugin/Cargo.toml` / workspace 版本（Agent 版本）；
+2. 重新 `build`、`check`、`pack`，生成新的 `wjsxgd.embedded-<version>.oiplugin`；
+3. 新开 GitHub Release，上传新 `.oiplugin` 与对应 Agent；
+4. 在登记仓库的 `plugins/wjsxgd.embedded.toml` 追加一个 `[[versions]]` 表（**保留旧版本**以兼容旧 IDE）；
+5. PR 通过后生效。
+
+维护规则：新 OpenIDEA release 导致 `check` 失败时，维护者会开 issue；30 天内没有上架兼容版本会被下架。
+签名密钥不变且不新增能力时，用户静默更新；新增能力需要用户重新授权。换密钥时用旧密钥执行
+`openidea-plugin endorse "<新公钥>" --key wjsxgd.key --publisher wjsxgd`，把背书和两个公钥一起提交。
+
+## 7. 备选：不等审核先分发
+
+- 直接叫用户从 GitHub Release 下载 `.oiplugin`，在 **设置 › 插件 › 齿轮 › 从插件包文件安装…** 安装；
+- 或者用 `openidea-plugin index <dir> --publisher wjsxgd --name "wjsxgd" --key wjsxgd.key`
+  生成自建市场的 `index.json`，通过 IDE 的 `market_url` 指向它。
+
+自建/本地安装不经过官方审核，但沙箱、授权和签名校验仍然生效。

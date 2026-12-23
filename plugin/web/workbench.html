@@ -27,6 +27,10 @@
   #elf-info, #probe-summary, #debug-status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #probe-summary { max-width: 30%; }
   #debug-status { max-width: 34%; }
+  #agent-banner { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px;
+                  border-bottom: 1px solid #c44; background: rgba(204, 68, 68, .12); font-size: 12px; }
+  #agent-banner[hidden] { display: none !important; }
+  #agent-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   button { font-size: 12px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
            background: var(--openidea-bg-elevated, transparent); color: inherit; cursor: pointer; white-space: nowrap; }
@@ -222,6 +226,12 @@
   <span class="lbl">Debug</span><span id="debug-status" class="mono muted">idle</span>
   <span class="spacer"></span>
   <span id="agent-status" class="status muted">starting…</span>
+</div>
+
+<div id="agent-banner" hidden>
+  <span id="agent-banner-text"></span>
+  <button id="btn-agent-perms" class="small">打开权限设置</button>
+  <button id="btn-agent-help" class="small">下载 Agent</button>
 </div>
 
 <div id="workspace">
@@ -425,6 +435,8 @@
   const BUILD_LOG_CAP = 400000;
   const SERIAL_LINES_CAP = 4000;
   const DEBUG_CONSOLE_CAP = 60000;
+  // Change to the repository Releases page once the public repository is created.
+  const AGENT_DOWNLOAD_URL = "https://github.com/wjsxgd";
 
   let cfg = null;
   let presets = [];
@@ -1396,11 +1408,14 @@
         } else {
           $("agent-status").textContent = "Agent running";
           $("agent-status").className = "status muted";
+          $("agent-banner").hidden = true;
         }
         break;
       case "fatal":
         $("agent-status").textContent = "Agent unavailable";
         $("agent-status").className = "status error";
+        $("agent-banner-text").textContent = msg.message || "Agent unavailable";
+        $("agent-banner").hidden = false;
         toast(msg.message || "Agent unavailable", true, 30000);
         break;
       case "error":
@@ -1436,6 +1451,9 @@
   $("btn-config").addEventListener("click", () => {
     activateTab(activeTab === "config" ? "output" : "config");
   });
+
+  $("btn-agent-perms").addEventListener("click", () => send("ui.openPermissions"));
+  $("btn-agent-help").addEventListener("click", () => send("ui.openUrl", { url: AGENT_DOWNLOAD_URL }));
 
   $("preset-quick").addEventListener("change", () => {
     if (!cfg) return;

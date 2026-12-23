@@ -12,6 +12,10 @@ use std::collections::{BTreeMap, HashMap};
 /// Must match the `process:<program>` capability in plugin.toml. The user pins
 /// the real executable (openidea-embedded-agent.exe) in Settings -> Plugins.
 const AGENT_PROGRAM: &str = "openidea-embedded-agent";
+/// Where users download the companion Agent executable. Update to the repository
+/// Releases page once the public repository is created.
+const AGENT_DOWNLOAD_URL: &str = "https://github.com/wjsxgd";
+const AGENT_HELP: &str = "Download the companion OpenIDEA Embedded Agent from https://github.com/wjsxgd (Releases), then grant process:openidea-embedded-agent and select the executable in Settings > Plugins.";
 /// The single Embedded tool window: toolbar, status strip, configuration column,
 /// output/debug panes and the serial pane all live in this one web view.
 const WORKBENCH_VIEW: &str = "embedded.workbench";
@@ -77,7 +81,7 @@ fn call_agent(method: &str, ctx: &Invocation) -> Result<Value, String> {
     .to_string();
     let stdin = format!("{request}\n");
     let output = host::run_command(&Command::new(AGENT_PROGRAM), ctx.project().as_ref(), Some(&stdin))
-        .map_err(|error| format!("Cannot run {AGENT_PROGRAM}: {error}"))?;
+        .map_err(|error| format!("Cannot run {AGENT_PROGRAM}: {error}. {AGENT_HELP}"))?;
     match output.status {
         Some(0) => parse_agent_stdout(&output.stdout),
         Some(code) => Err(format!(
@@ -702,6 +706,24 @@ impl SessionState {
             },
             "config.save" => self.op_config_save(&message),
             "config.setDefault" => self.op_set_default(&message),
+            "ui.openPermissions" => {
+                if let Err(error) = host::open_permissions() {
+                    post_error(
+                        "ui.openPermissions",
+                        &format!("Cannot open the permission page ({error}). Open Settings > Plugins > OpenIDEA Embedded > Permissions manually."),
+                    );
+                }
+            }
+            "ui.openUrl" => {
+                let url = message.get("url").and_then(Value::as_str).unwrap_or("");
+                if url == AGENT_DOWNLOAD_URL || url.starts_with("https://github.com/wjsxgd") {
+                    if let Err(error) = host::open_url(url) {
+                        post_error("ui.openUrl", &error.to_string());
+                    }
+                } else {
+                    post_error("ui.openUrl", "Blocked URL");
+                }
+            }
             "build.configure" => self.start_job("configure"),
             "build.menuconfig" => self.start_job("menuconfig"),
             "build.build" => self.start_job("build"),
@@ -1149,9 +1171,7 @@ impl EmbeddedPlugin {
         if needs_agent {
             let command = Command::new(AGENT_PROGRAM);
             let child = host::start(&command, Some(&project)).map_err(|error| {
-                format!(
-                    "Cannot start {AGENT_PROGRAM}: {error}. Grant process:openidea-embedded-agent and pin the executable in Settings > Plugins."
-                )
+                format!("Cannot start {AGENT_PROGRAM}: {error}. {AGENT_HELP}")
             })?;
             if let Some(session) = self.sessions.get_mut(&root) {
                 session.agent =
