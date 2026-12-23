@@ -1,5 +1,7 @@
 # OpenIDEA Embedded (`wjsxgd.embedded`)
 
+**English** | [简体中文](README.zh-CN.md)
+
 Cortex-M embedded development inside OpenIDEA: project detection, CMake build/flash,
 an in-IDE GDB/MI debugger, an ANSI serial terminal and per-project configuration, all
 in one **Embedded** tool window.

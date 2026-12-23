@@ -1,167 +1,182 @@
 # OpenIDEA Embedded
 
-面向 Cortex-M / 嵌入式开发的 OpenIDEA 插件与本地原生辅助进程（Agent）：
-把 **工程配置、CMake 构建、烧录、插件内 GDB/MI 调试、彩色串口终端** 收进一个 `Embedded` 工具窗口，
-自带工程自动探测，不依赖某个具体工程。
+**English** | [简体中文](README.zh-CN.md)
 
-- 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 上运行验证）
-- 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
+An OpenIDEA plugin plus a local native helper process (Agent) for Cortex-M / embedded
+development: **project configuration, CMake build, flashing, in-IDE GDB/MI debugging and
+an ANSI serial terminal** live in one `Embedded` tool window. Project settings are
+auto-detected and nothing is tied to a specific firmware project.
+
+- Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62)
+- Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
+- Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
 ---
 
-## 1. 功能总览
+## 1. Features
 
-### 1.1 一个 `Embedded` 工作台（单页 webview）
+### 1.1 One `Embedded` workbench (single web view)
 
 ```
-┌ 顶部工具栏 ────────────────────────────────────────────────────────────────────────┐
-│ ⚙ 预设▾ | Configure menuconfig Build Rebuild Clean Cancel | Flash Build+Flash        │
-│        | Debug Continue Halt Step Over Step Into Step Out Reset Stop | 任务状态        │
-├ 状态条 ───────────────────────────────────────────────────────────────────────────┤
-│ ELF 路径·大小·时间 | Probe 摘要 检测探针 | debug 状态 | Agent 状态                     │
-├ 标签页：Output | Debug | Config |（Serial，仅串口贴在标签页时）──────────────────────────┤
-│  · Output ：构建 / 烧录日志，自动跟随滚动                                            │
-│  · Debug  ：Breakpoints / Call Stack / Variables / Registers / Debug Console          │
-│  · Config ：多列平衡布局的全部工程配置                                               │
-│  · Serial ：串口终端（可停靠右侧 / 下方 / 标签页，默认右侧占 50% 宽）                   │
-└───────────────────────────────────────────────────────────────────────────────────┘
++ Top toolbar ----------------------------------------------------------------------+
+| gear | preset | Configure menuconfig Build Rebuild Clean Cancel | Flash Build+Flash |
+|      | Debug Continue Halt Step Over Step Into Step Out Reset Stop | job status      |
++ Status strip ---------------------------------------------------------------------+
+| ELF path/size/time | Probe summary [Detect probe] | debug status | Agent status     |
++ Tabs: Output | Debug | Config | (Serial, only when the serial pane is a tab) ------+
+|  - Output : build / flash log, auto-scroll                                        |
+|  - Debug  : Breakpoints / Call Stack / Variables / Registers / Debug Console      |
+|  - Config : all project configuration in a balanced multi-column layout           |
+|  - Serial : serial terminal (dock right / bottom / tab; right is 50% by default)  |
++-----------------------------------------------------------------------------------+
 ```
 
-- 顶部工具栏图标为内联 SVG，Debug 调试按钮组前后有分隔线；`⚙` 直接切到 Config 标签页。
-- 以下按钮固定可用：`Cancel`（取消当前任务）、`Flash`、`Build+Flash`（构建成功才烧录）、`menuconfig`（配置里有模板时才显示）。
-- 调试按钮随状态启用/禁用：`Debug`（开始会话）→ `Continue`（停止后继续）→ `Halt`（运行中暂停）→
-  `Step Over / Step Into / Step Out`（暂停时单步）→ `Reset`（复位并暂停）→ `Stop`（结束调试会话）。
-- IDE **主工具栏**也注册了命令按钮（带彩色包内 SVG 图标）：
-  `Build`、`Clean`、`Flash`、`Debug`、`Halt`、`Reset`、`Stop`；命令面板里可搜索 `Embedded: …`。
-  主工具栏菜单 API 不支持插入独立分隔符控件，因此用图标颜色区分功能组（构建=蓝、清理=灰、
-  烧录=橙、调试=绿、暂停=黄、复位=紫、停止=红）。
+- Toolbar icons are inline SVG; separator bars sit before and after the debug button group; the gear opens the Config tab.
+- Always-available buttons: `Cancel` (abort the current job), `Flash`, `Build + Flash` (flashes only after a successful build), `menuconfig` (shown only when a template is configured).
+- Debug buttons enable/disable with state: `Debug` (start session) -> `Continue` -> `Halt` -> `Step Over / Step Into / Step Out` -> `Reset` (reset and halt) -> `Stop` (end the session).
+- The IDE **main toolbar** also gets command buttons with coloured in-package SVG icons:
+  `Build`, `Clean`, `Flash`, `Debug`, `Halt`, `Reset`, `Stop`; command palette entries are under `Embedded: ...`.
+  The main-toolbar menu API has no separator widget, so function groups are distinguished by icon
+  colour (build=blue, clean=gray, flash=orange, debug=green, halt=yellow, reset=purple, stop=red).
 
-### 1.2 工程配置（Config 标签页）
+### 1.2 Project configuration (Config tab)
 
-所有配置按工程根目录保存在插件私有存储（`embedded.config:<root>`），**不改工程里的任何文件**。
+All configuration is stored per project root in plugin-private storage (`embedded.config:<root>`);
+**no project file is modified**.
 
-| 分组 | 字段 | 说明 |
+| Group | Fields | Notes |
 |---|---|---|
-| Preset | 预设下拉、`☆ 设为默认` | 预设来自 `CMakePresets.json`；默认取 `.openidea/settings.toml` 的 `activeProfile` 或第一个预设；工具栏下拉切换后立即生效 |
-| Build | `build_dir`、`elf_pattern` | 默认 `build`、`{build_dir}/*.elf`（有预设时 `{build_dir}/{preset}/*.elf`）；`*`/`?` 通配 |
-| Build | `configure_cmd` `menuconfig_cmd` `build_cmd` `rebuild_cmd` `clean_cmd` `flash_cmd` | 命令模板，占位符 `{preset}` `{build_dir}` `{elf}`；按空格/引号拆分，不经过 shell；`menuconfig_cmd` 留空隐藏按钮 |
-| Debug | `debug_backend` | `jlink`（J-Link GDBServer）或 `probe-rs`（`probe-rs gdb`） |
-| Debug | `jlink_device`、`jlink_gdbserver` | J-Link 器件名（如 `HC32F460xE`）与 `JLinkGDBServerCL` 路径（留空自动查找） |
-| Debug | `probe_rs_chip`、`probe_rs_chip_yaml`、`probe_rs_program` | probe-rs 目标芯片、可选自定义芯片描述 YAML、probe-rs 程序路径 |
-| Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=按后端默认 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
-| Debug | `debug_load`、`debug_reset_halt` | 连接后是否 `load` 下载 ELF、是否复位并暂停 |
-| Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_line_ending` | 串口面板位置 `right` / `bottom` / `tab`、默认端口/波特率/行尾 |
-| Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`） |
+| Preset | preset dropdown, `Set as default` | Presets come from `CMakePresets.json`; the default is `.openidea/settings.toml`'s `activeProfile` or the first preset; switching in the toolbar dropdown applies immediately |
+| Build | `build_dir`, `elf_pattern` | Defaults `build`, `{build_dir}/*.elf` (`{build_dir}/{preset}/*.elf` when presets exist); `*`/`?` wildcards |
+| Build | `configure_cmd` `menuconfig_cmd` `build_cmd` `rebuild_cmd` `clean_cmd` `flash_cmd` | Command templates with `{preset}` `{build_dir}` `{elf}` placeholders; split on whitespace/quotes without a shell; an empty `menuconfig_cmd` hides the button |
+| Debug | `debug_backend` | `jlink` (J-Link GDBServer) or `probe-rs` (`probe-rs gdb`) |
+| Debug | `jlink_device`, `jlink_gdbserver` | J-Link device name (e.g. `HC32F460xE`) and `JLinkGDBServerCL` path (auto-detected when empty) |
+| Debug | `probe_rs_chip`, `probe_rs_chip_yaml`, `probe_rs_program` | probe-rs target chip, optional custom chip-description YAML, probe-rs executable path |
+| Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = backend default 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
+| Debug | `debug_load`, `debug_reset_halt` | Whether to `load` the ELF after connecting, and whether to reset and halt |
+| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_line_ending` | Serial pane position `right` / `bottom` / `tab`, default port/baud/line ending |
+| Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`) |
 
-**自动探测（只读）**：首次打开工程时 Agent 的 `project.inspect` 读取 `CMakePresets.json`、
-`.openidea/settings.toml`、`mcu-tools.toml`、`.vscode/launch.json`、`chips/*/chip.cmake`、
-`chips/*/probe-rs/*.yaml`，插件还检查根目录是否有 `Kconfig`（有则生成 `menuconfig` 模板）。
-填充规则只填空的/默认值字段，用户改过的值不会被后续探测覆盖；旧版本保存的配置会自动补齐新增字段。
-`检测工具链` 按钮调用 `toolchain.detect`；`重新检测工程` 重新读取工程文件。
+**Auto-detection (read-only)**: on first project open the Agent's `project.inspect` reads
+`CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `.vscode/launch.json`,
+`chips/*/chip.cmake` and `chips/*/probe-rs/*.yaml`; the plugin also checks the root for
+`Kconfig` (and generates a `menuconfig` template when present). Detection only fills empty
+or default fields and never overwrites user-edited values; older saved configurations are
+automatically extended with new fields. `Detect toolchain` calls `toolchain.detect`;
+`Re-detect project` re-reads the project files.
 
-### 1.3 构建 / 烧录任务
+### 1.3 Build / flash jobs
 
-- 每个任务在 Agent 中作为子进程运行，**流式**转发 stdout/stderr 到 Output 标签页，可 `Cancel`。
-- `Build+Flash` 先跑构建，成功后才自动串接 Flash；失败/取消不会继续。
-- 状态条实时刷新 ELF 路径、大小、修改时间。
-- 命令模板默认：有 `CMakePresets.json` 预设时用 `cmake --preset {preset}` 系列；
-  没有预设时退化为 `cmake -S . -B {build_dir}` / `cmake --build {build_dir}` 系列。
-  烧录默认 `… --target flash`（由工程自己的 CMake target 决定具体烧录器，如 J-Link）。
+- Every job runs as a child process in the Agent and **streams** stdout/stderr to the Output tab; it can be cancelled with `Cancel`.
+- `Build + Flash` runs the build first and chains Flash only on success; failures/cancellations stop there.
+- The status strip refreshes the ELF path, size and modification time.
+- Default command templates use `cmake --preset {preset}` when `CMakePresets.json` presets exist, otherwise
+  `cmake -S . -B {build_dir}` / `cmake --build {build_dir}`. The default flash command is `... --target flash`
+  (the project's own CMake target selects the actual programmer, e.g. J-Link).
 
-### 1.4 插件内调试（GDB/MI）
+### 1.4 In-IDE debugging (GDB/MI)
 
-走统一方案：**GDB Server（二选一）+ `arm-none-eabi-gdb -i=mi <elf>`**，Agent 解析 MI 记录并回传。
+One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i=mi <elf>`**, with the Agent parsing MI records and forwarding them.
 
-- **J-Link 后端**：`JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG -speed <kHz> -port <port> -nogui`，
-  连接后按需 `monitor reset halt`。
-- **probe-rs 后端**：`probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`。
-- Agent 等 TCP 端口就绪（最长 20 秒，期间服务器退出会带回日志尾部报错）后启动 GDB，
-  `-target-select extended-remote`，可选 `load` 下载 ELF，可选暂停/继续，随后自动查询栈/变量/寄存器/断点。
-- 支持操作：开始/继续/暂停/单步(over/into/out)/复位并暂停/结束、添加断点（`file:line` 或函数名）、删除断点、刷新。
-- Debug 标签页：**Breakpoints**（列表 + 输入框添加 + ✕ 删除）、**Call Stack**、**Variables**（局部变量/参数）、
-  **Registers**（原始编号与值）、**Debug Console**（GDB 控制台/错误）。
-- 设置 `debug_load=true` 时先 `load` 再调试；`debug_reset_halt=false` 时只挂接不复位。
-- 状态条显示 `debug: stopped at main.c:42 (func)` 之类的状态；暂停时自动切到 Debug 标签页。
+- **J-Link backend**: `JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG -speed <kHz> -port <port> -nogui`, followed by `monitor reset halt` when requested.
+- **probe-rs backend**: `probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`.
+- The Agent waits for the TCP port (up to 20 s; if the server exits early its log tail is reported), then starts GDB with
+  `-target-select extended-remote`, optionally `load`s the ELF, optionally halts/continues, and queries stack/variables/registers/breakpoints.
+- Supported actions: start/continue/halt, step over/into/out, reset and halt, stop, add breakpoint (`file:line` or function), delete breakpoint, refresh.
+- Debug tab: **Breakpoints** (list + input to add + delete), **Call Stack**, **Variables** (locals/arguments),
+  **Registers** (raw numbers and values), **Debug Console** (GDB console/errors).
+- `debug_load=true` loads the ELF first; `debug_reset_halt=false` attaches without resetting.
+- The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop.
 
-### 1.5 串口终端
+### 1.5 Serial terminal
 
-- 串口面板位置三选一：**右侧**（默认，占工作区 50% 宽，可拖分隔条）、**下方**、**主区域标签页**。
-- 连接：端口下拉 + `⟳` 刷新、波特率下拉（9600…2000000，支持自定义值）、连接/断开、状态提示。
-- 终端：**ANSI 颜色**（SGR 重置/粗体/暗淡/斜体/下划线/反显、30–37/90–97 前景、40–47/100–107 背景、
-  `38;5;n` 256 色、`38;2;r;g;b` 真彩色，按 IDE 明/暗主题自动选色板）、时间戳开关、自动跟随、
-  暂停渲染（后台继续缓冲）、关键字过滤、清空、保存日志（写入插件目录并在编辑器打开）、
-  同步镜像到 IDE 原生 Output 面板 `embedded-serial` 频道（纯文本，剥离 ANSI 颜色码，跨块半个转义序列也正确处理）。
-- 发送框：多行文本框，默认约 4 行，`⤢` 一键展开/收起，右下角可手动拖高；`Enter` 发送、`Shift+Enter` 换行；
-  行尾选择 CRLF / LF / 无行尾。
-- **常用命令栏**（串口右侧，可关闭）：`＋` 新增（名称可选、命令内容、独立结束符 CRLF/LF/无）、`✎` 编辑、`✕` 删除；
-  点击命令即发送 `内容 + 结束符`；显隐状态与列表保存在工程配置里。
-- UTF-8 在 Agent 侧做跨读块解码，不会把多字节字符截断。
+- Three positions: **right** (default, 50% of the workspace width, draggable splitter), **bottom**, or **main-area tab**.
+- Connection: port dropdown + refresh, baud dropdown (9600...2000000, custom values accepted), connect/disconnect, status message.
+- Terminal: **ANSI colours** (SGR reset/bold/dim/italic/underline/inverse, 30-37/90-97 foreground, 40-47/100-107 background,
+  `38;5;n` 256-colour and `38;2;r;g;b` true-colour, palette adapted to the IDE light/dark theme), timestamps toggle,
+  auto-follow, pause rendering (buffers in background), keyword filter, clear, save log (written to the plugin directory and
+  opened in the editor), and mirroring to the native Output channel `embedded-serial` (plain text with ANSI stripped,
+  escape sequences split across chunks handled correctly).
+- TX box: multi-line textarea (~4 lines by default), one-click expand/collapse, resizable from the bottom-right corner;
+  `Enter` sends, `Shift+Enter` inserts a newline; line ending CRLF / LF / none.
+- **Quick-command column** (right of the serial pane, closable): `+` adds a command (optional name, text, independent
+  terminator CRLF/LF/none), edit and delete; clicking sends `text + terminator`; visibility and list are persisted per project.
+- UTF-8 is decoded across read chunks on the Agent side, so multi-byte characters are never split.
 
-### 1.6 其它
+### 1.6 Misc
 
-- `Embedded: Ping Agent` 命令：一次性调用 Agent 的 `system.ping` 并返回协议版本。
-- 自动探测探针：状态条 `检测探针` 执行 `<probe 程序> list` 并显示摘要（悬浮看完整输出）。
-- 多个打开的工程窗口互不干扰：插件按工程根目录维护独立会话、Agent 子进程和轮询定时器。
+- `Embedded: Ping Agent` command: one-shot `system.ping` returning the protocol version.
+- Probe detection: the status-strip `Detect probe` button runs `<probe program> list` and shows a summary (hover for the full output).
+- Multiple open project windows do not interfere: the plugin keeps independent sessions, Agent child processes and poll timers per project root.
 
 ---
 
-## 2. 目录结构
+## 2. Repository layout
 
 ```
 .
-├─ Cargo.toml                  # 根 workspace（crates/embedded-protocol + agent；exclude plugin）
-├─ crates/embedded-protocol/   # JSON-RPC 请求/响应类型（protocolVersion "1.0"，1 MiB 行上限）
-├─ agent/                      # 原生 Agent：openidea-embedded-agent
+├─ Cargo.toml                  # root workspace (crates/embedded-protocol + agent; excludes plugin)
+├─ crates/embedded-protocol/   # JSON-RPC request/response types (protocolVersion "1.0", 1 MiB line limit)
+├─ agent/                      # native Agent: openidea-embedded-agent
 │  └─ src/
-│     ├─ main.rs               # NDJSON 服务循环 + 方法分发 + toolchain.detect
-│     ├─ jobs.rs               # 长任务管理：job.start/output/exit/cancel
+│     ├─ main.rs               # NDJSON service loop + method dispatch + toolchain.detect
+│     ├─ jobs.rs               # long-running jobs: job.start/output/exit/cancel
 │     ├─ inspect.rs            # project.inspect / file.stat / file.glob / debugHints
 │     ├─ probe.rs              # probe.list
-│     ├─ serial.rs             # 串口枚举/打开/读线程/写/关闭 + UTF-8 流式解码
-│     └─ debug.rs              # GDB Server + GDB/MI 驱动与 MI 解析器
-├─ plugin/                     # OpenIDEA WASM 插件（独立 crate，不在根 workspace）
-│  ├─ plugin.toml              # manifest：视图/命令/主工具栏菜单/能力声明
-│  ├─ icons/*.svg              # 插件与主工具栏图标（彩色）
-│  ├─ src/config.rs            # ProjectConfig、默认值、探测填充、模板展开、命令拆分
-│  ├─ src/lib.rs               # 插件逻辑：会话、Agent 桥、任务/调试/串口操作、配置存储
-│  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
-├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ tools 环境说明               # 见下文“本地构建环境”
-└─ README.md
+│     ├─ serial.rs             # serial enumerate/open/reader thread/write/close + streaming UTF-8 decode
+│     └─ debug.rs              # GDB server + GDB/MI driver and MI parser
+├─ plugin/                     # OpenIDEA WASM plugin (separate crate outside the root workspace)
+│  ├─ plugin.toml              # manifest: views/commands/mainToolbar menus/capabilities
+│  ├─ icons/*.svg              # plugin and main-toolbar icons (coloured)
+│  ├─ src/config.rs            # ProjectConfig, defaults, detection merge, template expansion, command splitting
+│  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
+│  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
+├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
+└─ README.md / README.zh-CN.md
 ```
 
 ---
 
-## 3. 构建
+## 3. Building
 
-### 3.1 环境要求
+### 3.1 Requirements
 
-- Rust stable（edition 2024，建议 ≥ 1.85；本机验证 1.100.1）与 Cargo。
-- `wasm32-wasip2` target（`rustup target add wasm32-wasip2`）。
-- 原生工具（按需）：`arm-none-eabi-gcc`、`cmake`、`ninja`（构建用）；`arm-none-eabi-gdb`、
-  `JLinkGDBServerCL.exe` 或 `probe-rs`（调试用）；串口驱动（串口用）。
+- Rust stable (edition 2024, >= 1.85 recommended; verified on 1.100.1 locally) and Cargo.
+- The `wasm32-wasip2` target (`rustup target add wasm32-wasip2`).
+- Native tools (as needed): `arm-none-eabi-gcc`, `cmake`, `ninja` (build); `arm-none-eabi-gdb`,
+  `JLinkGDBServerCL.exe` or `probe-rs` (debug); serial port drivers (serial).
+- On Debian/Linux the Agent additionally needs `build-essential pkg-config libudev-dev` (for `serialport`) and
+  Rust >= 1.88 (the code uses `let` chains; Debian 13's `trixie-backports` rustc 1.99 works).
 
-### 3.2 SDK 依赖与本地构建环境
+### 3.2 SDK dependency and local build environment
 
-- `plugin/Cargo.toml` 依赖官方 v0.1.61 SDK：
-  `openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }`。
-  首次构建需要能访问 GitHub（Cargo 会把 git 依赖缓存到 `~/.cargo/git`）。
-- 装有 MSVC Build Tools 的 Windows 机器或 macOS/Linux 机器直接用默认工具链即可。
-- 这台开发机没有 MSVC 链接器，使用 TDM-GCC（`stable-x86_64-pc-windows-gnu`）并通过本地
-  `.cargo/config.toml` 设置 `LIBRARY_PATH` 指向 `libgcc_eh.a` 的副本。这些机器相关文件**不提交**
-  （见 `.gitignore`）；换机器时不需要它们，如有需要可按同样方式在本地创建。
+- `plugin/Cargo.toml` depends on the official v0.1.61 SDK:
+  `openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }`.
+  The first build needs access to GitHub (Cargo caches the git dependency in `~/.cargo/git`).
+- Windows machines with MSVC Build Tools, and macOS/Linux machines, can use the default toolchain directly.
+- The development machine used for 0.1.0 has no MSVC linker and builds with TDM-GCC (`stable-x86_64-pc-windows-gnu`) plus a
+  local `.cargo/config.toml` pointing `LIBRARY_PATH` at a copy of `libgcc_eh.a`. Those machine-specific files are **not
+  committed** (see `.gitignore`); other machines do not need them.
 
-### 3.3 构建 Agent
+### 3.3 Build the Agent
 
-在仓库根目录：
+From the repository root:
 
 ```powershell
 cargo test --workspace
 cargo build --release -p openidea-embedded-agent
-# 产物：target\release\openidea-embedded-agent.exe
+# output: target\release\openidea-embedded-agent.exe
 ```
 
-### 3.4 构建插件
+On Debian/Linux (verified in WSL Debian 13 with rustc 1.99.1):
+
+```sh
+apt-get install -y build-essential pkg-config libudev-dev cargo rustc
+CARGO_TARGET_DIR=/tmp/embedded-target-linux cargo build --release -p openidea-embedded-agent
+# output: /tmp/embedded-target-linux/release/openidea-embedded-agent
+```
+
+### 3.4 Build the plugin
 
 ```powershell
 cd plugin
@@ -170,136 +185,140 @@ cargo build --release --target wasm32-wasip2
 Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin.wasm -Force
 ```
 
-如果安装了官方 CLI（`cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.61 ide-host --bin openidea-plugin`），
-等价于 `openidea-plugin build`，另外还有 `openidea-plugin check` / `openidea-plugin link` / `openidea-plugin pack`。
+With the official CLI installed (`cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.61 ide-host --bin openidea-plugin`),
+this is equivalent to `openidea-plugin build`; the CLI also provides `check`, `link` and `pack`.
 
-发布/打包/上架的完整步骤和登记文件模板见 [`PUBLISHING.md`](PUBLISHING.md)。
+See [`PUBLISHING.md`](PUBLISHING.md) (Chinese) for the full release, signing and marketplace registration steps.
 
 ---
 
-## 4. 安装与加载
+## 4. Installation
 
-插件 id 为 `wjsxgd.embedded`（发布者 `wjsxgd`）。插件包（`.oiplugin`）里只有 WASM 插件和页面，
-**不含 Agent**；Agent 作为同仓库 GitHub Release 的配套二进制单独下载。
+The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package contains the WASM plugin and web page only;
+**it does not contain the Agent** — the Agent is a companion binary published in the same repository's GitHub Releases.
 
-1. **获取 Agent 可执行文件**：从 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
-   下载 `openidea-embedded-agent`（当前 0.1.0 仅提供 Windows 构建），解压到固定目录；
-   也可以自行从本仓库源码编译（见 3.3）。
-2. **安装/加载插件**：
-   - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`；
-   - 开发模式：在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本仓库 `plugin` 目录的绝对路径
-     （CLI 的 `openidea-plugin link` 做的就是这件事）；然后 设置 → 插件 → 重新加载。
-3. **授权**（设置 → 插件 → OpenIDEA Embedded → 权限）：
-   - `project.read`（低）：读取工程根目录与配置文件、Kconfig 检测
-   - `storage`（低）：按工程保存工作台配置
-   - `process:openidea-embedded-agent`（高）：启动 Agent。授权时让 IDE 在 PATH 中找到
-     `openidea-embedded-agent.exe`，或在权限页手动选择第 1 步下载的可执行文件；IDE 会固定其绝对路径和文件哈希。
-     **每次重新编译/替换 Agent 后哈希变化，需要取消授权再重新选择一次**（IDE 会拒绝旧哈希的可执行文件）。
-4. 在需要使用的工程窗口打开工具窗口 **Embedded**（默认在底部；也可直接点 IDE 主工具栏上的插件图标，会自动唤出并执行）。
+1. **Get the Agent executable**: download `openidea-embedded-agent` from the GitHub Release
+   (<https://github.com/wjsxgd-wj/openidea-embedded/releases>) — 0.1.0 provides Windows x86-64 and Linux x86-64 builds —
+   and unpack it to a permanent location; or build it from this repository's source (section 3.3).
+2. **Install/load the plugin**:
+   - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`;
+   - Development mode: add the absolute path of this repository's `plugin` directory to the `paths` list in
+     `%APPDATA%\ai.l0ng.openidea\plugins\links.json` (what `openidea-plugin link` does); then Settings -> Plugins -> Reload.
+3. **Grant permissions** (Settings -> Plugins -> OpenIDEA Embedded -> Permissions):
+   - `project.read` (low): read the project root and configuration files, detect Kconfig;
+   - `storage` (low): store workbench configuration per project;
+   - `process:openidea-embedded-agent` (high): start the Agent. Grant it by letting the IDE resolve
+     `openidea-embedded-agent` from `PATH`, or choose the executable downloaded in step 1 on the permissions page; the IDE
+     pins its absolute path and file hash. **After rebuilding/replacing the Agent the hash changes, so revoke and re-select it**
+     (the IDE rejects an executable with an old hash).
+4. Open the **Embedded** tool window in the project window (docked at the bottom by default; clicking the plugin icon on the
+   IDE main toolbar also reveals it and runs the action).
 
-### 4.1 权限说明（为什么需要这些能力）
+### 4.1 Permissions (why each capability is needed)
 
-插件只申请三个 **optional** 能力，不申请任何 `network:` 能力：
+The plugin requests only three **optional** capabilities and **no** `network:` capability:
 
-| 能力 | 风险 | 用途 |
+| Capability | Risk | Purpose |
 |---|---|---|
-| `project.read` | 低 | 读取当前工程根目录与 `CMakePresets.json`、`.openidea/settings.toml`、`mcu-tools.toml`、`Kconfig` 等，用于自动填充配置；不写工程文件 |
-| `storage` | 低 | 按工程保存工作台配置（预设、命令模板、调试后端、串口、常用命令等），重载/重启后保留 |
-| `process:openidea-embedded-agent` | **高** | 启动同仓库开源的本地 Agent 进程：工程探测、工具链检测、执行用户配置的构建/烧录命令、启动 GDB Server 与 GDB、读写串口。OpenIDEA 的 WASM 沙箱没有串口、原始 TCP 和长期进程树接口，且同步调用模型不适合长期会话，因此这些操作放在原生 Agent 中 |
+| `project.read` | Low | Read the current project root and `CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `Kconfig`, etc. to auto-fill configuration; never writes project files |
+| `storage` | Low | Persist workbench configuration (preset, command templates, debug backend, serial port, quick commands) per project across reloads/restarts |
+| `process:openidea-embedded-agent` | **High** | Start the local Agent process built from the same open-source repository: project inspection, toolchain detection, user-configured build/flash commands, GDB server + GDB, serial ports. OpenIDEA's WASM sandbox has no serial-port, raw TCP or long-lived process-tree APIs, and its synchronous call model does not suit long sessions, so these operations live in the native Agent |
 
-拒绝 `process:openidea-embedded-agent` 时界面仍能打开和编辑配置，但工程探测、构建、烧录、调试和串口不可用。
-外部工具（`cmake`、`arm-none-eabi-gcc`、`arm-none-eabi-gdb`、`JLinkGDBServerCL` 或 `probe-rs`）由用户自行安装，
-由 Agent 作为子进程调用，插件本身不直接声明它们的 `process:` 能力。缺少 Agent 或权限时，工作台会显示提示条并
-提供“打开权限设置”和“下载 Agent”按钮。
+If `process:openidea-embedded-agent` is denied, the UI still opens and configuration can be edited, but project inspection,
+build, flash, debug and serial are unavailable. External tools (`cmake`, `arm-none-eabi-gcc`, `arm-none-eabi-gdb`,
+`JLinkGDBServerCL` or `probe-rs`) are installed by the user and started by the Agent as child processes; the plugin does not
+declare `process:` capabilities for them. When the Agent is missing or unauthorized, the workbench shows a banner with
+**Open permissions** and **Download Agent** buttons.
 
-> 提示：不要将插件工具窗口设为"悬浮/浮动"模式——OpenIDEA 0.1.62 对悬浮工具窗口内的插件 web 视图
-> 消息回传不完整（init 能到插件，回包和点击会丢）。停靠使用即可；串口已经内置在工作台页面里，不需要独立窗口。
-
----
-
-## 5. 使用说明
-
-### 5.1 配置
-
-打开 `Embedded` → `Config` 标签页（或点 ⚙）。首次打开工程时各项已自动填好：
-- 选好当前预设，需要的话点 `☆ 设为默认`（之后打开都用它，工具栏下拉也能快速切换）；
-- 核对 Build 命令模板与 ELF 模式；状态条应显示找到的 ELF 路径和大小；
-- Debug 分组的后端、器件、GDB Server 路径等可直接改；修改即自动保存。
-
-### 5.2 构建与烧录
-
-- `Configure` 生成构建目录 →（可选）`menuconfig` → `Build` / `Rebuild` / `Clean`，日志在 `Output` 标签页滚动；
-- `Flash` 直接烧录，`Build + Flash` 构建通过后自动烧录；`Cancel` 终止正在运行的任务。
-
-### 5.3 调试
-
-1. 先确保 ELF 存在（Build 一次，状态条出现 ELF）。
-2. 接好调试探针；若板子有软电源开关，先按住。
-3. 点 `Debug`（连接后暂停，`debug_load` 勾选时会先下载 ELF），自动切到 `Debug` 标签页。
-4. 在 Breakpoints 输入 `main.c:42` 或函数名添加断点；`Continue` 运行到断点；
-   `Step Over/Into/Out`、`Halt`、`Reset` 控制执行；在 Call Stack / Variables / Registers 查看状态；
-   出错信息在 Debug Console 与 toast 中显示；`Stop` 结束会话（同时结束 GDB 与 GDB Server 子进程）。
-
-### 5.4 串口
-
-1. 串口区（默认在右侧，宽 50%）选择端口与波特率，点 `连接`。
-2. 彩色日志实时滚动；可按需打开时间戳/跟随/暂停/过滤，`清空`、`保存日志`（导出纯文本并在编辑器打开）、
-   `输出窗口`（在 IDE 原生 Output 面板的 `Embedded Serial` 频道查看，悬浮 IDE 原生窗口也没问题）。
-3. 底部 TX 框输入内容，`Enter` 发送、`Shift+Enter` 换行；`⤢` 展开/收起，或拖右下角改高度。
-4. 右侧"常用命令"栏点 `＋` 添加常用指令并单独指定结束符（CRLF / LF / 无）；点命令即可发送；
-   不需要时点面板 `✕` 或串口工具条上的 `常用命令` 按钮收起。
+> Note: do not set the plugin tool window to floating mode — in OpenIDEA 0.1.62 floating tool windows do not reliably
+> deliver plugin web-view messages (init reaches the plugin, but replies and clicks are lost). Keep it docked; the serial
+> pane is built into the workbench page and needs no separate window.
 
 ---
 
-## 6. Agent JSON-RPC 协议
+## 5. Usage
 
-传输：stdin/stdout 上的 UTF-8 NDJSON，每行一个 JSON-RPC 2.0 对象，最大输入行 1 MiB；
-响应/通知共用同一个写出队列，**任务响应保证先于该任务的任何通知**。Agent 常驻直到 stdin 关闭
-（EOF 时结束所有子任务/串口/调试进程）。调试日志只写 stderr。
+### 5.1 Configuration
 
-### 6.1 请求
+Open `Embedded` -> `Config` tab (or click the gear). Fields are pre-filled on first project open:
+- Pick the active preset and optionally click `Set as default` (also switchable from the toolbar dropdown);
+- Review the build command templates and ELF pattern; the status strip should show the found ELF path and size;
+- Edit the debug backend, device, GDB server path, etc.; changes are saved automatically.
 
-| 方法 | 参数 | 返回 / 说明 |
+### 5.2 Build and flash
+
+- `Configure` generates the build directory -> (optional) `menuconfig` -> `Build` / `Rebuild` / `Clean`, with logs streaming in the `Output` tab;
+- `Flash` programs directly; `Build + Flash` programs only after a successful build; `Cancel` aborts the running job.
+
+### 5.3 Debugging
+
+1. Make sure the ELF exists (build once; the status strip should show it).
+2. Connect the debug probe; if the board has a soft power switch, press and hold it first.
+3. Click `Debug` (attaches and halts; `debug_load` loads the ELF first); the Debug tab opens automatically.
+4. Add breakpoints in Breakpoints (`main.c:42` or a function name); `Continue` runs to them; `Step Over/Into/Out`, `Halt`
+   and `Reset` control execution; inspect Call Stack / Variables / Registers; errors appear in Debug Console and toasts;
+   `Stop` ends the session (and terminates GDB and the GDB server).
+
+### 5.4 Serial
+
+1. In the serial pane (right side by default, 50% width) choose port and baud, then click Connect.
+2. Coloured logs stream live; toggle timestamps/follow/pause/filter, clear, save log (plain text opened in the editor), or
+   reveal the native IDE Output channel `Embedded Serial` (works even with native floating windows).
+3. Type in the bottom TX box; `Enter` sends, `Shift+Enter` inserts a newline; expand/collapse or drag its bottom-right corner to resize.
+4. In the quick-command column click `+` to add commands with their own line ending (CRLF / LF / none); click a command to send it;
+   close the column with its close button or the toolbar toggle.
+
+---
+
+## 6. Agent JSON-RPC protocol
+
+Transport: UTF-8 NDJSON over stdin/stdout, one JSON-RPC 2.0 object per line, 1 MiB max input line.
+Responses and notifications share one write queue; **a job's response is guaranteed to precede any notification for that job**.
+The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports and debug processes). Debug logs go to stderr only.
+
+### 6.1 Requests
+
+| Method | Params | Result / notes |
 |---|---|---|
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
-| `toolchain.detect` | `{}` | `{armGcc, cmake, ninja, ready}`，每项 `{available, program, version?/error?}` |
-| `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`，只读当前工作目录 |
+| `toolchain.detect` | `{}` | `{armGcc, cmake, ninja, ready}`, each `{available, program, version?/error?}` |
+| `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`, read-only over the current working directory |
 | `file.stat` | `{path}` | `{exists, path, size?, modifiedMs?}` |
-| `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}`（按修改时间倒序，最多 50；支持每段 `*`/`?`，拒绝 `..`/绝对路径） |
-| `probe.list` | `{program?}` | 运行 `<program> list`（10 秒超时）→ `{available, program, exitCode, raw, error}` |
-| `job.start` | `{kind, label?, program, args[]}` | `{jobId}`；子进程流式输出，见通知 |
-| `job.cancel` | `{jobId}` | `{cancelled: bool}`（终止任务进程树） |
+| `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}` (newest first, max 50; `*`/`?` per segment; rejects `..`/absolute paths) |
+| `probe.list` | `{program?}` | runs `<program> list` (10 s timeout) -> `{available, program, exitCode, raw, error}` |
+| `job.start` | `{kind, label?, program, args[]}` | `{jobId}`; child output is streamed, see notifications |
+| `job.cancel` | `{jobId}` | `{cancelled: bool}` (kills the job process tree) |
 | `serial.list` | `{}` | `{ports:[{port, kind}]}` |
-| `serial.open` | `{port, baud}` | `{sessionId, port, baud}`（8N1，无流控） |
+| `serial.open` | `{port, baud}` | `{sessionId, port, baud}` (8N1, no flow control) |
 | `serial.write` | `{sessionId, text}` | `{written}` |
 | `serial.close` | `{sessionId}` | `{closed, sessionId}` |
 | `debug.start` | `{backend, elf, device?, chip?, chip_yaml?, probe_rs?, jlink_gdbserver?, gdb_path?, protocol?, speed?, port?, load?, reset_halt?, continue?}` | `{sessionId, backend, port, elf}` |
 | `debug.stop` | `{}` | `{stopped:true}` |
 | `debug.continue` / `debug.halt` / `debug.step_over` / `debug.step_into` / `debug.step_out` | `{}` | `{sent:true}` |
-| `debug.reset` | `{}` | `{reset:true}`：`monitor reset halt` 并刷新栈/变量/寄存器/断点 |
-| `debug.refresh` / `debug.break_list` | `{}` | `{requested:true}`：重新查询栈/变量/寄存器/断点 |
-| `debug.break_insert` | `{location}` | `{requested:true}`（如 `main.c:42` 或 `main`） |
+| `debug.reset` | `{}` | `{reset:true}`: `monitor reset halt`, then refresh stack/variables/registers/breakpoints |
+| `debug.refresh` / `debug.break_list` | `{}` | `{requested:true}`: re-query stack/variables/registers/breakpoints |
+| `debug.break_insert` | `{location}` | `{requested:true}` (e.g. `main.c:42` or `main`) |
 | `debug.break_delete` | `{number}` | `{requested:true}` |
 
-### 6.2 通知（无 id）
+### 6.2 Notifications (no id)
 
-| 方法 | 参数 |
+| Method | Params |
 |---|---|
 | `job.output` | `{jobId, stream:"stdout"\|"stderr", text}` |
 | `job.exit` | `{jobId, code, success, cancelled, error?}` |
-| `serial.data` | `{sessionId, text}`（UTF-8 跨块解码后的文本） |
+| `serial.data` | `{sessionId, text}` (UTF-8 decoded across chunks) |
 | `serial.closed` | `{sessionId, reason}` |
-| `debug.state` | `{state:"starting"\|"running"\|"halted"\|"stopped"\|"exited", …}` |
+| `debug.state` | `{state:"starting"\|"running"\|"halted"\|"stopped"\|"exited", ...}` |
 | `debug.stopped` | `{reason, func, file, fullname, line, threadId}` |
 | `debug.stack` | `{frames:[{level, func, file, fullname, line, addr}]}` |
 | `debug.variables` | `{variables:[{name, value, type?}]}` |
 | `debug.registers` | `{registers:[{number, value}]}` |
 | `debug.breakpoints` | `{breakpoints:[{number, type, enabled, func, file, line, addr}]}` |
-| `debug.console` | `{text}`（GDB 控制台/日志流） |
+| `debug.console` | `{text}` (GDB console/log stream) |
 | `debug.error` | `{msg}` |
 
-示例：
+Examples:
 
 ```powershell
 '{"jsonrpc":"2.0","id":1,"method":"system.ping","params":{}}' | .\target\release\openidea-embedded-agent.exe
@@ -308,34 +327,42 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ---
 
-## 7. 测试
+## 7. Tests
 
-- Agent（`cargo test --workspace`，14 个）：工具链/未知方法、inspect/glob/stat 解析、
-  job 运行/取消/顺序保证、串口 UTF-8 流式解码、GDB/MI 记录解析（stopped/stack/variables/registers/breakpoints/console/error/转义）。
-- 插件（`cd plugin; cargo test --release`，26 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与命令拆分、
-  ANSI 剥离与跨块、任务退出串接烧录、menuconfig 模板、调试通知转发、调试启动错误等。
-- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在。
-
----
-
-## 8. 已知限制
-
-- **悬浮工具窗口不可用**：OpenIDEA 0.1.62 中插件 web 视图在浮动工具窗口里无法正常收发 `openMessage` 消息，请保持停靠。
-- **主工具栏无分隔符 API**：`mainToolbar` 只支持命令 + 图标，组间用颜色区分，没有独立分隔符控件。
-- **调试真机依赖外部工具**：需要 `arm-none-eabi-gdb` 与 `JLinkGDBServerCL.exe`（或 `probe-rs`）；
-  probe-rs 0.32 官方芯片表未包含 HC32F460，需要使用工程自带的芯片 YAML（`--chip-description-path`，已自动探测）；
-  板子有软电源开关时需先按住再点 Debug。调试功能目前只验证了 MI 解析、进程编排与错误回传，真机单步/变量需按实际板卡验证。
-- **调试范围**：运行控制、断点、调用栈、局部变量、原始寄存器、GDB 控制台；暂不支持监视表达式、内存查看、
-  SVD 外设视图、在编辑器行号上点断点（需在 Debug 页输入 `file:line`）。
-- **`menuconfig` 非交互**：工作台的命令任务 stdin 为空，`menuconfig` 这类交互式 TUI 需要终端输入；
-  工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
-- **串口**：8N1、无流控；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）。
-- **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；串口终端显示最多 4000 行。
-- **平台**：插件 UI 是跨平台的；0.1.0 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 13 编译并通过 12 项单测与 `system.ping/info` 冒烟测试），但真机调试和串口尚未在 Linux 上验证；macOS 需要另行构建 Agent。
-- **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` 由用户自行安装，插件不自动下载；`probe-rs` 可在 Config → `probe-rs program` 填绝对路径，默认走 PATH 中的 `probe-rs`。
+- Agent (`cargo test --workspace`, 14 on Windows): toolchain/unknown method, inspect/glob/stat parsing, job run/cancel/ordering,
+  streaming UTF-8 serial decoding, GDB/MI record parsing (stopped/stack/variables/registers/breakpoints/console/error/escapes).
+  On Linux/WSL Debian 12 pass (the two Windows-only job tests are `#[cfg(windows)]`).
+- Plugin (`cd plugin; cargo test --release`, 26): response parsing, config defaults/detection merge/sanitize/template expansion
+  and command splitting, ANSI stripping across chunks, flash chaining after job exit, menuconfig template, debug notification
+  forwarding, debug start errors, etc.
+- Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
 
 ---
 
-## 9. 历史文档
+## 8. Known limitations
 
-- `PHASE2_README.md`、`plugin/PLUGIN_ADAPTER_NOTES.md`、`plugin/SDK_API_NOTES.md` 为早期 bootstrap 阶段记录，部分描述已过时，以本 README 为准。
+- **Floating tool window not supported**: in OpenIDEA 0.1.62 plugin web views in floating tool windows cannot reliably send/receive
+  `openMessage` messages; keep the Embedded window docked.
+- **No main-toolbar separator API**: `mainToolbar` accepts commands + icons only; groups are distinguished by colour.
+- **Real-hardware debugging depends on external tools**: `arm-none-eabi-gdb` plus `JLinkGDBServerCL.exe` (or `probe-rs`);
+  probe-rs 0.32's built-in chip table lacks HC32F460, so the project's chip YAML is needed (`--chip-description-path`, auto-detected);
+  hold soft power switches before clicking Debug. Debugging currently validates MI parsing, process orchestration and error
+  reporting; real-hardware stepping/variables depend on the actual board.
+- **Debug scope**: run control, breakpoints, call stack, local variables, raw registers, GDB console; watch expressions, memory
+  view, SVD peripheral view and gutter breakpoints (enter `file:line` in the Debug tab) are not yet supported.
+- **`menuconfig` is non-interactive**: job stdin is empty, so interactive TUIs need a terminal; the button suits non-interactive
+  targets — use the project's own run configuration or a terminal for interactive menus.
+- **Serial**: 8N1, no flow control, one port per session; saved log is plain text with ANSI stripped.
+- **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); serial terminal shows up to 4000 lines.
+- **Platforms**: the plugin UI is cross-platform; 0.1.0 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux built on
+  WSL Debian 13, 12 unit tests and `system.ping`/`system.info` smoke tests pass), but real-hardware debugging/serial have not
+  been verified on Linux; macOS needs its own Agent build.
+- **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb` and `JLinkGDBServerCL` are user-installed and not downloaded by
+  the plugin; `probe-rs` can be set to an absolute path in Config -> `probe-rs program`, defaulting to `probe-rs` on `PATH`.
+
+---
+
+## 9. Historical documents
+
+- `PHASE2_README.md`, `plugin/PLUGIN_ADAPTER_NOTES.md` and `plugin/SDK_API_NOTES.md` are early bootstrap notes; some parts are
+  outdated — this README and [`README.zh-CN.md`](README.zh-CN.md) are authoritative.
