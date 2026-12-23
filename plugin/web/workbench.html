@@ -1,0 +1,494 @@
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="shared.css">
+<style>
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px;
+         color: var(--openidea-fg, inherit); background: var(--openidea-bg, transparent); }
+  .muted { opacity: .7; }
+  .spacer { flex: 1; }
+  .mono { font: 12px/1.4 ui-monospace, Consolas, "Cascadia Mono", monospace; }
+  .vsep { width: 1px; height: 18px; background: var(--openidea-border, #8885); margin: 0 2px; flex: none; }
+
+  #toolbar { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+             padding: 6px 8px; border-bottom: 1px solid var(--openidea-border, #8885);
+             background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #statusbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 3px 10px;
+               border-bottom: 1px solid var(--openidea-border, #8885); font-size: 12px;
+               background: var(--openidea-bg, transparent); white-space: nowrap; overflow: hidden; }
+  #statusbar .lbl { opacity: .6; flex: none; }
+  #elf-info { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #probe-summary { overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 38%; }
+  #log-wrap { flex: 1; min-height: 0; overflow: auto; padding: 8px 10px; }
+  pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
+            font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; }
+
+  button { font-size: 12px; padding: 4px 9px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
+           background: var(--openidea-bg-elevated, transparent); color: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--openidea-accent, #4c8dff); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { border-color: var(--openidea-accent, #4c8dff); }
+  button.danger { border-color: #c44; color: #d55; }
+  button.small { padding: 1px 7px; font-size: 11px; }
+  #btn-config { font-size: 14px; padding: 1px 8px; line-height: 1.35; }
+  select, input[type=text], textarea {
+    font-size: 12px; padding: 3px 6px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
+    background: var(--openidea-bg-input, var(--openidea-bg-sunken, #8881)); color: inherit; }
+  input.wide, textarea.wide { width: 100%; box-sizing: border-box; }
+  textarea.cmd { font: 11px/1.4 ui-monospace, Consolas, monospace; resize: vertical; min-height: 32px; }
+
+  .status { font-size: 12px; }
+  .status.error { color: #d55; }
+  .status.ok { color: #2a2; }
+
+  /* config sheet */
+  .mask { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .35);
+          display: flex; justify-content: flex-end; }
+  .mask.hidden { display: none; }
+  .sheet { width: min(580px, 94vw); height: 100%; display: flex; flex-direction: column;
+           background: var(--openidea-bg-elevated, var(--openidea-bg, #fff));
+           border-left: 1px solid var(--openidea-border, #8886); box-shadow: -8px 0 30px #0005; }
+  .sheet-head, .sheet-foot { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+                             border-bottom: 1px solid var(--openidea-border, #8885); }
+  .sheet-foot { border-bottom: none; border-top: 1px solid var(--openidea-border, #8885); }
+  .sheet-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+  .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
+  .section:first-child { margin-top: 0; }
+  label.field { display: block; margin: 0 0 8px; font-size: 12px; }
+  label.field > span { display: block; opacity: .7; margin-bottom: 2px; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .hint { font-size: 11px; opacity: .65; line-height: 1.45; margin: 4px 0; }
+
+  .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
+           background: var(--openidea-bg-elevated, #222); border: 1px solid var(--openidea-border, #8886);
+           box-shadow: 0 4px 16px #0004; font-size: 12px; display: none; z-index: 30; white-space: pre-wrap; }
+  .toast.show { display: block; }
+  .toast.error { border-color: #c55; }
+</style>
+</head>
+<body>
+<div id="toolbar">
+  <button id="btn-config" title="Project configuration">⚙</button>
+  <select id="preset-quick" title="当前 CMake 预设（切换后立即生效）"></select>
+  <span class="vsep"></span>
+  <button id="btn-configure" title="CMake configure">Configure</button>
+  <button id="btn-menuconfig" title="Kconfig menuconfig" hidden>menuconfig</button>
+  <button id="btn-build" class="primary" title="Build">Build</button>
+  <button id="btn-rebuild">Rebuild</button>
+  <button id="btn-clean">Clean</button>
+  <button id="btn-cancel" class="danger" disabled>Cancel</button>
+  <span class="vsep"></span>
+  <button id="btn-flash" title="Program the target with the configured flash command">Flash</button>
+  <button id="btn-build-flash" title="Build, then program the target if the build succeeded">Build + Flash</button>
+  <span class="spacer"></span>
+  <span id="job-status" class="status muted"></span>
+</div>
+
+<div id="statusbar">
+  <span class="lbl">ELF</span><span id="elf-info" class="mono">checking…</span>
+  <span class="vsep"></span>
+  <span class="lbl">Probe</span><span id="probe-summary" class="mono muted">not checked</span>
+  <button id="btn-probe" class="small">检测探针</button>
+  <span class="spacer"></span>
+  <span id="agent-status" class="status muted">starting…</span>
+</div>
+
+<div id="log-wrap"><pre id="build-log" class="log"></pre></div>
+
+<!-- Project configuration sheet -->
+<div id="sheet-mask" class="mask hidden">
+  <aside id="sheet" class="sheet" role="dialog" aria-label="Project configuration">
+    <header class="sheet-head">
+      <strong>Project configuration</strong>
+      <span class="muted mono" id="sheet-root" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0"></span>
+      <span class="spacer"></span>
+      <button id="sheet-x" title="Close">✕</button>
+    </header>
+    <div class="sheet-body">
+      <div class="section">Preset</div>
+      <div class="row">
+        <select id="cfg-preset" title="CMake preset used by the next task"></select>
+        <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
+      </div>
+      <div class="hint" id="default-info"></div>
+      <div class="hint" id="detected-info"></div>
+
+      <div class="section">Build</div>
+      <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
+      <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>; <code>*</code> allowed)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
+      <label class="field"><span>Configure</span><textarea id="cfg-configure_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+      <label class="field"><span>menuconfig（可选；留空则隐藏工具栏上的 menuconfig 按钮）</span><textarea id="cfg-menuconfig_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+      <label class="field"><span>Build</span><textarea id="cfg-build_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+      <label class="field"><span>Rebuild</span><textarea id="cfg-rebuild_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+      <label class="field"><span>Clean</span><textarea id="cfg-clean_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+      <label class="field"><span>Flash</span><textarea id="cfg-flash_cmd" class="wide cmd" rows="1" spellcheck="false"></textarea></label>
+
+      <div class="section">Probe</div>
+      <label class="field"><span>Probe tool (<code>&lt;program&gt; list</code>)</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
+
+      <div class="section">Toolchain</div>
+      <div class="row"><button id="btn-toolchain">检测工具链</button></div>
+      <pre id="toolchain-out" class="log" style="margin-top:6px;max-height:110px;overflow:auto;opacity:.85"></pre>
+
+      <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>（以及根目录是否有 <code>Kconfig</code>）生成默认值；点“保存并关闭”后写入插件存储，不会改动工程文件。占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，命令按空格/引号拆分，不经过 shell。串口在单独的 “Embedded Serial” 工具窗口里设置。</p>
+    </div>
+    <footer class="sheet-foot">
+      <button id="btn-redetect" title="Re-read the project files and refresh detected presets (saved settings are kept)">重新检测工程</button>
+      <span class="spacer"></span>
+      <button id="sheet-cancel">取消</button>
+      <button id="btn-save" class="primary">保存并关闭</button>
+    </footer>
+  </aside>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script src="shared.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const send = (op, extra = {}) => window.embeddedUi.send(op, { ...extra });
+
+  const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd", "clean_cmd", "flash_cmd", "probe_rs_program"];
+  const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);
+  const BUILD_LOG_CAP = 400000;
+
+  let cfg = null;              // saved configuration from the plugin
+  let draft = null;            // configuration being edited in the sheet (null = closed)
+  let presets = [];
+  let detectedActive = "";
+  let rootText = "";
+  let busy = false;            // a task is starting or running
+  let running = null;          // { jobId, kind, label }
+  let buildLog = "";
+  let toolchainOut = "";
+  let toastTimer = null;
+
+  // ---------- helpers --------------------------------------------------------
+  function toast(message, isError = false, ms = 4000) {
+    const el = $("toast");
+    el.textContent = message;
+    el.className = "toast show" + (isError ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.className = "toast"; }, isError ? Math.max(ms, 8000) : ms);
+  }
+
+  function fmtSize(bytes) {
+    if (bytes == null) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+  }
+
+  function presetNames(extra) {
+    const names = [...presets];
+    if (extra && !names.includes(extra)) names.push(extra);
+    return names;
+  }
+
+  function fillPresetSelect(sel, current) {
+    const names = presetNames(current);
+    sel.innerHTML = "";
+    if (names.length === 0) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = "(no presets detected)";
+      sel.appendChild(o);
+      sel.value = "";
+      return;
+    }
+    for (const name of names) {
+      const o = document.createElement("option");
+      o.value = name;
+      o.textContent = name;
+      sel.appendChild(o);
+    }
+    sel.value = current || names[0];
+  }
+
+  // ---------- toolbar --------------------------------------------------------
+  function syncToolbar() {
+    fillPresetSelect($("preset-quick"), cfg ? cfg.preset : "");
+    const hasMenuconfig = !!(cfg && cfg.menuconfig_cmd && cfg.menuconfig_cmd.trim());
+    $("btn-menuconfig").hidden = !hasMenuconfig;
+  }
+
+  function updateButtons() {
+    for (const id of ["btn-configure", "btn-menuconfig", "btn-build", "btn-rebuild", "btn-clean", "btn-flash", "btn-build-flash"]) {
+      $(id).disabled = busy;
+    }
+    $("btn-cancel").disabled = !running;
+  }
+
+  function setJobStatus(text, cls = "muted") {
+    const el = $("job-status");
+    el.textContent = text;
+    el.className = "status " + cls;
+  }
+
+  // ---------- build log ------------------------------------------------------
+  function appendBuildLog(text) {
+    const wrap = $("log-wrap");
+    const el = $("build-log");
+    const stick = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40;
+    buildLog += text;
+    if (buildLog.length > BUILD_LOG_CAP) buildLog = buildLog.slice(buildLog.length - Math.floor(BUILD_LOG_CAP * 0.75));
+    el.textContent = buildLog;
+    if (stick) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  function startJob(op) {
+    if (busy) return;
+    busy = true;
+    updateButtons();
+    send(op);
+  }
+
+  // ---------- configuration sheet --------------------------------------------
+  function defaultUi(input) {
+    const isDefault = !!(input.preset && input.preset === input.default_preset);
+    $("default-info").textContent = "默认预设：" + (input.default_preset || "(未设置)") + (isDefault ? "  ★ 当前即默认" : "");
+    $("btn-default").disabled = !input.preset || isDefault;
+    $("btn-default").textContent = isDefault ? "★ 已设为默认" : "☆ 设为默认";
+  }
+
+  function renderSheet() {
+    if (!draft) return;
+    fillPresetSelect($("cfg-preset"), draft.preset);
+    for (const key of TEXT_FIELDS) {
+      const el = $("cfg-" + key);
+      if (el) el.value = draft[key] || "";
+    }
+    defaultUi(draft);
+    $("detected-info").textContent = presets.length
+      ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
+      : "未检测到 CMake 预设（使用普通 CMake 命令模板，可自行修改）";
+    $("sheet-root").textContent = rootText || "";
+    $("toolchain-out").textContent = toolchainOut;
+  }
+
+  function collectDraft() {
+    if (!draft) return null;
+    draft.preset = $("cfg-preset").value;
+    for (const key of TEXT_FIELDS) draft[key] = $("cfg-" + key).value.trim();
+    return draft;
+  }
+
+  function openSheet() {
+    if (!cfg) { toast("配置尚未加载，请稍候再试", true); return; }
+    draft = JSON.parse(JSON.stringify(cfg));
+    renderSheet();
+    $("sheet-mask").classList.remove("hidden");
+  }
+
+  function closeSheet() {
+    draft = null;
+    $("sheet-mask").classList.add("hidden");
+  }
+
+  function saveSheet() {
+    const next = collectDraft();
+    if (!next) return;
+    cfg = next;
+    send("config.save", { config: next });
+    syncToolbar();
+    closeSheet();
+  }
+
+  // ---------- status strip ----------------------------------------------------
+  function updateElf(elf) {
+    const el = $("elf-info");
+    const matches = (elf && elf.matches) || [];
+    el.title = "";
+    if (elf && elf.error) {
+      el.textContent = "error: " + elf.error;
+      el.className = "mono status error";
+      return;
+    }
+    if (!matches.length) {
+      el.textContent = `not found (${(elf && elf.pattern) || (cfg ? cfg.elf_pattern : "")})`;
+      el.className = "mono muted";
+      return;
+    }
+    const m = matches[0];
+    const when = m.modifiedMs ? new Date(m.modifiedMs).toLocaleString() : "";
+    el.textContent = `${m.path} · ${fmtSize(m.size)}${when ? " · " + when : ""}${matches.length > 1 ? ` (+${matches.length - 1} more)` : ""}`;
+    el.title = el.textContent;
+    el.className = "mono status ok";
+  }
+
+  function updateProbe(probe) {
+    const el = $("probe-summary");
+    const p = probe || {};
+    let text;
+    if (p.available === false) text = "unavailable: " + (p.error || "error");
+    else text = ((p.raw || "").trim() || "(no output)") + (p.error ? `  [${p.error}]` : "");
+    el.textContent = text.replace(/\s*\n\s*/g, " · ");
+    el.title = text;
+    el.className = "mono" + (p.available === false ? " status error" : "");
+    $("btn-probe").textContent = "检测探针";
+  }
+
+  // ---------- messages from the plugin ----------------------------------------
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case "config":
+        cfg = msg.config;
+        syncToolbar();
+        if (!draft) break;
+        // While the sheet is open keep the user's edits, but refresh the
+        // preset list if the saved preset changed underneath.
+        break;
+      case "detected": {
+        const d = msg.detected || {};
+        presets = (d.presets || []).map((p) => p.name).filter(Boolean);
+        detectedActive = d.activeProfile || "";
+        if (d.root) rootText = d.root;
+        syncToolbar();
+        if (draft) renderSheet();
+        break;
+      }
+      case "elf":
+        updateElf(msg.elf);
+        break;
+      case "probe":
+        updateProbe(msg.probe);
+        break;
+      case "jobs":
+        running = msg.active ? (msg.jobs || []).find((j) => j.jobId === msg.active) || null : null;
+        busy = !!running;
+        updateButtons();
+        break;
+      case "starting":
+        busy = true;
+        setJobStatus(`${msg.label || msg.kind} starting…`, "muted");
+        appendBuildLog(`\n── ${msg.label || msg.kind} ──\n`);
+        updateButtons();
+        break;
+      case "job":
+        if (msg.status === "running") {
+          running = { jobId: msg.jobId, kind: msg.kind, label: msg.label };
+          busy = true;
+          setJobStatus(`${msg.label} running…`, "muted");
+          updateButtons();
+        } else if (msg.status === "exit") {
+          const label = (running && running.label) || msg.kind || "Task";
+          running = null;
+          busy = false;
+          if (msg.cancelled) {
+            setJobStatus(`${label}: cancelled`, "muted");
+            appendBuildLog(`\n── ${label} cancelled ──\n`);
+          } else if (msg.success) {
+            setJobStatus(`${label}: finished`, "ok");
+            appendBuildLog(`\n── ${label} finished OK ──\n`);
+          } else {
+            const why = msg.error || (msg.code != null ? `exit code ${msg.code}` : "failed");
+            setJobStatus(`${label}: failed (${why})`, "error");
+            appendBuildLog(`\n── ${label} failed (${why}) ──\n`);
+          }
+          updateButtons();
+        }
+        break;
+      case "log":
+        appendBuildLog(msg.text || "");
+        break;
+      case "toolchain":
+        if (msg.ok) {
+          const r = msg.result || {};
+          const line = (name, t) => name + ": " + (t && t.available ? t.version : "not found (" + ((t && t.error) || "unavailable") + ")");
+          toolchainOut = [line("arm-none-eabi-gcc", r.armGcc), line("cmake", r.cmake), line("ninja", r.ninja), "", r.ready ? "Toolchain ready." : "Toolchain incomplete."].join("\n");
+        } else {
+          toolchainOut = "Error: " + (msg.error || "toolchain detection failed");
+        }
+        $("toolchain-out").textContent = toolchainOut;
+        break;
+      case "notice":
+        toast(msg.message || "");
+        break;
+      case "agent":
+        if (msg.running === false) {
+          $("agent-status").textContent = msg.message || "Agent stopped";
+          $("agent-status").className = "status error";
+          busy = false; running = null; updateButtons();
+        } else {
+          $("agent-status").textContent = "Agent running";
+          $("agent-status").className = "status muted";
+        }
+        break;
+      case "fatal":
+        $("agent-status").textContent = "Agent unavailable";
+        $("agent-status").className = "status error";
+        toast(msg.message || "Agent unavailable", true, 30000);
+        break;
+      case "error":
+        toast(msg.message || "Error", true);
+        if (JOB_OPS.has(msg.op) || ["flash", "configure", "build", "rebuild", "clean", "menuconfig", "build_flash", "job.start"].includes(msg.op)) {
+          appendBuildLog(`\n[error] ${msg.message || "error"}\n`);
+          if (busy && !running) { busy = false; updateButtons(); setJobStatus("failed to start", "error"); }
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---------- wiring ----------------------------------------------------------
+  window.embeddedUi.onMessage(handleMessage);
+
+  $("preset-quick").addEventListener("change", () => {
+    if (!cfg) return;
+    const preset = $("preset-quick").value;
+    if (preset === cfg.preset) return;
+    cfg = { ...cfg, preset };
+    send("config.save", { config: cfg });
+  });
+
+  $("btn-config").addEventListener("click", openSheet);
+  $("sheet-x").addEventListener("click", closeSheet);
+  $("sheet-cancel").addEventListener("click", closeSheet);
+  $("btn-save").addEventListener("click", saveSheet);
+  $("sheet-mask").addEventListener("mousedown", (event) => { if (event.target === $("sheet-mask")) closeSheet(); });
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && draft) closeSheet(); });
+
+  $("cfg-preset").addEventListener("change", () => {
+    if (!draft) return;
+    draft.preset = $("cfg-preset").value;
+    defaultUi(draft);
+  });
+  $("btn-default").addEventListener("click", () => {
+    if (!draft) return;
+    draft.preset = $("cfg-preset").value;
+    if (draft.preset) { draft.default_preset = draft.preset; defaultUi(draft); }
+  });
+
+  $("btn-toolchain").addEventListener("click", () => {
+    toolchainOut = "检测中…";
+    $("toolchain-out").textContent = toolchainOut;
+    send("toolchain.detect");
+  });
+  $("btn-redetect").addEventListener("click", () => send("project.redetect"));
+
+  $("btn-configure").addEventListener("click", () => startJob("build.configure"));
+  $("btn-menuconfig").addEventListener("click", () => startJob("build.menuconfig"));
+  $("btn-build").addEventListener("click", () => startJob("build.build"));
+  $("btn-rebuild").addEventListener("click", () => startJob("build.rebuild"));
+  $("btn-clean").addEventListener("click", () => startJob("build.clean"));
+  $("btn-flash").addEventListener("click", () => startJob("build.flash"));
+  $("btn-build-flash").addEventListener("click", () => startJob("build.buildFlash"));
+  $("btn-cancel").addEventListener("click", () => send("job.cancel"));
+  $("btn-probe").addEventListener("click", () => {
+    $("probe-summary").textContent = "检测中…";
+    $("probe-summary").className = "mono muted";
+    $("btn-probe").textContent = "检测中…";
+    send("probe.refresh");
+  });
+
+  syncToolbar();
+  updateButtons();
+  send("init");
+  // The page can outlive a plugin reload: ask again if no configuration arrived.
+  setTimeout(() => { if (!cfg) send("init"); }, 1200);
+})();
+</script>
+</body></html>

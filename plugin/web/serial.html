@@ -1,3 +1,558 @@
-<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="shared.css"></head>
-<body><div class="toolbar"><strong>Serial Monitor</strong><button disabled>Refresh Ports</button><button disabled>Connect</button><button disabled>Disconnect</button></div>
-<p class="muted">Serial port enumeration and streaming are planned for a later milestone.</p><pre>Not connected.</pre></body></html>
+<!doctype html>
+<html><head><meta charset="utf-8">
+<link rel="stylesheet" href="shared.css">
+<style>
+  html, body { height: 100%; }
+  body { margin: 0; display: flex; flex-direction: column; overflow: hidden; font-size: 13px;
+         color: var(--openidea-fg, inherit); background: var(--openidea-bg, transparent); }
+  .muted { opacity: .7; }
+  .spacer { flex: 1; }
+  #topbar { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 6px 8px;
+            border-bottom: 1px solid var(--openidea-border, #8885);
+            background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #serial-log-wrap { flex: 1; min-height: 0; overflow: auto; padding: 6px 10px; }
+  #serial-log { font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; margin: 0;
+                white-space: pre-wrap; overflow-wrap: anywhere; }
+  .serial-line { min-height: 1.45em; }
+  .serial-ts { opacity: .5; }
+  .serial-tx { color: var(--openidea-accent, #4c8dff); }
+  #sendrow { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px;
+             border-top: 1px solid var(--openidea-border, #8885);
+             background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #serial-send-input { flex: 1; }
+  .tx-prompt { font: 11px ui-monospace, Consolas, monospace; opacity: .6; }
+  button { font-size: 12px; padding: 4px 9px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
+           background: var(--openidea-bg-elevated, transparent); color: inherit; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--openidea-accent, #4c8dff); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { border-color: var(--openidea-accent, #4c8dff); }
+  button.danger { border-color: #c44; color: #d55; }
+  select, input[type=text] { font-size: 12px; padding: 3px 6px; border-radius: 5px;
+    border: 1px solid var(--openidea-border, #8886);
+    background: var(--openidea-bg-input, var(--openidea-bg-sunken, #8881)); color: inherit; }
+  .chk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
+  .status { font-size: 12px; }
+  .status.error { color: #d55; }
+  .status.ok { color: #2a2a; }
+  .toast { position: fixed; right: 12px; bottom: 44px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
+           background: var(--openidea-bg-elevated, #222); border: 1px solid var(--openidea-border, #8886);
+           box-shadow: 0 4px 16px #0004; font-size: 12px; display: none; z-index: 30; white-space: pre-wrap; }
+  .toast.show { display: block; }
+  .toast.error { border-color: #c55; }
+</style>
+</head>
+<body>
+<div id="topbar">
+  <strong>Embedded Serial</strong>
+  <select id="serial-port" title="Serial port" style="max-width:130px"></select>
+  <button id="btn-ports" title="Refresh ports">⟳</button>
+  <select id="serial-baud" title="Baud rate"></select>
+  <button id="btn-serial-connect" class="primary">连接</button>
+  <span id="serial-status" class="status muted"></span>
+  <span class="spacer"></span>
+  <label class="chk"><input type="checkbox" id="serial-ts" checked>时间戳</label>
+  <label class="chk"><input type="checkbox" id="serial-follow" checked>跟随</label>
+  <label class="chk"><input type="checkbox" id="serial-pause">暂停</label>
+  <input type="text" id="serial-filter" placeholder="过滤…" style="width:120px">
+  <button id="btn-clear" title="Clear the view and the saved buffer">清空</button>
+  <button id="btn-save-log" title="Save to a log file and open it in an editor tab">保存日志</button>
+  <button id="btn-output" title="Show in the IDE Output tab (Embedded Serial)">输出窗口</button>
+</div>
+<div id="serial-log-wrap"><pre id="serial-log"></pre></div>
+<div id="sendrow">
+  <span class="tx-prompt">TX</span>
+  <input id="serial-send-input" type="text" placeholder="发送内容，回车发送" spellcheck="false">
+  <select id="serial-ending" title="Line ending appended when sending">
+    <option value="CRLF">CRLF</option>
+    <option value="LF">LF</option>
+    <option value="NONE">无行尾</option>
+  </select>
+  <button id="btn-send" class="primary">发送</button>
+</div>
+<div id="toast" class="toast"></div>
+
+<script src="shared.js"></script>
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const send = (op, extra = {}) => window.embeddedUi.send(op, { ...extra });
+
+  const BAUD_CHOICES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 2000000];
+  const SERIAL_LINES_CAP = 4000;
+
+  let cfg = null;
+  let lastPorts = [];
+  let serialLines = [];        // { seq, ts: Date|null, raw, plain, tx }
+  let serialSeq = 0;
+  let serialPending = "";      // partial line from the serial stream (raw, may contain ANSI)
+  let lastRenderedSeq = 0;
+  let renderKey = "";
+  let pendingEl = null;
+  let serialConnected = false;
+  let serialPausedRender = false;
+  let toastTimer = null;
+
+  // ---------- helpers --------------------------------------------------------
+  function toast(message, isError = false, ms = 4000) {
+    const el = $("toast");
+    el.textContent = message;
+    el.className = "toast show" + (isError ? " error" : "");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.className = "toast"; }, isError ? Math.max(ms, 8000) : ms);
+  }
+
+  function fmtTime(d) {
+    if (!d) return "";
+    const p = (n, w = 2) => String(n).padStart(w, "0");
+    return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+  }
+
+  function stripAnsi(text) {
+    return text.replace(/\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "").replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, "").replace(/\x1b./g, "");
+  }
+
+  // ---------- ANSI colours ---------------------------------------------------
+  const ANSI_PALETTE = {
+    light: {
+      fg: ["#4b5563", "#c0392b", "#1e8449", "#9a7b0a", "#2563eb", "#8e44ad", "#0e7490", "#6b7280",
+           "#6b7280", "#e74c3c", "#27ae60", "#b8860b", "#3b82f6", "#a855f7", "#0891b2", "#374151"],
+      bg: ["#e5e7eb", "#fecaca", "#bbf7d0", "#fef08a", "#bfdbfe", "#e9d5ff", "#a5f3fc", "#f3f4f6",
+           "#d1d5db", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#d8b4fe", "#67e8f9", "#ffffff"],
+    },
+    dark: {
+      fg: ["#9ca3af", "#f87171", "#4ade80", "#facc15", "#60a5fa", "#c084fc", "#22d3ee", "#d1d5db",
+           "#6b7280", "#fca5a5", "#86efac", "#fde047", "#93c5fd", "#d8b4fe", "#67e8f9", "#ffffff"],
+      bg: ["#374151", "#7f1d1d", "#14532d", "#713f12", "#1e3a8a", "#581c87", "#164e63", "#4b5563",
+           "#4b5563", "#991b1b", "#166534", "#854d0e", "#1e40af", "#6b21a8", "#155e75", "#6b7280"],
+    },
+  };
+  let themeLight = true;
+  let ansiState = newAnsiState();
+
+  function newAnsiState() {
+    return { fg: null, bg: null, bold: false, dim: false, italic: false, underline: false, inverse: false };
+  }
+  function detectLightTheme() {
+    const color = getComputedStyle(document.body).color || "";
+    const m = color.match(/\d+/g);
+    if (!m || m.length < 3) return true;
+    const [r, g, b] = m.slice(0, 3).map(Number);
+    return (r * 299 + g * 587 + b * 114) / 1000 > 128;
+  }
+  function basicAnsiColor(index, background) {
+    const table = (themeLight ? ANSI_PALETTE.light : ANSI_PALETTE.dark)[background ? "bg" : "fg"];
+    return table[index] || null;
+  }
+  function color256(n, background) {
+    if (!Number.isFinite(n) || n < 0 || n > 255) return null;
+    if (n < 16) return basicAnsiColor(n, background);
+    if (n < 232) {
+      const cube = [0, 95, 135, 175, 215, 255];
+      const i = n - 16;
+      const r = cube[Math.floor(i / 36)], g = cube[Math.floor(i / 6) % 6], b = cube[i % 6];
+      return background ? `rgba(${r}, ${g}, ${b}, ${themeLight ? 0.25 : 0.5})` : `rgb(${r}, ${g}, ${b})`;
+    }
+    const v = 8 + 10 * (n - 232);
+    return `rgb(${v}, ${v}, ${v})`;
+  }
+  // SGR codes: 0 reset, 1 bold, 2 dim, 3 italic, 4 underline, 7 inverse,
+  // 22-27 off, 30-37/90-97 foreground, 40-47/100-107 background,
+  // 38;5;n / 48;5;n (256 colours), 38;2;r;g;b / 48;2;r;g;b (truecolour), 39/49 default.
+  function applySgr(state, codes) {
+    const list = codes.length ? codes : [0];
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c === 0) Object.assign(state, newAnsiState());
+      else if (c === 1) state.bold = true;
+      else if (c === 2) state.dim = true;
+      else if (c === 3) state.italic = true;
+      else if (c === 4) state.underline = true;
+      else if (c === 7) state.inverse = true;
+      else if (c === 22) { state.bold = false; state.dim = false; }
+      else if (c === 23) state.italic = false;
+      else if (c === 24) state.underline = false;
+      else if (c === 27) state.inverse = false;
+      else if (c >= 30 && c <= 37) state.fg = basicAnsiColor(c - 30, false);
+      else if (c === 39) state.fg = null;
+      else if (c >= 40 && c <= 47) state.bg = basicAnsiColor(c - 40, true);
+      else if (c === 49) state.bg = null;
+      else if (c >= 90 && c <= 97) state.fg = basicAnsiColor(8 + c - 90, false);
+      else if (c >= 100 && c <= 107) state.bg = basicAnsiColor(8 + c - 100, true);
+      else if (c === 38 || c === 48) {
+        const background = c === 48;
+        if (list[i + 1] === 5 && i + 2 < list.length) {
+          const col = color256(list[i + 2], background);
+          if (background) state.bg = col; else state.fg = col;
+          i += 2;
+        } else if (list[i + 1] === 2 && i + 4 < list.length) {
+          const col = `rgb(${list[i + 2]}, ${list[i + 3]}, ${list[i + 4]})`;
+          if (background) state.bg = col; else state.fg = col;
+          i += 4;
+        } else {
+          i += 1;
+        }
+      }
+    }
+  }
+  function appendAnsi(parent, text, state) {
+    let buf = "";
+    const flush = () => {
+      if (!buf) return;
+      const span = document.createElement("span");
+      let fg = state.fg, bg = state.bg;
+      if (state.inverse) {
+        const oldFg = fg;
+        fg = bg || "var(--openidea-bg-sunken, #8882)";
+        bg = oldFg || (themeLight ? "#111827" : "#f9fafb");
+      }
+      if (fg) span.style.color = fg;
+      if (bg) span.style.backgroundColor = bg;
+      if (state.bold) span.style.fontWeight = "600";
+      if (state.dim) span.style.opacity = "0.7";
+      if (state.italic) span.style.fontStyle = "italic";
+      if (state.underline) span.style.textDecoration = "underline";
+      span.textContent = buf;
+      parent.appendChild(span);
+      buf = "";
+    };
+    let i = 0;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\x1b") {
+        flush();
+        if (i + 1 >= text.length) break;
+        const kind = text[i + 1];
+        if (kind === "[") {
+          let j = i + 2;
+          while (j < text.length) {
+            const code = text.charCodeAt(j);
+            if (code >= 0x40 && code <= 0x7e) break;
+            j++;
+          }
+          if (j >= text.length) break;
+          if (text[j] === "m") {
+            const body = text.slice(i + 2, j);
+            const codes = body === "" ? [0] : body.split(";").map((part) => {
+              const n = parseInt(part, 10);
+              return Number.isFinite(n) ? n : 0;
+            });
+            applySgr(state, codes);
+          }
+          i = j + 1;
+          continue;
+        }
+        if (kind === "]") {
+          let j = i + 2;
+          while (j < text.length) {
+            if (text[j] === "\x07") { j++; break; }
+            if (text[j] === "\x1b" && text[j + 1] === "\\") { j += 2; break; }
+            j++;
+          }
+          i = j;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      if (ch === "\r") { i++; continue; }
+      if (ch.charCodeAt(0) < 0x20 && ch !== "\t") { i++; continue; }
+      buf += ch;
+      i++;
+    }
+    flush();
+  }
+  function terminalLineText(raw) {
+    const cut = raw.lastIndexOf("\r");
+    return cut >= 0 ? raw.slice(cut + 1) : raw;
+  }
+
+  // ---------- ports / connection ----------------------------------------------
+  function renderBaudOptions(selected) {
+    const sel = $("serial-baud");
+    const values = [...BAUD_CHOICES];
+    if (selected && !values.includes(selected)) values.push(selected);
+    values.sort((a, b) => a - b);
+    sel.innerHTML = "";
+    for (const baud of values) {
+      const o = document.createElement("option");
+      o.value = String(baud);
+      o.textContent = String(baud);
+      sel.appendChild(o);
+    }
+    sel.value = String(selected || 115200);
+  }
+
+  function renderPortOptions(ports, selected) {
+    const sel = $("serial-port");
+    const current = selected || sel.value || (cfg ? cfg.serial_port : "") || "";
+    const list = (ports || []).map((p) => (typeof p === "string" ? p : p.port)).filter(Boolean);
+    if (current && !list.includes(current)) list.unshift(current);
+    sel.innerHTML = "";
+    if (list.length === 0) {
+      const o = document.createElement("option");
+      o.value = "";
+      o.textContent = "(no ports)";
+      sel.appendChild(o);
+    } else {
+      for (const port of list) {
+        const o = document.createElement("option");
+        o.value = port;
+        o.textContent = port;
+        sel.appendChild(o);
+      }
+    }
+    if (current) sel.value = current;
+  }
+
+  function syncControls() {
+    if (!cfg) return;
+    renderBaudOptions(cfg.serial_baud || 115200);
+    renderPortOptions(lastPorts, cfg.serial_port || "");
+    $("serial-ending").value = ({ "\r\n": "CRLF", "\n": "LF", "\r": "CRLF", "": "NONE" })[cfg.serial_line_ending] || "CRLF";
+  }
+
+  function setSerialConnected(connected, label) {
+    serialConnected = connected;
+    $("btn-serial-connect").textContent = connected ? "断开" : "连接";
+    $("btn-serial-connect").className = connected ? "danger" : "primary";
+    $("serial-status").textContent = label || (connected ? "已连接" : "未连接");
+    $("serial-status").className = "status " + (connected ? "ok" : "muted");
+  }
+
+  function collectConfig() {
+    const next = { ...(cfg || {}) };
+    next.serial_port = $("serial-port").value || (cfg ? cfg.serial_port : "") || "";
+    const baud = parseInt($("serial-baud").value, 10);
+    next.serial_baud = Number.isFinite(baud) ? baud : 115200;
+    const endings = { CRLF: "\r\n", LF: "\n", NONE: "" };
+    next.serial_line_ending = Object.prototype.hasOwnProperty.call(endings, $("serial-ending").value)
+      ? endings[$("serial-ending").value] : "\r\n";
+    return next;
+  }
+
+  function saveConfig() {
+    if (!cfg) return;
+    cfg = collectConfig();
+    send("config.save", { config: cfg });
+  }
+
+  // ---------- terminal --------------------------------------------------------
+  function pushSerialLine(raw, ts, tx = false) {
+    const text = terminalLineText(raw);
+    serialLines.push({ seq: ++serialSeq, ts, raw: text, plain: stripAnsi(text), tx });
+    if (serialLines.length > SERIAL_LINES_CAP) serialLines.splice(0, serialLines.length - SERIAL_LINES_CAP);
+  }
+
+  function feedSerialText(text) {
+    // Keep ANSI sequences in the buffer; colours are parsed at render time.
+    serialPending += text.replace(/\r\n/g, "\n");
+    let idx;
+    while ((idx = serialPending.indexOf("\n")) >= 0) {
+      const line = serialPending.slice(0, idx).replace(/\r$/, "");
+      serialPending = serialPending.slice(idx + 1);
+      pushSerialLine(line, new Date());
+    }
+    if (serialPending.length > 2000) {
+      pushSerialLine(terminalLineText(serialPending), new Date());
+      serialPending = "";
+    }
+    renderSerial();
+  }
+
+  function makeSerialLineElement(line, showTs) {
+    const div = document.createElement("div");
+    div.className = "serial-line";
+    if (showTs && line.ts) {
+      const ts = document.createElement("span");
+      ts.className = "serial-ts";
+      ts.textContent = `[${fmtTime(line.ts)}] `;
+      div.appendChild(ts);
+    }
+    if (line.tx) {
+      div.className = "serial-line serial-tx";
+      div.textContent = line.raw;
+    } else {
+      appendAnsi(div, line.raw, ansiState);
+    }
+    return div;
+  }
+
+  // Incremental renderer: new lines are appended with coloured spans; a filter,
+  // timestamp or theme change rebuilds the view. `ansiState` carries SGR state
+  // across lines, like a terminal.
+  function renderSerial(force = false) {
+    if (serialPausedRender) return;
+    const wrap = $("serial-log-wrap");
+    const el = $("serial-log");
+    if (!pendingEl) {
+      pendingEl = document.createElement("div");
+      pendingEl.className = "serial-line";
+    }
+    const lightNow = detectLightTheme();
+    if (lightNow !== themeLight) { themeLight = lightNow; force = true; }
+    const stick = $("serial-follow").checked || wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 30;
+    const filter = $("serial-filter").value.trim().toLowerCase();
+    const showTs = $("serial-ts").checked;
+    const key = JSON.stringify([filter, showTs, themeLight]);
+    const truncated = serialLines.length > 0 && lastRenderedSeq > 0 && serialLines[0].seq > lastRenderedSeq + 1;
+    if (force || key !== renderKey || truncated) {
+      ansiState = newAnsiState();
+      el.textContent = "";
+      lastRenderedSeq = serialLines.length ? serialLines[0].seq - 1 : serialSeq;
+      renderKey = key;
+      const frag = document.createDocumentFragment();
+      for (const line of serialLines) {
+        if (line.seq <= lastRenderedSeq) continue;
+        // Build every line so colour state stays in sync even when filtered out.
+        const div = makeSerialLineElement(line, showTs);
+        lastRenderedSeq = line.seq;
+        if (!filter || line.plain.toLowerCase().includes(filter)) frag.appendChild(div);
+      }
+      el.appendChild(frag);
+      el.appendChild(pendingEl);
+    } else {
+      const frag = document.createDocumentFragment();
+      let added = false;
+      for (const line of serialLines) {
+        if (line.seq <= lastRenderedSeq) continue;
+        const div = makeSerialLineElement(line, showTs);
+        lastRenderedSeq = line.seq;
+        if (!filter || line.plain.toLowerCase().includes(filter)) { frag.appendChild(div); added = true; }
+      }
+      if (added) el.insertBefore(frag, pendingEl);
+    }
+    // The incomplete trailing line is previewed with a copy of the current style.
+    pendingEl.textContent = "";
+    const pendingText = terminalLineText(serialPending);
+    if (pendingText && (!filter || stripAnsi(pendingText).toLowerCase().includes(filter))) {
+      appendAnsi(pendingEl, pendingText, { ...ansiState });
+    }
+    if (stick) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  function loadSerialSnapshot(text) {
+    serialLines = [];
+    serialPending = "";
+    lastRenderedSeq = 0;
+    if (text) {
+      for (const line of text.replace(/\r\n/g, "\n").split("\n")) {
+        if (line.endsWith("\r")) pushSerialLine(line.slice(0, -1), null);
+        else pushSerialLine(line, null);
+      }
+      if (serialLines.length && serialLines[serialLines.length - 1].raw === "") serialLines.pop();
+    }
+    renderSerial(true);
+  }
+
+  function sendSerialInput() {
+    if (!serialConnected) { toast("先连接串口", true); return; }
+    const input = $("serial-send-input");
+    const text = input.value;
+    if (!text) return;
+    send("serial.send", { text });
+    pushSerialLine("→ " + text, new Date(), true);
+    input.value = "";
+    renderSerial();
+  }
+
+  // ---------- messages from the plugin ----------------------------------------
+  function handleMessage(msg) {
+    switch (msg.type) {
+      case "config":
+        cfg = msg.config;
+        syncControls();
+        break;
+      case "ports":
+        lastPorts = msg.ports || [];
+        renderPortOptions(lastPorts, cfg ? cfg.serial_port : "");
+        if (msg.error) {
+          $("serial-status").textContent = "端口枚举失败: " + msg.error;
+          $("serial-status").className = "status error";
+        }
+        break;
+      case "serial":
+        feedSerialText(msg.text || "");
+        break;
+      case "serialLog":
+        loadSerialSnapshot(msg.text || "");
+        break;
+      case "serialStatus":
+        if (msg.connected) setSerialConnected(true, `已连接 ${msg.port || ""} @ ${msg.baud || ""}`.trim());
+        else {
+          const err = msg.error;
+          setSerialConnected(false, err ? `错误: ${err}` : "未连接");
+          if (err) { $("serial-status").className = "status error"; toast(err, true); }
+        }
+        break;
+      case "notice":
+        toast(msg.message || "");
+        break;
+      case "agent":
+        if (msg.running === false) {
+          setSerialConnected(false, "Agent stopped");
+          $("serial-status").className = "status error";
+        }
+        break;
+      case "fatal":
+        setSerialConnected(false, "unavailable");
+        $("serial-status").className = "status error";
+        toast(msg.message || "Agent unavailable", true, 30000);
+        break;
+      case "error":
+        toast(msg.message || "Error", true);
+        if (String(msg.op || "").startsWith("serial")) {
+          $("serial-status").textContent = msg.message || "serial error";
+          $("serial-status").className = "status error";
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  // ---------- wiring ----------------------------------------------------------
+  window.embeddedUi.onMessage(handleMessage);
+
+  $("btn-ports").addEventListener("click", () => send("serial.refresh"));
+  $("serial-port").addEventListener("change", saveConfig);
+  $("serial-baud").addEventListener("change", saveConfig);
+  $("serial-ending").addEventListener("change", saveConfig);
+  $("btn-serial-connect").addEventListener("click", () => {
+    if (serialConnected) { send("serial.disconnect"); return; }
+    const port = $("serial-port").value;
+    if (!port) { toast("没有可用的串口，先点 ⟳ 刷新", true); return; }
+    const baud = parseInt($("serial-baud").value, 10) || 115200;
+    $("serial-status").textContent = "连接中…";
+    $("serial-status").className = "status muted";
+    send("serial.connect", { port, baud });
+  });
+  $("serial-pause").addEventListener("change", () => {
+    serialPausedRender = $("serial-pause").checked;
+    if (!serialPausedRender) renderSerial(true);
+  });
+  $("serial-filter").addEventListener("input", () => { if (!serialPausedRender) renderSerial(true); });
+  $("serial-ts").addEventListener("change", () => { if (!serialPausedRender) renderSerial(true); });
+  $("serial-follow").addEventListener("change", () => { if (!serialPausedRender) renderSerial(); });
+  $("btn-clear").addEventListener("click", () => {
+    serialLines = [];
+    serialPending = "";
+    send("serial.clearLog");
+    renderSerial(true);
+  });
+  $("btn-save-log").addEventListener("click", () => send("serial.saveLog"));
+  $("btn-output").addEventListener("click", () => send("serial.revealOutput"));
+  $("btn-send").addEventListener("click", sendSerialInput);
+  $("serial-send-input").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); }
+  });
+
+  renderBaudOptions(115200);
+  renderPortOptions([], "");
+  setSerialConnected(false, "未连接");
+  send("init");
+  // The page can outlive a plugin reload: ask again if no configuration arrived.
+  setTimeout(() => { if (!cfg) send("init"); }, 1200);
+})();
+</script>
+</body></html>

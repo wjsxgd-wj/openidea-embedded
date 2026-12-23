@@ -5,6 +5,9 @@
 # Plugin package build output (regenerated from plugin/ sources; see plugin/plugin.toml `wasm`)
 /plugin/dist/
 
+# Per-user OpenIDEA IDE state
+/.openidea/
+
 # OS/editor noise
 .DS_Store
 Thumbs.db

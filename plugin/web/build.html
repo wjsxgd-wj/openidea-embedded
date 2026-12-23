@@ -1,6 +1,0 @@
-<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="shared.css"></head>
-<body><div class="toolbar"><strong>Build</strong><button id="configure" disabled>Configure</button><button id="build" disabled>Build</button><button id="clean" disabled>Clean</button></div>
-<p class="muted">CMake/Ninja build pipeline is the next backend increment.</p><pre id="log">No build task.</pre>
-<script src="shared.js"></script><script>
-window.embeddedUi.onMessage((m) => { document.querySelector("#log").textContent += "\n" + JSON.stringify(m); });
-</script></body></html>

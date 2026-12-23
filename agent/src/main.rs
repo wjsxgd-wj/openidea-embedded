@@ -1,9 +1,17 @@
+mod inspect;
+mod jobs;
+mod probe;
+mod serial;
+
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
+use jobs::{JobManager, Out};
 use serde_json::{json, Value};
-use std::{path::PathBuf, process::Stdio};
+use std::path::PathBuf;
+use std::process::Stdio;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
+    sync::mpsc,
 };
 
 #[tokio::main]
@@ -15,11 +23,35 @@ async fn main() {
     }
 }
 
+struct App {
+    jobs: JobManager,
+    serial: serial::SerialManager,
+}
+
 async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
+
+    // One writer task owns stdout so responses and job/serial notifications
+    // never interleave mid-line.
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    let writer = tokio::spawn(async move {
+        let mut writer = tokio::io::BufWriter::new(stdout);
+        while let Some(line) = out_rx.recv().await {
+            if writer.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            if writer.write_all(b"\n").await.is_err() {
+                break;
+            }
+            if writer.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+
     let mut reader = BufReader::new(stdin);
-    let mut writer = tokio::io::BufWriter::new(stdout);
+    let mut app = App { jobs: JobManager::new(), serial: serial::SerialManager::new() };
     let mut line = Vec::with_capacity(4096);
 
     loop {
@@ -40,29 +72,34 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
 
         let response = match serde_json::from_slice::<RpcRequest>(&line) {
-            Ok(request) => dispatch(request).await,
+            Ok(request) => dispatch(request, &mut app, &out_tx).await,
             Err(error) => {
                 eprintln!("invalid JSON-RPC request: {error}");
                 continue;
             }
         };
 
-        if let Some(response) = response {
-            // stdout is the machine protocol channel: one compact JSON object per line.
-            let mut encoded = serde_json::to_vec(&response)?;
-            encoded.push(b'\n');
-            writer.write_all(&encoded).await?;
-            writer.flush().await?;
+        if let Some(response) = response
+            && let Ok(encoded) = serde_json::to_string(&response)
+        {
+            let _ = out_tx.send(encoded);
         }
     }
+
+    // stdin closed: stop the jobs we started, then let the writer drain.
+    app.jobs.cancel_all();
+    app.serial.close_all();
+    drop(out_tx);
+    let _ = writer.await;
     Ok(())
 }
 
-async fn dispatch(request: RpcRequest) -> Option<RpcResponse> {
+async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcResponse> {
     let id = request.id?;
     if request.jsonrpc != "2.0" {
         return Some(RpcResponse::failure(id, -32600, "Invalid JSON-RPC version"));
     }
+    let params = if request.params.is_null() { json!({}) } else { request.params.clone() };
 
     let result = match request.method.as_str() {
         "system.ping" => Ok(json!({
@@ -78,6 +115,30 @@ async fn dispatch(request: RpcRequest) -> Option<RpcResponse> {
             "architecture": std::env::consts::ARCH
         })),
         "toolchain.detect" => detect_toolchain().await,
+        "project.inspect" => {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            Ok(inspect::project_inspect(&root))
+        }
+        "file.stat" => {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            inspect::file_stat(&root, &params)
+        }
+        "file.glob" => {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            inspect::file_glob(&root, &params)
+        }
+        "probe.list" => probe::probe_list(&params).await,
+        "job.start" => match app.jobs.start(&params, out, &id) {
+            // The job manager already wrote the success response (it must come
+            // before any notification from the job).
+            Ok(()) => return None,
+            Err(error) => Err(error),
+        },
+        "job.cancel" => app.jobs.cancel(&params, out),
+        "serial.list" => app.serial.list(),
+        "serial.open" => app.serial.open(&params, out),
+        "serial.write" => app.serial.write(&params),
+        "serial.close" => app.serial.close(&params),
         _ => Err((-32601, format!("Method not found: {}", request.method))),
     };
 
@@ -155,7 +216,9 @@ mod tests {
             method: "not.a.method".into(),
             params: Value::Null,
         };
-        let response = dispatch(request).await.unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App { jobs: JobManager::new(), serial: serial::SerialManager::new() };
+        let response = dispatch(request, &mut app, &tx).await.unwrap();
         assert_eq!(response.error.unwrap().code, -32601);
     }
 
@@ -167,7 +230,88 @@ mod tests {
             method: "system.ping".into(),
             params: Value::Null,
         };
-        let response = dispatch(request).await.unwrap();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let mut app = App { jobs: JobManager::new(), serial: serial::SerialManager::new() };
+        let response = dispatch(request, &mut app, &tx).await.unwrap();
         assert_eq!(response.result.unwrap()["protocolVersion"], PROTOCOL_VERSION);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn job_runs_to_completion_and_streams_its_output() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut jobs = JobManager::new();
+        jobs.start(&json!({"kind": "custom", "program": "cmd", "args": ["/C", "echo", "hello-job"]}), &tx, &json!(1))
+            .unwrap();
+        let response: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(response["id"], 1);
+        let job_id = response["result"]["jobId"].as_u64().unwrap();
+        let mut output = String::new();
+        let mut exit = None;
+        while let Some(line) = rx.recv().await {
+            let value: Value = serde_json::from_str(&line).unwrap();
+            match value["method"].as_str() {
+                Some("job.output") => output.push_str(value["params"]["text"].as_str().unwrap()),
+                Some("job.exit") => {
+                    exit = Some(value["params"].clone());
+                    break;
+                }
+                other => panic!("unexpected notification {other:?}"),
+            }
+        }
+        assert!(output.contains("hello-job"), "{output}");
+        let exit = exit.unwrap();
+        assert_eq!(exit["jobId"], job_id);
+        assert_eq!(exit["success"], true);
+        assert_eq!(exit["code"], 0);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn job_cancel_stops_a_running_job() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut jobs = JobManager::new();
+        jobs.start(
+            &json!({"kind": "custom", "program": "cmd", "args": ["/C", "ping", "-n", "30", "127.0.0.1"]}),
+            &tx,
+            &json!(2),
+        )
+        .unwrap();
+        let response: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        let job_id = response["result"]["jobId"].as_u64().unwrap();
+        let cancelled = jobs.cancel(&json!({"jobId": job_id}), &tx).unwrap();
+        assert_eq!(cancelled["cancelled"], true);
+        let mut exit = None;
+        while let Some(line) = rx.recv().await {
+            let value: Value = serde_json::from_str(&line).unwrap();
+            if value["method"] == "job.exit" {
+                exit = Some(value["params"].clone());
+                break;
+            }
+        }
+        let exit = exit.unwrap();
+        assert_eq!(exit["cancelled"], true);
+        assert_eq!(exit["success"], false);
+        assert_eq!(jobs.cancel(&json!({"jobId": job_id}), &tx).unwrap()["cancelled"], false);
+    }
+
+    #[tokio::test]
+    async fn job_response_always_precedes_notifications_even_when_start_fails() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let mut jobs = JobManager::new();
+        jobs.start(
+            &json!({"kind": "custom", "program": "openidea-definitely-missing-program-xyz", "args": []}),
+            &tx,
+            &json!(9),
+        )
+        .unwrap();
+        let first: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(first["id"], 9, "response first: {first}");
+        assert!(first["result"]["jobId"].as_u64().is_some());
+        let second: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(second["method"], "job.output");
+        let third: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        assert_eq!(third["method"], "job.exit");
+        assert_eq!(third["params"]["success"], false);
     }
 }

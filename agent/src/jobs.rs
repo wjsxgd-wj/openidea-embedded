@@ -1,0 +1,193 @@
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
+use tokio::sync::mpsc::UnboundedSender;
+use tokio::task::JoinHandle;
+use tokio::time::{timeout_at, Instant};
+
+pub type Out = UnboundedSender<String>;
+
+/// One NDJSON notification line (no `id`: notifications never expect a response).
+pub fn notify_line(method: &str, params: Value) -> String {
+    json!({ "jsonrpc": "2.0", "method": method, "params": params }).to_string()
+}
+
+struct JobEntry {
+    #[allow(dead_code)]
+    kind: String,
+    #[allow(dead_code)]
+    label: String,
+    handle: JoinHandle<()>,
+}
+
+/// Long-running child processes (cmake, ninja, flash tools) started by the Agent.
+pub struct JobManager {
+    next_id: u64,
+    jobs: Arc<Mutex<HashMap<u64, JobEntry>>>,
+}
+
+impl JobManager {
+    pub fn new() -> Self {
+        Self { next_id: 0, jobs: Arc::new(Mutex::new(HashMap::new())) }
+    }
+
+    /// Starts a job and writes its JSON-RPC response directly to `out`, before
+    /// the job can emit any `job.output` / `job.exit` notification. The caller
+    /// must not also send a response for `request_id`.
+    pub fn start(&mut self, params: &Value, out: &Out, request_id: &Value) -> Result<(), (i32, String)> {
+        let program = params
+            .get("program")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or((-32602, "job.start needs a non-empty 'program'".to_string()))?;
+        let args: Vec<String> = params
+            .get("args")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+            .unwrap_or_default();
+        let kind = params.get("kind").and_then(Value::as_str).unwrap_or("custom").to_owned();
+        let label = params.get("label").and_then(Value::as_str).unwrap_or(program).to_owned();
+
+        self.next_id += 1;
+        let job_id = self.next_id;
+
+        // The task waits on `go` so the response is queued and the job is
+        // registered before the job can finish and unregister itself.
+        let (go_tx, go_rx) = tokio::sync::oneshot::channel::<()>();
+        let jobs = self.jobs.clone();
+        let job_out = out.clone();
+        let program = program.to_owned();
+        let handle = tokio::spawn(async move {
+            if go_rx.await.is_err() {
+                return;
+            }
+            run_job(job_id, program, args, job_out).await;
+            jobs.lock().unwrap().remove(&job_id);
+        });
+
+        let response = json!({ "jsonrpc": "2.0", "id": request_id, "result": { "jobId": job_id } }).to_string();
+        let _ = out.send(response);
+        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle });
+        let _ = go_tx.send(());
+        Ok(())
+    }
+
+    pub fn cancel(&self, params: &Value, out: &Out) -> Result<Value, (i32, String)> {
+        let job_id = params
+            .get("jobId")
+            .and_then(Value::as_u64)
+            .ok_or((-32602, "job.cancel needs 'jobId'".to_string()))?;
+        let entry = self.jobs.lock().unwrap().remove(&job_id);
+        match entry {
+            Some(entry) => {
+                // Aborting the task drops its `Child`; kill_on_drop ends the process tree.
+                entry.handle.abort();
+                let _ = out.send(notify_line(
+                    "job.exit",
+                    json!({ "jobId": job_id, "code": Value::Null, "success": false, "cancelled": true }),
+                ));
+                Ok(json!({ "cancelled": true }))
+            }
+            None => Ok(json!({ "cancelled": false })),
+        }
+    }
+
+    pub fn cancel_all(&self) {
+        let entries: Vec<JobEntry> = self.jobs.lock().unwrap().drain().map(|(_, entry)| entry).collect();
+        for entry in entries {
+            entry.handle.abort();
+        }
+    }
+}
+
+async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out) {
+    let mut cmd = Command::new(&program);
+    cmd.args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let text = format!("Failed to start `{program}`: {error}\n");
+            let _ = out.send(notify_line(
+                "job.output",
+                json!({ "jobId": job_id, "stream": "stderr", "text": text }),
+            ));
+            let _ = out.send(notify_line(
+                "job.exit",
+                json!({
+                    "jobId": job_id,
+                    "code": Value::Null,
+                    "success": false,
+                    "cancelled": false,
+                    "error": format!("failed to start `{program}`: {error}"),
+                }),
+            ));
+            return;
+        }
+    };
+
+    let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
+    if let Some(stdout) = child.stdout.take() {
+        tokio::spawn(pump(stdout, false, chunk_tx.clone()));
+    }
+    if let Some(stderr) = child.stderr.take() {
+        tokio::spawn(pump(stderr, true, chunk_tx.clone()));
+    }
+    drop(chunk_tx);
+
+    let mut forwarding = true;
+    loop {
+        tokio::select! {
+            chunk = chunk_rx.recv(), if forwarding => {
+                match chunk {
+                    Some((is_err, text)) => send_output(&out, job_id, is_err, &text),
+                    None => forwarding = false,
+                }
+            }
+            status = child.wait() => {
+                // Give the reader tasks a moment to hand over the last bytes.
+                let deadline = Instant::now() + Duration::from_millis(200);
+                while let Ok(Some((is_err, text))) = timeout_at(deadline, chunk_rx.recv()).await {
+                    send_output(&out, job_id, is_err, &text);
+                }
+                let success = matches!(&status, Ok(s) if s.success());
+                let code = status.ok().and_then(|s| s.code());
+                let _ = out.send(notify_line(
+                    "job.exit",
+                    json!({ "jobId": job_id, "code": code, "success": success, "cancelled": false }),
+                ));
+                break;
+            }
+        }
+    }
+}
+
+fn send_output(out: &Out, job_id: u64, is_stderr: bool, text: &str) {
+    let _ = out.send(notify_line(
+        "job.output",
+        json!({
+            "jobId": job_id,
+            "stream": if is_stderr { "stderr" } else { "stdout" },
+            "text": text,
+        }),
+    ));
+}
+
+async fn pump<R: AsyncRead + Unpin>(mut reader: R, is_stderr: bool, tx: UnboundedSender<(bool, String)>) {
+    let mut buf = [0u8; 4096];
+    loop {
+        match reader.read(&mut buf).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
+                if tx.send((is_stderr, text)).is_err() {
+                    break;
+                }
+            }
+        }
+    }
+}

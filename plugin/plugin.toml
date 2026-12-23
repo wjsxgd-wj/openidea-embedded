@@ -7,14 +7,16 @@ license = "MIT"
 categories = ["tools"]
 engines.openidea = "^1.24"
 wasm = "dist/plugin.wasm"
-activation = ["on-view:embedded.project"]
+activation = ["on-view:embedded.workbench", "on-view:embedded.serial"]
 
 [capabilities]
 required = []
-optional = ["process:openidea-embedded-agent"]
+optional = ["project.read", "storage", "process:openidea-embedded-agent"]
 
 [capabilities.reasons]
-"process:openidea-embedded-agent" = "Starts the local OpenIDEA Embedded Agent (openidea-embedded-agent.exe) to detect the ARM GCC / CMake / Ninja toolchain and, later, to run builds."
+"project.read" = "Reads the open project's root and configuration files (CMakePresets.json, .openidea/settings.toml) to pre-fill the workbench configuration."
+"storage" = "Stores the workbench configuration (preset, commands, serial port) per project so it survives restarts."
+"process:openidea-embedded-agent" = "Starts the local OpenIDEA Embedded Agent (openidea-embedded-agent.exe) to inspect the project, detect the ARM GCC / CMake / Ninja toolchain, run build/flash jobs and talk to serial ports."
 
 [[contributes.commands]]
 id = "embedded.agent.ping"
@@ -22,29 +24,14 @@ title = "Embedded: Ping Agent"
 category = "Embedded"
 
 [[contributes.views]]
-id = "embedded.project"
-title = "Project"
-location = "left"
-group = "embedded"
-web = "web/project.html"
-
-[[contributes.views]]
-id = "embedded.build"
-title = "Build"
+id = "embedded.workbench"
+title = "Embedded"
 location = "bottom"
-group = "embedded"
-web = "web/build.html"
-
-[[contributes.views]]
-id = "embedded.debug"
-title = "Debug"
-location = "bottom"
-group = "embedded"
-web = "web/debug.html"
+web = "web/workbench.html"
 
 [[contributes.views]]
 id = "embedded.serial"
-title = "Serial"
+title = "Embedded Serial"
 location = "bottom"
-group = "embedded"
+secondary = true
 web = "web/serial.html"
