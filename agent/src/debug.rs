@@ -106,6 +106,7 @@ impl DebugManager {
                 server_args.push(chip_yaml);
             }
             let proto = if protocol == "JTAG" { "jtag" } else { "swd" };
+            server_args.push("--non-interactive".into());
             server_args.extend(["--protocol".into(), proto.into(), "--speed".into(), speed.to_string()]);
             server_args.push("--gdb-connection-string".into());
             server_args.push(format!("127.0.0.1:{port}"));

@@ -1567,7 +1567,17 @@
     send("debug.start");
   });
   $("btn-debug-continue").addEventListener("click", () => send("debug.continue"));
-  $("btn-debug-halt").addEventListener("click", () => send("debug.halt"));
+  $("btn-debug-halt").addEventListener("click", () => {
+    let tries = 0;
+    const retry = () => {
+      if (debugState !== "running" || tries >= 4) return;
+      tries += 1;
+      send("debug.halt");
+      setTimeout(retry, 700);
+    };
+    send("debug.halt");
+    setTimeout(retry, 700);
+  });
   $("btn-debug-over").addEventListener("click", () => send("debug.step_over"));
   $("btn-debug-into").addEventListener("click", () => send("debug.step_into"));
   $("btn-debug-out").addEventListener("click", () => send("debug.step_out"));

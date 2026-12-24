@@ -240,8 +240,6 @@ struct SessionState {
     serial_connecting: bool,
     serial_connect_started: Option<Instant>,
     serial_send_started: Option<Instant>,
-    serial_tick_count: u32,
-    serial_tick_window: Option<Instant>,
     serial_port: Option<(String, u32)>,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
@@ -264,6 +262,9 @@ struct SessionState {
     debug_registers: Value,
     debug_breakpoints: Value,
     debug_console: String,
+    /// Ignore the transient halt J-Link/probe reports when attaching before
+    /// our reset/tbreak-main/continue sequence reaches main.
+    debug_startup_stop: bool,
 }
 
 #[derive(Default)]
@@ -620,6 +621,9 @@ impl SessionState {
                 "debug.state" => {
                     let state = params["state"].as_str().unwrap_or("idle").to_string();
                     host::log(LogLevel::Info, &format!("openidea-embedded: debug.state {state}"));
+                    if state == "running" || state == "exited" || state == "idle" {
+                        self.debug_startup_stop = false;
+                    }
                     self.debug_state = state.clone();
                     post(&json!({ "type": "debugState", "state": state, "sessionId": params.get("sessionId") }));
                     if state == "running" || state == "starting" {
@@ -627,18 +631,25 @@ impl SessionState {
                     }
                 }
                 "debug.stopped" => {
-                    self.debug_state = "stopped".into();
-                    self.debug_stop = params.clone();
+                    let reason = params["reason"].as_str().unwrap_or("");
                     host::log(
                         LogLevel::Info,
                         &format!(
                             "openidea-embedded: debug.stopped reason={} func={} at {}:{}",
-                            params["reason"].as_str().unwrap_or(""),
+                            reason,
                             params["func"].as_str().unwrap_or(""),
                             params["fullname"].as_str().unwrap_or(params["file"].as_str().unwrap_or("")),
                             params["line"]
                         ),
                     );
+                    if self.debug_startup_stop && reason == "stopped" {
+                        // Attach-time halt at the old PC; the queued reset/tbreak
+                        // main/continue commands are still running.
+                        return;
+                    }
+                    self.debug_startup_stop = false;
+                    self.debug_state = "stopped".into();
+                    self.debug_stop = params.clone();
                     // Reveal the stop position in the editor, like a native debugger.
                     let fullname = params["fullname"].as_str().unwrap_or("").trim();
                     let line = params["line"].as_u64().unwrap_or(0) as u32;
@@ -741,6 +752,14 @@ impl SessionState {
             }
             Pending::CancelJob => {}
             Pending::DebugStart => {
+                host::log(
+                    LogLevel::Info,
+                    &format!(
+                        "openidea-embedded: debug.start ok backend={} port={}",
+                        result["backend"].as_str().unwrap_or(""),
+                        result["port"]
+                    ),
+                );
                 post(&json!({ "type": "debugSession", "active": true, "result": result }));
             }
             Pending::DebugCommand => {}
@@ -773,6 +792,8 @@ impl SessionState {
             Pending::CancelJob => post_error("job.cancel", message),
             Pending::DebugStart => {
                 self.debug_state = "idle".into();
+                self.debug_startup_stop = false;
+                host::log(LogLevel::Warn, &format!("openidea-embedded: debug.start failed: {message}"));
                 post(&json!({ "type": "debugState", "state": "idle" }));
                 post_error("debug.start", message);
             }
@@ -982,21 +1003,6 @@ impl SessionState {
             // view events run immediately, so the page ticks this at ~25 ms.
             "serial.tick" => {
                 if self.serial_connecting || self.serial_session.is_some() {
-                    self.serial_tick_count += 1;
-                    let window_start = *self.serial_tick_window.get_or_insert_with(Instant::now);
-                    if window_start.elapsed().as_millis() >= 2000 {
-                        host::log(
-                            LogLevel::Info,
-                            &format!(
-                                "openidea-embedded: serial.tick {} ticks in {} ms (ws={})",
-                                self.serial_tick_count,
-                                window_start.elapsed().as_millis(),
-                                self.ws_active()
-                            ),
-                        );
-                        self.serial_tick_count = 0;
-                        self.serial_tick_window = Some(Instant::now());
-                    }
                     if self.ws_active() {
                         self.drain_websocket();
                     } else {
@@ -1255,6 +1261,7 @@ impl SessionState {
         }
         self.debug_state = "starting".into();
         self.debug_stop = Value::Null;
+        self.debug_startup_stop = true;
         host::log(
             LogLevel::Info,
             &format!(
