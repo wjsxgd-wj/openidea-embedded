@@ -463,6 +463,7 @@
   let renderKey = "";
   let pendingEl = null;
   let serialConnected = false;
+  let serialConnecting = false;
   let serialPausedRender = false;
   let serialTickTimer = null;
   let serialRenderQueued = false;
@@ -1015,24 +1016,31 @@
 
   function startSerialTick() {
     if (serialTickTimer != null) return;
-    const tick = () => {
+    let last = 0;
+    const step = (ts) => {
       serialTickTimer = null;
-      if (!serialConnected) return;
-      send("serial.tick");
-      serialTickTimer = setTimeout(tick, 25);
+      if (!serialConnected && !serialConnecting) return;
+      const now = ts || performance.now();
+      if (now - last >= 20) {
+        last = now;
+        send("serial.tick");
+      }
+      serialTickTimer = requestAnimationFrame(step);
     };
-    serialTickTimer = setTimeout(tick, 25);
+    serialTickTimer = requestAnimationFrame(step);
   }
 
   function stopSerialTick() {
     if (serialTickTimer != null) {
-      clearTimeout(serialTickTimer);
+      cancelAnimationFrame(serialTickTimer);
       serialTickTimer = null;
     }
   }
 
   function setSerialConnected(connected, label) {
     serialConnected = connected;
+    serialConnecting = false;
+    $("btn-serial-connect").disabled = false;
     if (connected) startSerialTick(); else stopSerialTick();
     $("btn-serial-connect").textContent = connected ? "断开" : "连接";
     $("btn-serial-connect").className = connected ? "danger" : "primary";
@@ -1576,11 +1584,15 @@
   $("serial-ending").addEventListener("change", saveConfig);
   $("btn-serial-connect").addEventListener("click", () => {
     if (serialConnected) { send("serial.disconnect"); return; }
+    if (serialConnecting) return;
     const port = $("serial-port").value;
     if (!port) { toast("没有可用的串口，先点 ⟳ 刷新", true); return; }
     const baud = parseInt($("serial-baud").value, 10) || 115200;
+    serialConnecting = true;
+    $("btn-serial-connect").disabled = true;
     $("serial-status").textContent = "连接中…";
     $("serial-status").className = "status muted";
+    startSerialTick();
     send("serial.connect", { port, baud });
   });
   $("serial-pause").addEventListener("change", () => {

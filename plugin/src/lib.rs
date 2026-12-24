@@ -8,6 +8,7 @@ use openidea_plugin::{
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 
 /// Must match the `process:<program>` capability in plugin.toml. The user pins
 /// the real executable (openidea-embedded-agent.exe) in Settings -> Plugins.
@@ -236,6 +237,11 @@ struct SessionState {
     active_job: Option<u64>,
     chain_flash_after_build: bool,
     serial_session: Option<u64>,
+    serial_connecting: bool,
+    serial_connect_started: Option<Instant>,
+    serial_send_started: Option<Instant>,
+    serial_tick_count: u32,
+    serial_tick_window: Option<Instant>,
     serial_port: Option<(String, u32)>,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
@@ -582,6 +588,16 @@ impl SessionState {
                 "job.exit" => self.on_job_exit(params),
                 "serial.data" => {
                     let text = params["text"].as_str().unwrap_or("");
+                    if let Some(started) = self.serial_send_started.take() {
+                        host::log(
+                            LogLevel::Info,
+                            &format!(
+                                "openidea-embedded: serial first reply {} ms (ws={})",
+                                started.elapsed().as_millis(),
+                                self.ws_active()
+                            ),
+                        );
+                    }
                     push_capped(&mut self.serial_log, text, SERIAL_LOG_CAP);
                     // The native Output tab is plain text: strip colour codes, keeping
                     // a split escape sequence for the next chunk.
@@ -681,6 +697,13 @@ impl SessionState {
             }
             Pending::SerialOpen { port, baud } => {
                 self.serial_session = result["sessionId"].as_u64();
+                self.serial_connecting = false;
+                if let Some(started) = self.serial_connect_started.take() {
+                    host::log(
+                        LogLevel::Info,
+                        &format!("openidea-embedded: serial connect took {} ms", started.elapsed().as_millis()),
+                    );
+                }
                 self.serial_port = Some((port.clone(), baud));
                 post(&json!({ "type": "serialStatus", "connected": true, "port": port, "baud": baud }));
             }
@@ -720,9 +743,18 @@ impl SessionState {
             })),
             Pending::GlobElf => post(&json!({ "type": "elf", "elf": { "matches": [], "error": message } })),
             Pending::SerialList => post(&json!({ "type": "ports", "ports": [], "error": message })),
-            Pending::SerialOpen { .. } => post(&json!({
-                "type": "serialStatus", "connected": false, "error": message,
-            })),
+            Pending::SerialOpen { .. } => {
+                self.serial_connecting = false;
+                if let Some(started) = self.serial_connect_started.take() {
+                    host::log(
+                        LogLevel::Info,
+                        &format!("openidea-embedded: serial connect failed after {} ms", started.elapsed().as_millis()),
+                    );
+                }
+                post(&json!({
+                    "type": "serialStatus", "connected": false, "error": message,
+                }));
+            }
             Pending::SerialClose | Pending::SerialWrite => post_error("serial", message),
             Pending::StartJob { .. } => post_error("job.start", message),
             Pending::CancelJob => post_error("job.cancel", message),
@@ -936,7 +968,22 @@ impl SessionState {
             // only every ~250 ms, which made serial replies look 0.5-1 s late;
             // view events run immediately, so the page ticks this at ~25 ms.
             "serial.tick" => {
-                if self.serial_session.is_some() {
+                if self.serial_connecting || self.serial_session.is_some() {
+                    self.serial_tick_count += 1;
+                    let window_start = *self.serial_tick_window.get_or_insert_with(Instant::now);
+                    if window_start.elapsed().as_millis() >= 2000 {
+                        host::log(
+                            LogLevel::Info,
+                            &format!(
+                                "openidea-embedded: serial.tick {} ticks in {} ms (ws={})",
+                                self.serial_tick_count,
+                                window_start.elapsed().as_millis(),
+                                self.ws_active()
+                            ),
+                        );
+                        self.serial_tick_count = 0;
+                        self.serial_tick_window = Some(Instant::now());
+                    }
                     if self.ws_active() {
                         self.drain_websocket();
                     } else {
@@ -1228,6 +1275,9 @@ impl SessionState {
     // ----- serial operations -----------------------------------------------------------
 
     fn op_serial_connect(&mut self, message: &Value) {
+        if self.serial_connecting {
+            return;
+        }
         if self.serial_session.is_some() {
             post(&json!({
                 "type": "serialStatus", "connected": true, "error": "Already connected; disconnect first.",
@@ -1262,9 +1312,13 @@ impl SessionState {
         self.save_config();
         post(&json!({ "type": "config", "config": config }));
         let pending = Pending::SerialOpen { port: port.clone(), baud: config.serial_baud };
+        self.serial_connecting = true;
+        self.serial_connect_started = Some(Instant::now());
         if let Err(error) =
             self.agent_request("serial.open", json!({ "port": port, "baud": config.serial_baud }), pending)
         {
+            self.serial_connecting = false;
+            self.serial_connect_started = None;
             post_error("serial.connect", &error);
         }
     }
@@ -1282,6 +1336,7 @@ impl SessionState {
     }
 
     fn op_serial_send(&mut self, message: &Value) {
+        self.serial_send_started = Some(Instant::now());
         let Some(session_id) = self.serial_session else {
             post(&json!({
                 "type": "serialStatus", "connected": false, "error": "Not connected to a serial port.",
