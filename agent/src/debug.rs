@@ -19,6 +19,7 @@ const TOKEN_STACK: u32 = 1;
 const TOKEN_VARIABLES: u32 = 2;
 const TOKEN_REGISTERS: u32 = 3;
 const TOKEN_BREAKPOINTS: u32 = 4;
+const TOKEN_TBREAK: u32 = 5;
 const TOKEN_SELECT: u32 = 0;
 
 fn query_lines() -> [String; 4] {
@@ -86,6 +87,7 @@ impl DebugManager {
         };
         let load = params.get("load").and_then(Value::as_bool).unwrap_or(false);
         let reset_halt = params.get("reset_halt").and_then(Value::as_bool).unwrap_or(true);
+        let run_to_main = params.get("run_to_main").and_then(Value::as_bool).unwrap_or(false);
         let continue_after = params.get("continue").and_then(Value::as_bool).unwrap_or(false);
 
         let server_program;
@@ -211,6 +213,12 @@ impl DebugManager {
         }
         if continue_after {
             commands.push("-exec-continue".into());
+        } else if run_to_main {
+            // Stop at main like a native IDE run configuration: a temporary
+            // breakpoint at main, then continue from the reset/attach halt.
+            // The TOKEN_TBREAK error path interrupts the target if main is missing.
+            commands.push(format!("{TOKEN_TBREAK}-break-insert -t main"));
+            commands.push("-exec-continue".into());
         } else {
             commands.extend(query_lines());
         }
@@ -218,12 +226,14 @@ impl DebugManager {
             write_mi(&gdb_in, &command).await;
         }
 
-        let _ = out.send(notify_line("debug.state", json!({
-            "state": if continue_after { "running" } else { "halted" },
-            "sessionId": session_id,
-            "backend": backend,
-            "port": port,
-        })));
+        if continue_after || !run_to_main {
+            let _ = out.send(notify_line("debug.state", json!({
+                "state": if continue_after { "running" } else { "halted" },
+                "sessionId": session_id,
+                "backend": backend,
+                "port": port,
+            })));
+        }
 
         self.session = Some(ActiveDebug { id: session_id, server: Some(server), gdb, gdb_in, reader });
         Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
@@ -434,6 +444,12 @@ async fn read_gdb_output(stdout: tokio::process::ChildStdout, out: Out, gdb_in: 
                     let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
                 } else if record.class == "error" {
                     let _ = out.send(notify_line("debug.error", json!({ "msg": record.fields["msg"].as_str().unwrap_or("GDB error") })));
+                    if record.token == Some(TOKEN_TBREAK) {
+                        let _ = out.send(notify_line("debug.console", json!({
+                            "text": "run-to-main: no 'main' symbol; interrupting target. Add a breakpoint or disable Stop at main in Config.\n",
+                        })));
+                        write_mi(&gdb_in, "-exec-interrupt").await;
+                    }
                 } else if record.class == "done" {
                     match record.token {
                         Some(TOKEN_STACK) => {

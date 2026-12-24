@@ -335,6 +335,9 @@
                 <div class="row" style="margin-bottom:5px">
                   <label class="chk"><input type="checkbox" id="cfg-debug_reset_halt">连接后复位并暂停（reset &amp; halt）</label>
                 </div>
+                <div class="row" style="margin-bottom:5px">
+                  <label class="chk"><input type="checkbox" id="cfg-debug_run_to_main">启动后运行到 main（tbreak main + continue）</label>
+                </div>
               </section>
 
               <section class="cfg-group">
@@ -429,7 +432,7 @@
     "probe_rs_chip_yaml", "gdb_path"];
   const NUM_FIELDS = ["debug_speed", "debug_port"];
   const SELECT_FIELDS = ["debug_backend", "debug_protocol"];
-  const CHECK_FIELDS = ["debug_load", "debug_reset_halt"];
+  const CHECK_FIELDS = ["debug_load", "debug_reset_halt", "debug_run_to_main"];
   const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);
   const BAUD_CHOICES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 2000000];
   const BUILD_LOG_CAP = 400000;

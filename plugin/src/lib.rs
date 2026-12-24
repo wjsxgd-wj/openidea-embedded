@@ -1166,6 +1166,7 @@ impl SessionState {
             "gdb_path": config.gdb_path,
             "load": config.debug_load,
             "reset_halt": config.debug_reset_halt,
+            "run_to_main": config.debug_run_to_main,
             "continue": false,
         });
         if config.debug_port != 0 {

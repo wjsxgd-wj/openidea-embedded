@@ -51,7 +51,7 @@
 | Debug | `jlink_device`、`jlink_gdbserver` | J-Link 器件名（如 `HC32F460xE`）与 `JLinkGDBServerCL` 路径（留空自动查找） |
 | Debug | `probe_rs_chip`、`probe_rs_chip_yaml`、`probe_rs_program` | probe-rs 目标芯片、可选自定义芯片描述 YAML、probe-rs 程序路径 |
 | Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=自动选择可用回环端口，优先 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
-| Debug | `debug_load`、`debug_reset_halt` | 连接后是否 `load` 下载 ELF、是否复位并暂停 |
+| Debug | `debug_load`、`debug_reset_halt`、`debug_run_to_main` | 连接后是否 `load` 下载 ELF、是否复位并暂停、是否在 `main` 设临时断点并继续到 main（默认开启，类似 IDE 原生调试） |
 | Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_line_ending` | 串口面板位置 `right` / `bottom` / `tab`、默认端口/波特率/行尾 |
 | Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`） |
 

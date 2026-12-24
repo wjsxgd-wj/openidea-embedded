@@ -59,6 +59,8 @@ pub struct ProjectConfig {
     pub debug_load: bool,
     /// Reset and halt the core when the debugger attaches.
     pub debug_reset_halt: bool,
+    /// After attaching/loading, set a temporary breakpoint at main and continue.
+    pub debug_run_to_main: bool,
 }
 
 impl Default for ProjectConfig {
@@ -92,6 +94,7 @@ impl Default for ProjectConfig {
             gdb_path: "arm-none-eabi-gdb".into(),
             debug_load: true,
             debug_reset_halt: true,
+            debug_run_to_main: true,
         }
     }
 }
