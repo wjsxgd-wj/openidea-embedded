@@ -211,11 +211,12 @@ impl DebugManager {
         if load {
             commands.push("-interpreter-exec console \"load\"".into());
         }
-        // After flashing with GDB `load`, reset/halt again so SP/PC/VTOR and
-        // peripheral state come from the freshly programmed vector table; simply
-        // continuing from the pre-load halt can run the new image with stale
-        // core state and fault (HardFault). probe-rs gdb supports monitor reset halt.
-        if load && reset_halt {
+        // After flashing with GDB `load` (J-Link backend), reset/halt again so
+        // SP/PC/VTOR come from the freshly programmed vector table. For probe-rs
+        // the server already resets/halts with --reset-halt; issuing `monitor
+        // reset halt` through its GDB stub stops with PC=0 (__Vectors) instead of
+        // continuing to main, so leave probe-rs on its --reset-halt path.
+        if load && reset_halt && backend == "jlink" {
             commands.push("-interpreter-exec console \"monitor reset halt\"".into());
         }
         if continue_after {

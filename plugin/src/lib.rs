@@ -619,6 +619,7 @@ impl SessionState {
                 }
                 "debug.state" => {
                     let state = params["state"].as_str().unwrap_or("idle").to_string();
+                    host::log(LogLevel::Info, &format!("openidea-embedded: debug.state {state}"));
                     self.debug_state = state.clone();
                     post(&json!({ "type": "debugState", "state": state, "sessionId": params.get("sessionId") }));
                     if state == "running" || state == "starting" {
@@ -628,6 +629,16 @@ impl SessionState {
                 "debug.stopped" => {
                     self.debug_state = "stopped".into();
                     self.debug_stop = params.clone();
+                    host::log(
+                        LogLevel::Info,
+                        &format!(
+                            "openidea-embedded: debug.stopped reason={} func={} at {}:{}",
+                            params["reason"].as_str().unwrap_or(""),
+                            params["func"].as_str().unwrap_or(""),
+                            params["fullname"].as_str().unwrap_or(params["file"].as_str().unwrap_or("")),
+                            params["line"]
+                        ),
+                    );
                     // Reveal the stop position in the editor, like a native debugger.
                     let fullname = params["fullname"].as_str().unwrap_or("").trim();
                     let line = params["line"].as_u64().unwrap_or(0) as u32;
@@ -664,7 +675,9 @@ impl SessionState {
                     post(&json!({ "type": "debugConsole", "text": text }));
                 }
                 "debug.error" => {
-                    post(&json!({ "type": "debugError", "msg": params["msg"].as_str().unwrap_or("Debugger error") }));
+                    let msg = params["msg"].as_str().unwrap_or("Debugger error");
+                    host::log(LogLevel::Warn, &format!("openidea-embedded: debug.error {msg}"));
+                    post(&json!({ "type": "debugError", "msg": msg }));
                 }
                 _ => {}
             }
@@ -1242,6 +1255,14 @@ impl SessionState {
         }
         self.debug_state = "starting".into();
         self.debug_stop = Value::Null;
+        host::log(
+            LogLevel::Info,
+            &format!(
+                "openidea-embedded: debug.start backend={} elf={} load={} reset_halt={} run_to_main={}",
+                config.debug_backend, elf, config.debug_load, config.debug_reset_halt, config.debug_run_to_main
+            ),
+        );
+        post(&json!({ "type": "activateTab", "tab": "debug" }));
         post(&json!({ "type": "debugState", "state": "starting" }));
         if let Err(error) = self.agent_request("debug.start", params, Pending::DebugStart) {
             self.debug_state = "idle".into();
@@ -1256,7 +1277,8 @@ impl SessionState {
         }
     }
 
-    /// Toolbar button: start a debug session, or continue when one is stopped.
+    /// Toolbar command: always start a fresh debug session (the Agent stops any
+    /// previous one). Continue is the separate debug.continue button.
     fn debug_continue_or_start(&mut self) {
         if self.config.is_none() || !self.config_loaded {
             if let Err(error) = self.request_inspect() {
@@ -1265,11 +1287,7 @@ impl SessionState {
             post(&json!({ "type": "notice", "message": "正在加载工程配置，请稍候再点 Debug…" }));
             return;
         }
-        match self.debug_state.as_str() {
-            "halted" | "stopped" => self.debug_command("debug.continue", json!({}), "debug.continue"),
-            "running" | "starting" => {}
-            _ => self.start_debug(),
-        }
+        self.start_debug();
     }
 
     // ----- serial operations -----------------------------------------------------------

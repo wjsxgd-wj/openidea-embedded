@@ -1403,6 +1403,14 @@
       case "debugState":
         debugState = msg.state || "idle";
         if (debugState === "running" || debugState === "exited" || debugState === "idle") debugStop = null;
+        if (debugState === "starting") {
+          debugStop = null;
+          debugFrames = [];
+          debugVariables = [];
+          debugRegisters = [];
+          debugBreakpoints = [];
+          debugConsoleText = "";
+        }
         renderDebug();
         break;
       case "debugStopped":
@@ -1554,7 +1562,10 @@
   });
 
   // debugger buttons
-  $("btn-debug").addEventListener("click", () => send("debug.start"));
+  $("btn-debug").addEventListener("click", () => {
+    activateTab("debug");
+    send("debug.start");
+  });
   $("btn-debug-continue").addEventListener("click", () => send("debug.continue"));
   $("btn-debug-halt").addEventListener("click", () => send("debug.halt"));
   $("btn-debug-over").addEventListener("click", () => send("debug.step_over"));
