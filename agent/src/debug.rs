@@ -227,25 +227,33 @@ impl DebugManager {
         // target power loss, bad GDB connection), GDB can remain alive waiting
         // on stdin. Watch the server and tell GDB to exit and report the state.
         let server_watch = server.clone();
+        let server_log_watch = server_log.clone();
         let gdb_in_watch = gdb_in.clone();
         let out_watch = out.clone();
         let running_watch = running.clone();
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(300)).await;
-                let exited = {
+                let exit_reason = {
                     let mut guard = server_watch.lock().await;
                     match guard.as_mut() {
-                        Some(child) => matches!(child.try_wait(), Ok(Some(_)) | Err(_)),
+                        Some(child) => match child.try_wait() {
+                            Ok(Some(status)) => Some(format!("status {status}")),
+                            Ok(None) => None,
+                            Err(error) => Some(format!("wait error: {error}")),
+                        },
                         None => return,
                     }
                 };
-                if exited {
+                if let Some(reason) = exit_reason {
                     running_watch.store(false, Ordering::SeqCst);
-                    let _ = out_watch.send(notify_line(
-                        "debug.error",
-                        json!({ "msg": "GDB server exited; ending debug session." }),
-                    ));
+                    let tail = tail_of(&server_log_watch);
+                    let message = if tail.is_empty() {
+                        format!("GDB server exited ({reason}); ending debug session. No server output was captured.")
+                    } else {
+                        format!("GDB server exited ({reason}); ending debug session. Server output: {tail}")
+                    };
+                    let _ = out_watch.send(notify_line("debug.error", json!({ "msg": message })));
                     let _ = out_watch.send(notify_line("debug.state", json!({ "state": "exited" })));
                     write_mi(&gdb_in_watch, "-gdb-exit").await;
                     break;
