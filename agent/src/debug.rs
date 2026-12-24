@@ -34,11 +34,22 @@ fn query_lines() -> [String; 4] {
 struct ActiveDebug {
     #[allow(dead_code)]
     id: u64,
+    backend: String,
     server: Option<Child>,
     gdb: Child,
     gdb_in: Arc<AsyncMutex<ChildStdin>>,
     #[allow(dead_code)]
     reader: JoinHandle<()>,
+}
+
+fn reset_halt_command(backend: &str) -> String {
+    if backend == "jlink" {
+        // JLinkGDBServer rejects `monitor reset halt` ("Expected an decimal digit"),
+        // so issue its two supported monitor commands separately.
+        "-interpreter-exec console \"monitor reset\"".into()
+    } else {
+        "-interpreter-exec console \"monitor reset halt\"".into()
+    }
 }
 
 #[derive(Default)]
@@ -207,7 +218,8 @@ impl DebugManager {
 
         let mut commands: Vec<String> = vec![format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}")];
         if backend == "jlink" && reset_halt {
-            commands.push("-interpreter-exec console \"monitor reset halt\"".into());
+            commands.push(reset_halt_command(&backend));
+            commands.push("-interpreter-exec console \"monitor halt\"".into());
         }
         if load {
             commands.push("-interpreter-exec console \"load\"".into());
@@ -218,7 +230,8 @@ impl DebugManager {
         // reset halt` through its GDB stub stops with PC=0 (__Vectors) instead of
         // continuing to main, so leave probe-rs on its --reset-halt path.
         if load && reset_halt && backend == "jlink" {
-            commands.push("-interpreter-exec console \"monitor reset halt\"".into());
+            commands.push(reset_halt_command(&backend));
+            commands.push("-interpreter-exec console \"monitor halt\"".into());
         }
         if continue_after {
             commands.push("-exec-continue".into());
@@ -244,7 +257,14 @@ impl DebugManager {
             })));
         }
 
-        self.session = Some(ActiveDebug { id: session_id, server: Some(server), gdb, gdb_in, reader });
+        self.session = Some(ActiveDebug {
+            id: session_id,
+            backend: backend.to_owned(),
+            server: Some(server),
+            gdb,
+            gdb_in,
+            reader,
+        });
         Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
     }
 
@@ -276,7 +296,10 @@ impl DebugManager {
             return Err((-32001, "No debug session is running".into()));
         }
         if let Some(session) = self.session.as_ref() {
-            write_mi(&session.gdb_in, "-interpreter-exec console \"monitor reset halt\"").await;
+            write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
+            if session.backend == "jlink" {
+                write_mi(&session.gdb_in, "-interpreter-exec console \"monitor halt\"").await;
+            }
             for line in query_lines() {
                 write_mi(&session.gdb_in, &line).await;
             }
