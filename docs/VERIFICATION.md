@@ -167,3 +167,24 @@
 - 语义：复位并暂停目标 → 临时断点 `main` → 继续，停在 main 入口；不采用直接 `jump main`，避免保留当前栈/RTOS 状态导致异常。
 - J-Link 使用 `monitor reset` + `monitor halt`；probe-rs 使用现有 reset-halt 路径。
 - 自动：Agent/插件单元测试与 verify 通过；硬件：待用户更新后验证两个后端的 Main 按钮。
+
+
+## 真实测试反馈问题清单（U 系列，固定回归）
+
+> 规则：每次改动前先按本表检查是否会重复已修问题；改动后运行 `pwsh -File scripts/verify.ps1` 并更新本表状态。硬件项需用户批准后执行。
+
+| ID | 用户反馈 / 问题 | 修复 / 状态 | 回归验证 |
+|---|---|---|---|
+| U01 | 主工具栏在调试开始后不显示 Continue/Halt/Step/Reset/Stop | 已修 `51b2511`：提高 `body.debug-open ...:not(#btn-debug)` 选择器优先级 | `check_workbench.py`；手动启动调试确认按钮出现 |
+| U02 | 串口仍慢、偶发卡住；连续快捷命令回显损坏（`nosleepн`） | 已修 `70adfc7`：TX 前等待 RX 静默 + 最小间隔（默认 50/60ms，可调）；日志区分 drain lag 与设备无回复；本次继续强化为等待静默再发 | 单元测试；用户真串口复测（旧配置 gap 仍为 30，需要手调到 60–100） |
+| U03 | probe-rs 调试报 `GDB server exited ... failed to fill whole buffer` | 根因：Agent TCP 探测连接被 probe-rs 当作真实 GDB 客户端消费；已修 `109ae14`：probe-rs 只读启动日志判就绪 | 单元测试 `probe_rs_readiness_uses_server_log_without_tcp_probe`；用户复测 probe-rs |
+| U04 | probe-rs 弹出 `GDB server exited` 但无 Server stderr，无法判断原因 | 已修 `e823160`：错误中附带 exit status + Server stderr 尾部 | 日志检查；错误信息可见 |
+| U05 | 调试结束再重启出现 `Selected thread is running.` | 根因：启动/reset/run-to-main 的中间 stop 触发了 stack/vars/registers 查询，同时队列中的 continue 已恢复线程；本次修复：启动/`to_main` 设 `skip_queries`，忽略中间 stop 通知和查询，只处理 breakpoint-hit/exit；不再对 exited 查询 | 新增单测 `intermediate_startup_stops_are_not_queried`；硬件：Stop→Debug 重启、`Main` 按钮复测 |
+| U06 | 调试后可跳回 main（尤其跳转到其它代码后） | 已加 `dbe347a`：`debug.to_main` + 工具栏 `Main`（仅暂停可用）。语义为复位暂停→`tbreak main`→continue，不直接 `jump main` | 硬件：J-Link/probe-rs 暂停在其它函数时点 Main，应停在 `main.c` 入口 |
+| U07 | Flash 失败 `Could not connect to the target device` | 非插件命令问题：J-Link Commander 已连到探针，`VTref=2.967V`，目标 attach 失败；工程提示软电源开关；插件新增 `Could not connect...` 排障提示 | 需先保持板子供电（VTref≈3.3V）、检查 SWD/复位、可降至 1000–4000 kHz 后复测；插件不修改测试工程 |
+| U08 | 旧调试会话遗留 `arm-none-eabi-gdb.exe` | 已修 `70adfc7`：监听 GDB Server 提前退出，发送 `-gdb-exit` 并上报 exited；Stop 等待 GDB/Server 退出 | 单元测试/进程检查；Stop、Server 异常退出后无残留 |
+| U09 | “重新检测工程”点击后无反应/像不可用 | 本次修复：`project.redetect` 记录 `redetect_pending`，inspect 完成后弹出检测结果（预设/源文件/CMakeLists），UI 按钮防重复并恢复；同步重新读取 ELF | 手动点击 Config → 重新检测工程；检查 notice 日志 `project re-detected` |
+| U10 | 插件页说明太长 | 本次精简 `plugin/README.md` 与 `plugin/README.zh-CN.md` | `verify.ps1` capability 关键字检查；人工查看插件页 |
+| U11 | 增加“打开全部权限”和“重新加载”按钮 | 本次新增 Config 中 `Permissions`（打开插件权限页，由用户授权所有 optional 能力）和 `Reload`（重新加载 Embedded 页面）；插件 API 不能代替用户自动授权 | `check_workbench.py`；手动点击按钮 |
+| U12 | 每次必须记录并先验证已提问题，避免重复 | 本次在 `verify.ps1` 增加文档/清单存在性检查；后续每次改动先对照本文件，再跑 verify | `pwsh -File scripts/verify.ps1` |
+| U13 | `update-local.ps1 -Build` 后 verify 报 Agent 哈希不一致 | 本次修复 update-local：重建并复制 Agent 时同步更新 `release-out/SHA256SUMS.txt` 的 Windows Agent 行 | `pwsh -File scripts/update-local.ps1 -Build` 后 `verify.ps1` 通过 |

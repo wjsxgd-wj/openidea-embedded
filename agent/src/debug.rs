@@ -42,6 +42,10 @@ struct ActiveDebug {
     gdb: Child,
     gdb_in: Arc<AsyncMutex<ChildStdin>>,
     running: Arc<AtomicBool>,
+    /// During reset/startup/run-to-main, intermediate stops belong to the
+    /// queued command sequence. Skip their queries/events so GDB does not get
+    /// "Selected thread is running" errors when the queued continue resumes.
+    skip_queries: Arc<AtomicBool>,
     #[allow(dead_code)]
     reader: JoinHandle<()>,
 }
@@ -227,11 +231,13 @@ impl DebugManager {
         self.next_id += 1;
         let session_id = self.next_id;
         let running = Arc::new(AtomicBool::new(continue_after || run_to_main));
+        let skip_queries = Arc::new(AtomicBool::new(continue_after || run_to_main));
         let out_reader = out.clone();
         let gdb_in_reader = gdb_in.clone();
         let running_reader = running.clone();
+        let skip_reader = skip_queries.clone();
         let reader = tokio::spawn(async move {
-            read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader).await;
+            read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader, skip_reader).await;
         });
 
         // If JLinkGDBServerCL / probe-rs gdb exits unexpectedly (probe conflict,
@@ -325,6 +331,7 @@ impl DebugManager {
             gdb,
             gdb_in,
             running,
+            skip_queries,
             reader,
         });
         Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
@@ -337,6 +344,7 @@ impl DebugManager {
         };
         if command.starts_with("-exec-") && !command.starts_with("-exec-interrupt") {
             session.running.store(true, Ordering::SeqCst);
+            session.skip_queries.store(false, Ordering::SeqCst);
         }
         write_mi(&session.gdb_in, command).await;
         let _ = out;
@@ -351,6 +359,7 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        session.skip_queries.store(true, Ordering::SeqCst);
         write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
         if session.backend == "jlink" {
             write_mi(&session.gdb_in, "-interpreter-exec console \"monitor halt\"").await;
@@ -501,6 +510,13 @@ fn non_empty(value: String, fallback: &str) -> String {
     if value.is_empty() { fallback.to_string() } else { value }
 }
 
+/// During reset/startup/to-main sequences an intermediate stop belongs to the
+/// queued command sequence; only a real breakpoint hit or program exit is
+/// actionable and safe to query.
+fn should_skip_intermediate_stop(skip_queries: bool, reason: &str) -> bool {
+    skip_queries && reason != "breakpoint-hit" && reason != "exited-normally" && reason != "exited"
+}
+
 /// probe-rs prints its GDB stub startup line once it is listening. Used instead
 /// of a TCP probe connection so the single real GDB client is not consumed.
 fn probe_rs_server_ready(log: &str, port: u16) -> bool {
@@ -592,6 +608,7 @@ async fn read_gdb_output(
     out: Out,
     gdb_in: Arc<AsyncMutex<ChildStdin>>,
     running: Arc<AtomicBool>,
+    skip_queries: Arc<AtomicBool>,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     let mut last_result: Option<MiRecord> = None;
@@ -607,6 +624,15 @@ async fn read_gdb_output(
                 if record.class == "stopped" {
                     running.store(false, Ordering::SeqCst);
                     let reason = record.fields["reason"].as_str().unwrap_or("stopped").to_string();
+                    let exited = reason == "exited-normally" || reason == "exited";
+                    // Startup reset/attach and Main-reset can emit an intermediate
+                    // stop before the queued continue runs. Do not query a thread
+                    // that is about to resume; a breakpoint-hit at main is final.
+                    let intermediate = should_skip_intermediate_stop(skip_queries.load(Ordering::SeqCst), &reason);
+                    if intermediate {
+                        continue;
+                    }
+                    skip_queries.store(false, Ordering::SeqCst);
                     let frame = &record.fields["frame"];
                     let stop = json!({
                         "reason": reason,
@@ -616,13 +642,16 @@ async fn read_gdb_output(
                         "line": frame["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
                         "threadId": record.fields["thread-id"].as_str().unwrap_or(""),
                     });
-                    let _ = out.send(notify_line("debug.state", json!({ "state": if reason == "exited-normally" || reason == "exited" { "exited" } else { "stopped" } })));
+                    let _ = out.send(notify_line("debug.state", json!({ "state": if exited { "exited" } else { "stopped" } })));
                     let _ = out.send(notify_line("debug.stopped", stop));
-                    for query in query_lines() {
-                        write_mi(&gdb_in, &query).await;
+                    if !exited {
+                        for query in query_lines() {
+                            write_mi(&gdb_in, &query).await;
+                        }
                     }
                 } else if record.class == "running" {
                     running.store(true, Ordering::SeqCst);
+                    skip_queries.store(false, Ordering::SeqCst);
                     let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
                 }
             }
@@ -937,6 +966,15 @@ mod tests {
     use super::*;
 
         #[test]
+    fn intermediate_startup_stops_are_not_queried() {
+        assert!(should_skip_intermediate_stop(true, "stopped"));
+        assert!(should_skip_intermediate_stop(true, "signal-received"));
+        assert!(!should_skip_intermediate_stop(true, "breakpoint-hit"));
+        assert!(!should_skip_intermediate_stop(true, "exited"));
+        assert!(!should_skip_intermediate_stop(false, "stopped"));
+    }
+
+    #[test]
     fn probe_rs_readiness_uses_server_log_without_tcp_probe() {
         assert!(probe_rs_server_ready(
             "Firing up GDB stub for Armv7em cores at [127.0.0.1:2331]",

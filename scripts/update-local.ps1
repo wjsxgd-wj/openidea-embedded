@@ -32,6 +32,19 @@ if ($Build) {
     } finally { Pop-Location }
     New-Item -ItemType Directory -Force $releaseDir | Out-Null
     Copy-Item (Join-Path $repo "target\release\openidea-embedded-agent.exe") $agentSrc -Force
+    # Keep the local release checksum list consistent with the newly staged agent.
+    $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
+    if (Test-Path $sumsPath) {
+        $newHash = (Get-FileHash $agentSrc -Algorithm SHA256).Hash.ToLower()
+        $lines = Get-Content $sumsPath -Encoding UTF8 | ForEach-Object {
+            if ($_ -match '^[0-9a-fA-F]{64}(\s+openidea-embedded-agent-windows-x86_64\.exe)$') {
+                "$newHash$($Matches[1])"
+            } else {
+                $_
+            }
+        }
+        $lines | Set-Content $sumsPath -Encoding ASCII
+    }
 
     Write-Host "== Building plugin =="
     Push-Location $pluginDir

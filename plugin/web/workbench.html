@@ -407,7 +407,7 @@
 
               <section class="cfg-group">
                 <div class="section">Probe / Toolchain</div>
-                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button></div>
+                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button></div>
                 <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:96px;overflow:auto;opacity:.85"></pre>
               </section>
             </div>
@@ -1430,6 +1430,7 @@
         if (d.root) rootText = d.root;
         renderConfig();
         updateOnboard();
+        $("btn-redetect").disabled = false;
         break;
       }
       case "elf":
@@ -1666,7 +1667,13 @@
     $("toolchain-out").textContent = toolchainOut;
     send("toolchain.detect");
   });
-  $("btn-redetect").addEventListener("click", () => send("project.redetect"));
+  $("btn-redetect").addEventListener("click", () => {
+    $("btn-redetect").disabled = true;
+    send("project.redetect");
+    setTimeout(() => { $("btn-redetect").disabled = false; }, 4000);
+  });
+  $("btn-perms").addEventListener("click", () => send("ui.openPermissions"));
+  $("btn-reload").addEventListener("click", () => window.location.reload());
 
   $("btn-configure").addEventListener("click", () => startJob("build.configure"));
   $("btn-menuconfig").addEventListener("click", () => startJob("build.menuconfig"));

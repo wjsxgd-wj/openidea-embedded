@@ -266,6 +266,8 @@ struct SessionState {
     /// (debug/serial/probe); replayed once `project.inspect` completes.
     queued_message: Option<Value>,
     inspect_pending: bool,
+    /// A user-requested "re-detect project" is waiting for project.inspect.
+    redetect_pending: bool,
     // ----- event-driven transport (loopback WebSocket relay) -----------------
     /// Loopback WebSocket URL announced by the Agent (`agent.transport`).
     ws_url: Option<String>,
@@ -913,6 +915,7 @@ impl SessionState {
             } else if let Some(message) = self.queued_message.take() {
                 self.resume_queued_message(&message);
             }
+            self.notify_redetected(&result);
             return;
         }
 
@@ -929,10 +932,35 @@ impl SessionState {
         if changed {
             self.save_config();
         }
-        post(&json!({ "type": "detected", "detected": result }));
+        post(&json!({ "type": "detected", "detected": result.clone() }));
         if let Err(error) = self.request_elf() {
             post_error("file.glob", &error);
         }
+        self.notify_redetected(&result);
+    }
+
+    fn notify_redetected(&mut self, result: &Value) {
+        if !self.redetect_pending {
+            return;
+        }
+        self.redetect_pending = false;
+        let presets = result["presets"].as_array().map(|a| a.len()).unwrap_or(0);
+        let sources = result["sourceFiles"].as_u64().unwrap_or(0);
+        let cmake = result["cmakeLists"].as_bool().unwrap_or(false);
+        host::log(
+            LogLevel::Info,
+            &format!("openidea-embedded: project re-detected presets={presets} sources={sources} cmakeLists={cmake}"),
+        );
+        post(&json!({
+            "type": "notice",
+            "message": if presets > 0 {
+                format!("Project re-detected: {presets} CMake preset(s), {sources} source file(s).")
+            } else if cmake {
+                format!("Project re-detected: CMakeLists.txt found, {sources} source file(s) (no CMakePresets.json).")
+            } else {
+                format!("Project re-detected: no CMake build found, {sources} source file(s). Use the new-project guide or configure manually.")
+            },
+        }));
     }
 
     fn on_job_exit(&mut self, params: &Value) {
@@ -1021,7 +1049,9 @@ impl SessionState {
         match op.as_str() {
             "init" => self.wb_init(),
             "project.redetect" => {
+                self.redetect_pending = true;
                 if let Err(error) = self.request_inspect() {
+                    self.redetect_pending = false;
                     post_error("project.redetect", &error);
                 }
             }
