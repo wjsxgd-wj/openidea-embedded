@@ -218,15 +218,13 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
 
 ### 4.1 Permissions (why each capability is needed)
 
-The plugin requests only **optional** capabilities and no external network access (only a loopback relay):
+The plugin requests only three optional capabilities and **no** `network:` capability:
 
 | Capability | Risk | Purpose |
 |---|---|---|
 | `project.read` | Low | Read the current project root and `CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `Kconfig`, etc. to auto-fill configuration; never writes project files |
 | `storage` | Low | Persist workbench configuration (preset, command templates, debug backend, serial port, quick commands) per project across reloads/restarts |
 | `process:openidea-embedded-agent` | **High** | Start the local Agent process built from the same open-source repository: project inspection, toolchain detection, user-configured build/flash commands, GDB server + GDB, serial ports. OpenIDEA's WASM sandbox has no serial-port, raw TCP or long-lived process-tree APIs, and its synchronous call model does not suit long sessions, so these operations live in the native Agent |
-| `events` | Low | Subscribe to `websocket-ready` so serial and debugger output from the local Agent arrives immediately. If denied, the plugin falls back to 250 ms stdout polling |
-| `net:127.0.0.1` | Medium | Connect only to the loopback WebSocket relay (`ws://127.0.0.1:<ephemeral port>/ws/<random token>`) started by the Agent for low-latency serial and debugger updates. No external host is contacted; if denied, the plugin falls back to 250 ms polling |
 
 If `process:openidea-embedded-agent` is denied, the UI still opens and configuration can be edited, but project inspection,
 build, flash, debug and serial are unavailable. External tools (`cmake`, `arm-none-eabi-gcc`, `arm-none-eabi-gdb`,

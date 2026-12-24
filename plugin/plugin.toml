@@ -14,14 +14,12 @@ activation = ["on-view:embedded.workbench"]
 
 [capabilities]
 required = []
-optional = ["project.read", "storage", "process:openidea-embedded-agent", "events", "net:127.0.0.1"]
+optional = ["project.read", "storage", "process:openidea-embedded-agent"]
 
 [capabilities.reasons]
 "project.read" = "Reads the open project's root and configuration files (CMakePresets.json, .openidea/settings.toml, mcu-tools.toml) to pre-fill the workbench configuration."
 "storage" = "Stores the workbench configuration (preset, commands, debug backend, serial port, layout) per project so it survives restarts."
 "process:openidea-embedded-agent" = "Starts the companion OpenIDEA Embedded Agent (openidea-embedded-agent, published with this plugin at https://github.com/wjsxgd-wj/openidea-embedded) to inspect the project, detect the ARM GCC / CMake / Ninja toolchain, run build/flash jobs, drive GDB debugging and talk to serial ports."
-"events" = "Subscribes to websocket-ready events so serial and debugger output from the local Agent is delivered immediately instead of every 250 ms. Without it the plugin falls back to polling."
-"net:127.0.0.1" = "Connects only to the loopback WebSocket relay (ws://127.0.0.1:<ephemeral port>) started by the OpenIDEA Embedded Agent for low-latency serial and debugger updates. No external host is contacted; without it the plugin falls back to polling."
 
 [[contributes.commands]]
 id = "embedded.agent.ping"

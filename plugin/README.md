@@ -62,15 +62,13 @@ with buttons to open the plugin's permission page and the Agent download page.
 
 ## Why these capabilities are needed
 
-The plugin requests only optional capabilities and no external network access (a loopback relay only):
+The plugin requests only three optional capabilities and **no** `network:` capability:
 
 | Capability | Risk | Why it is needed |
 |---|---|---|
 | `project.read` | Low | Reads the open project's root and configuration files (`CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `Kconfig`) to detect presets, build commands and debug settings. The plugin never writes project files. |
 | `storage` | Low | Persists the workbench configuration (preset, command templates, debug backend, serial port, quick commands) per project in the plugin's private storage so it survives reloads and restarts. |
 | `process:openidea-embedded-agent` | **High** | Starts the companion OpenIDEA Embedded Agent, a native helper built from the same open-source repository. The Agent inspects the project, detects the toolchain, runs the user-configured build/flash commands, launches the configured GDB server / GDB, and opens serial ports. OpenIDEA's WASM sandbox has no serial-port, raw TCP or long-lived process-tree APIs, so these operations must run in a native helper. |
-| `events` | Low | Subscribes to `websocket-ready` so serial and debugger output from the local Agent arrives immediately instead of every 250 ms. Without it the plugin falls back to polling. |
-| `net:127.0.0.1` | Medium | Connects only to the loopback WebSocket relay (`ws://127.0.0.1:<ephemeral port>/ws/<random token>`) started by the Agent for low-latency serial and debugger updates. No external host is contacted; without it the plugin falls back to polling. |
 
 If `process:openidea-embedded-agent` is denied, the UI still opens and configuration
 can be edited, but project inspection, builds, flashing, debugging and serial are

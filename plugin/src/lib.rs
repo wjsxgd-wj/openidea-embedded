@@ -21,6 +21,11 @@ const AGENT_HELP: &str = "Download the companion OpenIDEA Embedded Agent from ht
 const WORKBENCH_VIEW: &str = "embedded.workbench";
 /// `host::schedule` rejects delays below 250 ms, so the Agent poll timer uses
 /// exactly that; an invalid delay would silently leave us without timers.
+/// The host background-WebSocket relay is currently disabled: in 0.1.62 its
+/// `websocket-ready` delivery could stop after connecting, which left jobs and
+/// debug events stuck while stdout was ignored. Page-driven `serial.tick`
+/// polling on stdout is fast for serial and the 250 ms timer handles jobs/debug.
+const WS_RELAY_ENABLED: bool = false;
 const POLL_MS: u32 = 250;
 /// While the event-driven WebSocket relay is connected there is no 250 ms poll;
 /// this slow watchdog only notices an Agent process that died without closing
@@ -355,6 +360,9 @@ impl SessionState {
     /// `events` and `net:127.0.0.1` are granted. On any failure the session
     /// keeps working through the stdout poll fallback.
     fn ensure_websocket(&mut self, ctx: &Invocation) {
+        if !WS_RELAY_ENABLED {
+            return;
+        }
         if self.ws_active() || self.ws_failed {
             return;
         }

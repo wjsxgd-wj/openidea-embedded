@@ -91,8 +91,8 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 本次 v0.1.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（233,210 字节，已签名 by `wjsxgd`）
-- SHA-256：`e3816badd18e55cd234c5c16dfe25b3e214d9d204f813b979d1bb693a02aa2d9`
+- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（230,872 字节，已签名 by `wjsxgd`）
+- SHA-256：`79c764597f3157acd0bbbbb7e343989251902d80b5561b035397a14cedacf53d`
 - `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,097,514 字节）
 - Windows Agent SHA-256：`560bef0d0d76c2efce5479315f1c2324b96483c900b3dee58aee8e447d409f5a`
 - `release-out/openidea-embedded-agent-linux-x86_64`（3,059,544 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
