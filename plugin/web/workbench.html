@@ -43,7 +43,7 @@
   .dbg-btn { padding: 3px 7px; }
   /* Keep the toolbar quiet until debugging is actually active; only Debug is always shown. */
   #topbar .dbg-btn:not(#btn-debug) { display: none; }
-  body.debug-open #topbar .dbg-btn { display: inline-flex; }
+  body.debug-open #topbar .dbg-btn:not(#btn-debug) { display: inline-flex; }
   body:not(.debug-open) #topbar .vsep.group { display: none; }
   details.cfg-group > summary { cursor: pointer; margin-bottom: 0; }
   details.cfg-group[open] > summary { margin-bottom: 6px; }
