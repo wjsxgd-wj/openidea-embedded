@@ -61,20 +61,36 @@ fn post_error(op: &str, message: &str) {
 // One-shot Agent calls (ping / toolchain detection)
 // ---------------------------------------------------------------------------
 
-/// Extracts the JSON-RPC `result` from the Agent's stdout (one response per line).
+/// Extracts the JSON-RPC `result` from the Agent's stdout. The Agent may emit
+/// notifications first (for example the `agent.transport` WebSocket relay
+/// announcement), so skip lines without an `id` and use the response line.
 fn parse_agent_stdout(stdout: &str) -> Result<Value, String> {
-    let line = stdout
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .ok_or_else(|| "Agent produced no output".to_string())?;
-    let response: Value =
-        serde_json::from_str(line).map_err(|error| format!("Agent returned invalid JSON: {error}"))?;
-    if let Some(error) = response.get("error") {
-        let message = error.get("message").and_then(Value::as_str).unwrap_or("unknown error");
-        return Err(format!("Agent error: {message}"));
+    let mut saw_line = false;
+    let mut invalid: Option<String> = None;
+    for line in stdout.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        saw_line = true;
+        let response: Value = match serde_json::from_str(line) {
+            Ok(value) => value,
+            Err(error) => {
+                if invalid.is_none() {
+                    invalid = Some(format!("Agent returned invalid JSON: {error}"));
+                }
+                continue;
+            }
+        };
+        if response.get("id").is_none() && response.get("method").is_some() {
+            continue;
+        }
+        if let Some(error) = response.get("error") {
+            let message = error.get("message").and_then(Value::as_str).unwrap_or("unknown error");
+            return Err(format!("Agent error: {message}"));
+        }
+        return Ok(response.get("result").cloned().unwrap_or(Value::Null));
     }
-    Ok(response.get("result").cloned().unwrap_or(Value::Null))
+    if !saw_line {
+        return Err("Agent produced no output".to_string());
+    }
+    Err(invalid.unwrap_or_else(|| "Agent produced no response".to_string()))
 }
 
 /// Sends one JSON-RPC request to the Agent, closes its stdin so it exits, and
@@ -1567,6 +1583,17 @@ mod tests {
     fn rejects_empty_or_invalid_output() {
         assert!(parse_agent_stdout("  \n").unwrap_err().contains("no output"));
         assert!(parse_agent_stdout("not json").unwrap_err().contains("invalid JSON"));
+    }
+
+    #[test]
+    fn skips_notifications_before_the_response() {
+        let output = format!(
+            "{}\n{}",
+            r#"{"jsonrpc":"2.0","method":"agent.transport","params":{"websocket":"ws://127.0.0.1:1234/ws/t"}}"#,
+            PING_REPLY
+        );
+        let value = parse_agent_stdout(&output).unwrap();
+        assert_eq!(value["protocolVersion"], "1.0");
     }
 
     #[test]
