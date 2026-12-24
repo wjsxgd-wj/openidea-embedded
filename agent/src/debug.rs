@@ -343,6 +343,24 @@ impl DebugManager {
         Ok(json!({ "sent": true }))
     }
 
+    /// Resets and halts the target, then runs with a temporary breakpoint at
+    /// `main`. Unlike GDB `jump main`, this restores a consistent CPU/stack
+    /// state (important for RTOS projects) and stops at the real entry point.
+    /// Call while the target is halted/stopped.
+    pub async fn to_main(&mut self, _out: &Out) -> Result<Value, (i32, String)> {
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
+        if session.backend == "jlink" {
+            write_mi(&session.gdb_in, "-interpreter-exec console \"monitor halt\"").await;
+        }
+        session.running.store(true, Ordering::SeqCst);
+        write_mi(&session.gdb_in, &format!("{TOKEN_TBREAK}-break-insert -t main")).await;
+        write_mi(&session.gdb_in, "-exec-continue").await;
+        Ok(json!({ "requested": true, "action": "reset-to-main" }))
+    }
+
     /// Interrupts a running target. MI's `-exec-interrupt` is the primary path;
     /// if no stop arrives, fall back to Ctrl-C on GDB stdin (the classic GDB
     /// interrupt) and, for J-Link, a final `monitor halt`. The reader task owns

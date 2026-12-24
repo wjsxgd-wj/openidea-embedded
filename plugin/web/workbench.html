@@ -228,6 +228,7 @@
   <button id="btn-debug-into" class="dbg-btn" title="Step Into" disabled><svg class="ico"><use href="#i-stepinto"/></svg>Step Into</button>
   <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled><svg class="ico"><use href="#i-stepout"/></svg>Step Out</button>
   <button id="btn-debug-reset" class="dbg-btn" title="Reset and halt" disabled><svg class="ico"><use href="#i-reset"/></svg>Reset</button>
+  <button id="btn-debug-main" class="dbg-btn" title="Reset, run and stop at main" disabled><svg class="ico"><use href="#i-reset"/></svg>Main</button>
   <button id="btn-debug-stop" class="danger dbg-btn" title="Stop debugging" disabled><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
   <span class="vsep group" aria-hidden="true"></span>
   <span class="spacer"></span>
@@ -807,6 +808,7 @@
     for (const id of ["btn-debug-over", "btn-debug-into", "btn-debug-out"]) $(id).disabled = !stopped;
     $("btn-debug-halt").disabled = state !== "running";
     $("btn-debug-reset").disabled = !active;
+    $("btn-debug-main").disabled = !stopped;
     $("btn-debug-stop").disabled = !active;
     renderBreakpoints();
     renderStack();
@@ -1702,6 +1704,7 @@
   $("btn-debug-into").addEventListener("click", () => send("debug.step_into"));
   $("btn-debug-out").addEventListener("click", () => send("debug.step_out"));
   $("btn-debug-reset").addEventListener("click", () => send("debug.reset"));
+  $("btn-debug-main").addEventListener("click", () => send("debug.to_main"));
   $("btn-debug-stop").addEventListener("click", () => send("debug.stop"));
   $("btn-dbg-refresh").addEventListener("click", () => send("debug.refresh"));
   function addBreakpointFromInput() {

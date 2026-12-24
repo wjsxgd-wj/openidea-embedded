@@ -301,6 +301,7 @@ async fn handle_debug(
         "debug.step_into" => debug.simple("-exec-step", out).await,
         "debug.step_out" => debug.simple("-exec-finish", out).await,
         "debug.reset" => debug.reset(out).await,
+        "debug.to_main" => debug.to_main(out).await,
         "debug.refresh" | "debug.break_list" => debug.queries(out).await,
         "debug.break_insert" => debug.insert_breakpoint(&request.params, out).await,
         "debug.break_delete" => debug.delete_breakpoint(&request.params, out).await,

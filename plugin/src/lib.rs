@@ -996,6 +996,7 @@ impl SessionState {
                 | "debug.step_into"
                 | "debug.step_out"
                 | "debug.reset"
+                | "debug.to_main"
                 | "debug.break_add"
                 | "debug.break_remove"
                 | "probe.refresh"
@@ -1107,6 +1108,7 @@ impl SessionState {
             "debug.step_into" => self.debug_command("debug.step_into", json!({}), "debug.step_into"),
             "debug.step_out" => self.debug_command("debug.step_out", json!({}), "debug.step_out"),
             "debug.reset" => self.debug_command("debug.reset", json!({}), "debug.reset"),
+            "debug.to_main" => self.debug_command("debug.to_main", json!({}), "debug.to_main"),
             "debug.stop" => self.debug_command("debug.stop", json!({}), "debug.stop"),
             "debug.refresh" => self.debug_command("debug.refresh", json!({}), "debug.refresh"),
             "debug.break_list" => self.debug_command("debug.break_list", json!({}), "debug.break_list"),
@@ -1386,6 +1388,7 @@ impl SessionState {
             "debug.step_into" => self.debug_command("debug.step_into", json!({}), "debug.step_into"),
             "debug.step_out" => self.debug_command("debug.step_out", json!({}), "debug.step_out"),
             "debug.reset" => self.debug_command("debug.reset", json!({}), "debug.reset"),
+            "debug.to_main" => self.debug_command("debug.to_main", json!({}), "debug.to_main"),
             "debug.break_add" => {
                 let location =
                     message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();

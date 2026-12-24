@@ -159,3 +159,11 @@
 - 修复：probe-rs 后端只根据 Server 日志（`GDB stub` / `Firing up` / 地址）判断就绪，不主动连接监听端口；J-Link 保持原 TCP 探测。
 - 自动：新增 `probe_rs_readiness_uses_server_log_without_tcp_probe` 测试。
 - 硬件：待用户更新 Agent 后复测 probe-rs 启动/Halt/断点。
+
+
+## Main 重新定位（调试便利性）
+
+- 新增调试动作 `debug.to_main` 与工具栏 `Main` 按钮（仅调试暂停时可点）。
+- 语义：复位并暂停目标 → 临时断点 `main` → 继续，停在 main 入口；不采用直接 `jump main`，避免保留当前栈/RTOS 状态导致异常。
+- J-Link 使用 `monitor reset` + `monitor halt`；probe-rs 使用现有 reset-halt 路径。
+- 自动：Agent/插件单元测试与 verify 通过；硬件：待用户更新后验证两个后端的 Main 按钮。
