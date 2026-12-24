@@ -85,6 +85,7 @@
 - 设置 `debug_load=true` 时先 `load` 再调试；`debug_reset_halt=false` 时只挂接不复位。
 - 状态条显示 `debug: stopped at main.c:42 (func)` 之类的状态；暂停时自动切到 Debug 标签页；停止事件带有源码位置时会在 IDE 编辑器中打开对应文件并定位到该行（Debug 标签页本身只显示调用栈/变量/寄存器，不内嵌代码视图）。
 - 端口 `0`（auto）会先试后端默认端口，不可用时自动选第一个可绑定的回环端口，避免 Windows/Hyper-V/WSL 保留端口段（例如 1337 被占用导致 `os error 10013`）。
+- 开启 `load` 时，Agent 在下载完成后会再次 `monitor reset halt`，确保运行到 `main` 前 SP/PC/VTOR 来自新固件。若工程使用 J-Link / `probe-rs download` 在插件外烧录（且 probe-rs 芯片 YAML 的烧录算法未验证），请关闭 **加载 ELF 后调试（load）**，先外部烧录再附加调试，对齐 OpenIDEA 原生 `debug: fastest (no flash)` 流程。
 
 ### 1.5 串口终端
 

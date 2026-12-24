@@ -88,6 +88,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 - `debug_load=true` loads the ELF first; `debug_reset_halt=false` attaches without resetting.
 - The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop, and when a stop has a source position the matching file is opened in the IDE editor at that line (the Debug tab itself shows stack/variables/registers, not an embedded code viewer).
 - Port `0` (auto) tries the backend default and falls back to the first bindable loopback port; this avoids Windows/Hyper-V/WSL reserved port ranges (e.g. 1337 blocked with `os error 10013`).
+- When `load` is enabled, the Agent issues `monitor reset halt` again after flashing so SP/PC/VTOR come from the new image before running to `main`. If the project flashes with J-Link / `probe-rs download` outside the plugin (and its probe-rs flash YAML is not validated), disable **load** and use the external flash flow first, like OpenIDEA's native `debug: fastest (no flash)` configuration.
 
 ### 1.5 Serial terminal
 
