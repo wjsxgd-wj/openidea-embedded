@@ -466,6 +466,9 @@
   let serialConnecting = false;
   let serialPausedRender = false;
   let serialTickTimer = null;
+  let serialTickLast = 0;
+  let serialFastUntil = 0;
+  let serialConnectTimer = null;
   let serialRenderQueued = false;
   let lastThemeCheck = 0;
 
@@ -1014,15 +1017,21 @@
     $("serial-ending").value = ({ "\r\n": "CRLF", "\n": "LF", "\r": "CRLF", "": "NONE" })[cfg.serial_line_ending] || "CRLF";
   }
 
+  function markSerialFast(ms = 700) {
+    serialFastUntil = Math.max(serialFastUntil, performance.now() + ms);
+  }
+
   function startSerialTick() {
     if (serialTickTimer != null) return;
-    let last = 0;
     const step = (ts) => {
       serialTickTimer = null;
       if (!serialConnected && !serialConnecting) return;
       const now = ts || performance.now();
-      if (now - last >= 20) {
-        last = now;
+      // Burst at ~25 ms right after a send/receive; idle at ~100 ms so the view
+      // event channel stays quiet and clicks/buttons respond immediately.
+      const interval = now < serialFastUntil ? 25 : 100;
+      if (now - serialTickLast >= interval) {
+        serialTickLast = now;
         send("serial.tick");
       }
       serialTickTimer = requestAnimationFrame(step);
@@ -1040,8 +1049,9 @@
   function setSerialConnected(connected, label) {
     serialConnected = connected;
     serialConnecting = false;
+    if (serialConnectTimer != null) { clearTimeout(serialConnectTimer); serialConnectTimer = null; }
     $("btn-serial-connect").disabled = false;
-    if (connected) startSerialTick(); else stopSerialTick();
+    if (connected) { markSerialFast(1500); startSerialTick(); } else stopSerialTick();
     $("btn-serial-connect").textContent = connected ? "断开" : "连接";
     $("btn-serial-connect").className = connected ? "danger" : "primary";
     $("serial-status").textContent = label || (connected ? "已连接" : "未连接");
@@ -1226,7 +1236,9 @@
   function runQuick(q) {
     if (!serialConnected) { toast("先连接串口", true); return; }
     if (!q.text) return;
+    markSerialFast(900);
     send("serial.send", { text: q.text, ending: q.ending || "CRLF" });
+    send("serial.tick");
     pushSerialLine("→ " + q.text, new Date(), true);
     renderSerial();
   }
@@ -1260,7 +1272,9 @@
     const input = $("serial-send-input");
     const text = input.value;
     if (!text) return;
+    markSerialFast(900);
     send("serial.send", { text });
+    send("serial.tick");
     for (const line of text.split(/\r?\n/)) pushSerialLine("→ " + line, new Date(), true);
     input.value = "";
     renderSerial();
@@ -1387,6 +1401,7 @@
         }
         break;
       case "serial":
+        markSerialFast(500);
         feedSerialText(msg.text || "");
         break;
       case "serialLog":
@@ -1613,8 +1628,19 @@
     $("btn-serial-connect").disabled = true;
     $("serial-status").textContent = "连接中…";
     $("serial-status").className = "status muted";
+    markSerialFast(1500);
     startSerialTick();
     send("serial.connect", { port, baud });
+    if (serialConnectTimer != null) clearTimeout(serialConnectTimer);
+    serialConnectTimer = setTimeout(() => {
+      serialConnectTimer = null;
+      if (!serialConnecting) return;
+      serialConnecting = false;
+      $("btn-serial-connect").disabled = false;
+      $("serial-status").textContent = "连接超时";
+      $("serial-status").className = "status error";
+      stopSerialTick();
+    }, 6000);
   });
   $("serial-pause").addEventListener("change", () => {
     serialPausedRender = $("serial-pause").checked;

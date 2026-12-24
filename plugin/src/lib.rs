@@ -512,6 +512,13 @@ impl SessionState {
     // ----- polling the Agent child --------------------------------------------
 
     fn poll_agent(&mut self) {
+        self.poll_agent_impl(true);
+    }
+
+    /// `arm` is false for page-driven `serial.tick` calls: they poll directly at
+    /// ~20-80 ms, so re-arming the 250 ms host timer on every tick would only add
+    /// host scheduling churn that delayed button clicks.
+    fn poll_agent_impl(&mut self, arm: bool) {
         let mut lines: Vec<String> = Vec::new();
         let mut ended: Option<String> = None;
         // While the WebSocket relay is active, stdout carries a duplicate of
@@ -563,7 +570,9 @@ impl SessionState {
             post(&json!({ "type": "agent", "running": false, "message": reason }));
             post(&json!({ "type": "debugState", "state": "exited" }));
         }
-        self.arm_poll();
+        if arm {
+            self.arm_poll();
+        }
     }
 
     fn handle_agent_line(&mut self, line: &str) {
@@ -1006,7 +1015,7 @@ impl SessionState {
                     if self.ws_active() {
                         self.drain_websocket();
                     } else {
-                        self.poll_agent();
+                        self.poll_agent_impl(false);
                     }
                 }
             }
