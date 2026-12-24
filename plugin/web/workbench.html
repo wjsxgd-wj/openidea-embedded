@@ -1476,7 +1476,13 @@
         break;
       case "activateTab":
         if (typeof msg.tab === "string") activateTab(msg.tab);
-        else if (msg.tab === "config") activateTab("config");
+        break;
+      case "loading":
+        if (msg.active) {
+          setJobStatus(msg.message || "正在加载工程配置…", "muted");
+        } else if (String(($("job-status") || {}).textContent || "").includes("加载")) {
+          setJobStatus("ready", "muted");
+        }
         break;
       case "agent":
         if (msg.running === false) {

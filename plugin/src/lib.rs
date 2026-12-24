@@ -247,6 +247,10 @@ struct SessionState {
     output_pending: String,
     /// A build/flash command clicked before the configuration finished loading.
     queued_job: Option<String>,
+    /// Any other workbench action clicked before the configuration finished loading
+    /// (debug/serial/probe); replayed once `project.inspect` completes.
+    queued_message: Option<Value>,
+    inspect_pending: bool,
     // ----- event-driven transport (loopback WebSocket relay) -----------------
     /// Loopback WebSocket URL announced by the Agent (`agent.transport`).
     ws_url: Option<String>,
@@ -486,7 +490,22 @@ impl SessionState {
     // ----- requests to the Agent ---------------------------------------------
 
     fn request_inspect(&mut self) -> Result<(), String> {
-        self.agent_request("project.inspect", json!({}), Pending::Inspect)
+        if self.inspect_pending {
+            return Ok(());
+        }
+        self.inspect_pending = true;
+        match self.agent_request("project.inspect", json!({}), Pending::Inspect) {
+            Ok(()) => {
+                if !self.config_loaded {
+                    post(&json!({ "type": "loading", "active": true, "message": "正在加载工程配置…" }));
+                }
+                Ok(())
+            }
+            Err(error) => {
+                self.inspect_pending = false;
+                Err(error)
+            }
+        }
     }
 
     fn request_elf(&mut self) -> Result<(), String> {
@@ -713,7 +732,10 @@ impl SessionState {
         }
         let result = value.get("result").cloned().unwrap_or(Value::Null);
         match pending {
-            Pending::Inspect => self.on_inspect(result),
+            Pending::Inspect => {
+                self.inspect_pending = false;
+                self.on_inspect(result);
+            }
             Pending::ProbeList => {
                 self.probe = Some(result.clone());
                 post(&json!({ "type": "probe", "probe": result }));
@@ -777,7 +799,11 @@ impl SessionState {
 
     fn on_agent_failure(&mut self, pending: Pending, message: &str) {
         match pending {
-            Pending::Inspect => post_error("project.inspect", message),
+            Pending::Inspect => {
+                self.inspect_pending = false;
+                post(&json!({ "type": "loading", "active": false }));
+                post_error("project.inspect", message);
+            }
             Pending::ProbeList => post(&json!({
                 "type": "probe",
                 "probe": { "available": false, "raw": "", "error": message },
@@ -842,8 +868,11 @@ impl SessionState {
             if let Err(error) = self.request_serial_list() {
                 post_error("serial.refresh", &error);
             }
+            post(&json!({ "type": "loading", "active": false }));
             if let Some(kind) = self.queued_job.take() {
                 self.start_job(&kind);
+            } else if let Some(message) = self.queued_message.take() {
+                self.resume_queued_message(&message);
             }
             return;
         }
@@ -925,6 +954,12 @@ impl SessionState {
                 | "debug.step_into"
                 | "debug.step_out"
                 | "debug.reset"
+                | "debug.break_add"
+                | "debug.break_remove"
+                | "probe.refresh"
+                | "serial.refresh"
+                | "serial.connect"
+                | "serial.send"
         );
         if !self.config_loaded && op != "init" {
             if let Err(error) = self.request_inspect() {
@@ -934,9 +969,8 @@ impl SessionState {
             if needs_config {
                 if let Some(kind) = op.strip_prefix("build.") {
                     self.queued_job = Some(kind.to_owned());
-                    post(&json!({ "type": "notice", "message": "正在加载工程配置，稍后自动开始…" }));
                 } else {
-                    post(&json!({ "type": "notice", "message": "正在加载工程配置，请稍候再试…" }));
+                    self.queued_message = Some(message);
                 }
                 return;
             }
@@ -1290,6 +1324,48 @@ impl SessionState {
     fn debug_command(&mut self, method: &str, params: Value, label: &str) {
         if let Err(error) = self.agent_request(method, params, Pending::DebugCommand) {
             post_error(label, &error);
+        }
+    }
+
+    /// Replays a workbench action that was clicked while the fresh plugin instance
+    /// was still loading its project configuration after a reload.
+    fn resume_queued_message(&mut self, message: &Value) {
+        let op = message.get("op").and_then(Value::as_str).unwrap_or("");
+        post(&json!({ "type": "notice", "message": "工程配置已加载，继续执行刚才的操作…" }));
+        match op {
+            "debug.start" => self.start_debug(),
+            "debug.continue" => self.debug_command("debug.continue", json!({}), "debug.continue"),
+            "debug.halt" => self.debug_command("debug.halt", json!({}), "debug.halt"),
+            "debug.step_over" => self.debug_command("debug.step_over", json!({}), "debug.step_over"),
+            "debug.step_into" => self.debug_command("debug.step_into", json!({}), "debug.step_into"),
+            "debug.step_out" => self.debug_command("debug.step_out", json!({}), "debug.step_out"),
+            "debug.reset" => self.debug_command("debug.reset", json!({}), "debug.reset"),
+            "debug.break_add" => {
+                let location =
+                    message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if !location.is_empty() {
+                    self.debug_command("debug.break_insert", json!({ "location": location }), "debug.break_add");
+                }
+            }
+            "debug.break_remove" => {
+                let number = message.get("number").cloned().unwrap_or(Value::Null);
+                if !number.is_null() {
+                    self.debug_command("debug.break_delete", json!({ "number": number }), "debug.break_remove");
+                }
+            }
+            "probe.refresh" => {
+                if let Err(error) = self.request_probe() {
+                    post_error("probe.refresh", &error);
+                }
+            }
+            "serial.refresh" => {
+                if let Err(error) = self.request_serial_list() {
+                    post_error("serial.refresh", &error);
+                }
+            }
+            "serial.connect" => self.op_serial_connect(message),
+            "serial.send" => self.op_serial_send(message),
+            _ => {}
         }
     }
 
