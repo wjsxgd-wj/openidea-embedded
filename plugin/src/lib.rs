@@ -931,6 +931,19 @@ impl SessionState {
             "serial.clearOutput" => {
                 let _ = host::output_clear(OUTPUT_CHANNEL);
             }
+            // High-frequency drain driven by the page while the serial port is
+            // open. The host's event pump flushes websocket-ready/timer events
+            // only every ~250 ms, which made serial replies look 0.5-1 s late;
+            // view events run immediately, so the page ticks this at ~25 ms.
+            "serial.tick" => {
+                if self.serial_session.is_some() {
+                    if self.ws_active() {
+                        self.drain_websocket();
+                    } else {
+                        self.poll_agent();
+                    }
+                }
+            }
             // ----- debugger ---------------------------------------------------
             "debug.start" => self.start_debug(),
             "debug.continue" => self.debug_command("debug.continue", json!({}), "debug.continue"),

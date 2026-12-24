@@ -464,6 +464,7 @@
   let pendingEl = null;
   let serialConnected = false;
   let serialPausedRender = false;
+  let serialTickTimer = null;
   let serialRenderQueued = false;
   let lastThemeCheck = 0;
 
@@ -1012,8 +1013,27 @@
     $("serial-ending").value = ({ "\r\n": "CRLF", "\n": "LF", "\r": "CRLF", "": "NONE" })[cfg.serial_line_ending] || "CRLF";
   }
 
+  function startSerialTick() {
+    if (serialTickTimer != null) return;
+    const tick = () => {
+      serialTickTimer = null;
+      if (!serialConnected) return;
+      send("serial.tick");
+      serialTickTimer = setTimeout(tick, 25);
+    };
+    serialTickTimer = setTimeout(tick, 25);
+  }
+
+  function stopSerialTick() {
+    if (serialTickTimer != null) {
+      clearTimeout(serialTickTimer);
+      serialTickTimer = null;
+    }
+  }
+
   function setSerialConnected(connected, label) {
     serialConnected = connected;
+    if (connected) startSerialTick(); else stopSerialTick();
     $("btn-serial-connect").textContent = connected ? "断开" : "连接";
     $("btn-serial-connect").className = connected ? "danger" : "primary";
     $("serial-status").textContent = label || (connected ? "已连接" : "未连接");
