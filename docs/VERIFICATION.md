@@ -150,3 +150,12 @@
 | S03 延迟诊断 | 已实现 | 插件记录 Agent RX 时间戳与当前时间差，>300ms 记录 `serial RX drain lag`；不再把“命令损坏无回复后的下一条数据”误判为真实响应延迟 |
 | D09 调试进程清理 | 已实现，待验证 | 监听 GDB Server 提前退出，发送 `-gdb-exit` 并上报 exited，避免遗留 `arm-none-eabi-gdb`；Stop 等待 GDB/Server 退出 |
 | R03 Flash 排障提示 | 已实现 | 检测到 `Could not connect to the target device` / `Failed to attach to CPU` 时提示检查软电源/VTref/SWD/复位/降速；Flash 命令仍来自工程配置，不修改测试工程 |
+
+
+## probe-rs 就绪探测修复（真实反馈）
+
+- 现象：probe-rs `debug.start ok` 后约 0.25s，Server 输出 `Firing up GDB stub ... failed to fill whole buffer` 且 exit code 0。
+- 根因：Agent 用 TCP connect-and-drop 探测端口，probe-rs gdb 把首个连接当作真实 GDB 客户端，立即 EOF 后退出。
+- 修复：probe-rs 后端只根据 Server 日志（`GDB stub` / `Firing up` / 地址）判断就绪，不主动连接监听端口；J-Link 保持原 TCP 探测。
+- 自动：新增 `probe_rs_readiness_uses_server_log_without_tcp_probe` 测试。
+- 硬件：待用户更新 Agent 后复测 probe-rs 启动/Halt/断点。

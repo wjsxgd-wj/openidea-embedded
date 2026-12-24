@@ -178,14 +178,25 @@ impl DebugManager {
                 let _ = out.send(notify_line("debug.error", json!({ "msg": message })));
                 return Err((-32000, format!("debug: GDB server exited early: {status}. {message}")));
             }
-            if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+            if backend == "probe-rs" {
+                // probe-rs `gdb` treats the first accepted TCP connection as the
+                // real GDB client. A probe-connect-and-drop makes it read EOF
+                // ("failed to fill whole buffer") and exit. Detect readiness from
+                // its startup log instead; never touch the listening socket.
+                let log = server_log.lock().map(|g| g.clone()).unwrap_or_default();
+                if probe_rs_server_ready(&log, port) {
+                    ready = true;
+                    break;
+                }
+            } else if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+                // JLinkGDBServerCL accepts another connection after a probe.
                 ready = true;
                 break;
             }
             if Instant::now() >= deadline {
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(150)).await;
+            tokio::time::sleep(Duration::from_millis(120)).await;
         }
         if !ready {
             let log = tail_of(&server_log);
@@ -470,6 +481,15 @@ fn param_str(params: &Value, key: &str) -> String {
 
 fn non_empty(value: String, fallback: &str) -> String {
     if value.is_empty() { fallback.to_string() } else { value }
+}
+
+/// probe-rs prints its GDB stub startup line once it is listening. Used instead
+/// of a TCP probe connection so the single real GDB client is not consumed.
+fn probe_rs_server_ready(log: &str, port: u16) -> bool {
+    log.contains("GDB stub")
+        || log.contains("Firing up")
+        || log.contains(&format!("127.0.0.1:{port}"))
+        || log.contains(&format!("localhost:{port}"))
 }
 
 /// True when the Agent can bind the loopback port. On Windows this also rejects
@@ -897,6 +917,15 @@ fn parse_mi_string(c: &[char], i: &mut usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+        #[test]
+    fn probe_rs_readiness_uses_server_log_without_tcp_probe() {
+        assert!(probe_rs_server_ready(
+            "Firing up GDB stub for Armv7em cores at [127.0.0.1:2331]",
+            2331
+        ));
+        assert!(!probe_rs_server_ready("waiting for probe", 2331));
+    }
 
     #[test]
     fn parses_a_stopped_record_with_frame() {
