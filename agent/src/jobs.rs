@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -22,6 +23,33 @@ struct JobEntry {
     #[allow(dead_code)]
     label: String,
     handle: JoinHandle<()>,
+    pid: Arc<AtomicU32>,
+}
+
+/// Terminates the whole process tree rooted at `pid` (e.g. cmake -> ninja ->
+/// python/menuconfig) so Cancel also closes tools that spawned children.
+fn kill_process_tree(pid: u32) {
+    if pid == 0 {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 /// Long-running child processes (cmake, ninja, flash tools) started by the Agent.
@@ -62,17 +90,19 @@ impl JobManager {
         let jobs = self.jobs.clone();
         let job_out = out.clone();
         let program = program.to_owned();
+        let pid = Arc::new(AtomicU32::new(0));
+        let job_pid = pid.clone();
         let handle = tokio::spawn(async move {
             if go_rx.await.is_err() {
                 return;
             }
-            run_job(job_id, program, args, job_out).await;
+            run_job(job_id, program, args, job_out, job_pid).await;
             jobs.lock().unwrap().remove(&job_id);
         });
 
         let response = json!({ "jsonrpc": "2.0", "id": request_id, "result": { "jobId": job_id } }).to_string();
         let _ = out.send(response);
-        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle });
+        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle, pid });
         let _ = go_tx.send(());
         Ok(())
     }
@@ -85,7 +115,9 @@ impl JobManager {
         let entry = self.jobs.lock().unwrap().remove(&job_id);
         match entry {
             Some(entry) => {
-                // Aborting the task drops its `Child`; kill_on_drop ends the process tree.
+                // Kill the whole tree (cmake -> ninja -> compiler/menuconfig),
+                // then abort the watcher task so kill_on_drop cleans the direct child.
+                kill_process_tree(entry.pid.load(Ordering::SeqCst));
                 entry.handle.abort();
                 let _ = out.send(notify_line(
                     "job.exit",
@@ -100,12 +132,13 @@ impl JobManager {
     pub fn cancel_all(&self) {
         let entries: Vec<JobEntry> = self.jobs.lock().unwrap().drain().map(|(_, entry)| entry).collect();
         for entry in entries {
+            kill_process_tree(entry.pid.load(Ordering::SeqCst));
             entry.handle.abort();
         }
     }
 }
 
-async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out) {
+async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid: Arc<AtomicU32>) {
     let mut cmd = Command::new(&program);
     let (path_key, path_value) = crate::toolpath::path_env();
     cmd.args(&args)
@@ -135,6 +168,9 @@ async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out) {
             return;
         }
     };
+    if let Some(child_pid) = child.id() {
+        pid.store(child_pid, Ordering::SeqCst);
+    }
 
     let (chunk_tx, mut chunk_rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
     if let Some(stdout) = child.stdout.take() {
