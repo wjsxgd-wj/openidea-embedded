@@ -1,0 +1,175 @@
+# Automated verification for OpenIDEA Embedded before handing a build over.
+# Checks: unit tests, wasm build, manifest/package files, page script syntax/ids,
+# Agent JSON-RPC smoke test, release SHA256SUMS consistency, and (when available
+# through WSL) openidea-plugin check on the signed package.
+#
+# Usage: pwsh -File scripts\verify.ps1
+param(
+    [switch]$SkipAgentSmoke,
+    [switch]$SkipWslCheck
+)
+
+$ErrorActionPreference = "Stop"
+$repo = Split-Path -Parent $PSScriptRoot
+$pluginDir = Join-Path $repo "plugin"
+$releaseDir = Join-Path $repo "release-out"
+$failures = New-Object System.Collections.Generic.List[string]
+$results = New-Object System.Collections.Generic.List[string]
+
+function Check($name, [scriptblock]$body) {
+    Write-Host ""
+    Write-Host "== $name =="
+    try {
+        & $body
+        if ($LASTEXITCODE -ne $null -and $LASTEXITCODE -ne 0) {
+            throw "command exited with $LASTEXITCODE"
+        }
+        $results.Add("PASS  $name")
+    } catch {
+        Write-Host "FAIL: $($_.Exception.Message)"
+        $failures.Add("$name : $($_.Exception.Message)")
+    }
+}
+
+Check "Agent + protocol unit tests" {
+    Push-Location $repo
+    try { cargo test --workspace } finally { Pop-Location }
+}
+
+Check "Plugin unit tests" {
+    Push-Location $pluginDir
+    try { cargo test --release } finally { Pop-Location }
+}
+
+Check "Plugin wasm build" {
+    Push-Location $pluginDir
+    try {
+        cargo build --release --target wasm32-wasip2
+        New-Item -ItemType Directory -Force (Join-Path $pluginDir "dist") | Out-Null
+        Copy-Item "target\wasm32-wasip2\release\openidea_embedded_plugin.wasm" "dist\plugin.wasm" -Force
+    } finally { Pop-Location }
+}
+
+Check "Manifest + package files" {
+    $manifest = Get-Content (Join-Path $pluginDir "plugin.toml") -Raw
+    if ($manifest -notmatch 'id\s*=\s*"wjsxgd\.embedded"') { throw "plugin id is not wjsxgd.embedded" }
+    if ($manifest -notmatch 'categories\s*=\s*\["tools"\]') { throw "categories missing" }
+    if ($manifest -notmatch 'engines\.openidea\s*=\s*"\^1\.24"') { throw "engine pin missing" }
+    if ($manifest -notmatch 'optional\s*=\s*\[[^\]]*"project\.read"[^\]]*"storage"[^\]]*"process:openidea-embedded-agent"[^\]]*\]') {
+        throw "expected 3 optional capabilities"
+    }
+    if ($manifest -match '"net:' -or $manifest -match '"events"') { throw "unexpected network/events capability in manifest" }
+    foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
+        if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
+    }
+    $iconSize = (Get-Item (Join-Path $pluginDir "icons\embedded.svg")).Length
+    if ($iconSize -gt 16384) { throw "icon exceeds 16 KiB" }
+    $desc = Get-Content (Join-Path $pluginDir "README.md") -Raw
+    foreach ($cap in @("project.read", "storage", "process:openidea-embedded-agent")) {
+        if ($desc -notmatch [regex]::Escape($cap)) { throw "plugin README does not explain $cap" }
+    }
+}
+
+Check "Page script + element ids" {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
+    if (-not $py) { throw "python not found" }
+    & $py.Source (Join-Path $PSScriptRoot "check_workbench.py")
+}
+
+if (-not $SkipAgentSmoke) {
+    Check "Agent JSON-RPC smoke test" {
+        $agent = Join-Path $releaseDir "openidea-embedded-agent-windows-x86_64.exe"
+        if (-not (Test-Path $agent)) {
+            $agent = Join-Path $repo "target\release\openidea-embedded-agent.exe"
+        }
+        if (-not (Test-Path $agent)) { throw "agent executable not found" }
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) ("embedded-verify-" + [guid]::NewGuid().ToString("N"))
+        New-Item -ItemType Directory -Force (Join-Path $tmp "src") | Out-Null
+        try {
+            Set-Content (Join-Path $tmp "CMakeLists.txt") "cmake_minimum_required(VERSION 3.20)`nproject(t C)`nadd_executable(t src/main.c)`n" -Encoding ascii
+            Set-Content (Join-Path $tmp "src\main.c") "int main(void){return 0;}`n" -Encoding ascii
+            Set-Content (Join-Path $tmp "CMakePresets.json") '{"version":3,"configurePresets":[{"name":"debug","generator":"Ninja"}]}' -Encoding ascii
+            Set-Content (Join-Path $tmp "Kconfig") "" -Encoding ascii
+
+            $psi = New-Object System.Diagnostics.ProcessStartInfo
+            $psi.FileName = $agent
+            $psi.WorkingDirectory = $tmp
+            $psi.UseShellExecute = $false
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.CreateNoWindow = $true
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $requests = @(
+                '{"jsonrpc":"2.0","id":1,"method":"system.ping","params":{}}',
+                '{"jsonrpc":"2.0","id":2,"method":"system.info","params":{}}',
+                '{"jsonrpc":"2.0","id":3,"method":"toolchain.detect","params":{}}',
+                '{"jsonrpc":"2.0","id":4,"method":"project.inspect","params":{}}',
+                '{"jsonrpc":"2.0","id":5,"method":"file.stat","params":{"path":"CMakeLists.txt"}}',
+                '{"jsonrpc":"2.0","id":6,"method":"file.glob","params":{"pattern":"src/*.c"}}',
+                '{"jsonrpc":"2.0","id":7,"method":"serial.list","params":{}}',
+                '{"jsonrpc":"2.0","id":8,"method":"job.start","params":{"kind":"build","program":"cmd","args":["/C","echo","hello-out"]}}'
+            )
+            foreach ($r in $requests) { $proc.StandardInput.WriteLine($r) }
+            $proc.StandardInput.Flush()
+            Start-Sleep -Milliseconds 1500
+            $proc.StandardInput.Close()
+            $out = $proc.StandardOutput.ReadToEnd()
+            $proc.WaitForExit(5000) | Out-Null
+            foreach ($needle in @(
+                '"protocolVersion":"1.0"', 'platform":"windows"', '"ready":true', '"presets":[', 'CMakeLists.txt',
+                'src/main.c', '"ports":[', '"jobId":1', '"method":"job.output"', '"method":"job.exit"', '"success":true'
+            )) {
+                if ($out -notmatch [regex]::Escape($needle)) { throw "smoke output missing $needle" }
+            }
+        } finally {
+            Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
+Check "Release SHA256SUMS consistency" {
+    $sums = Join-Path $releaseDir "SHA256SUMS.txt"
+    if (-not (Test-Path $sums)) { throw "release-out/SHA256SUMS.txt missing" }
+    foreach ($line in Get-Content $sums) {
+        if (-not $line.Trim()) { continue }
+        $parts = $line -split '\s+', 2
+        $path = Join-Path $releaseDir $parts[1].Trim()
+        if (-not (Test-Path $path)) { throw "missing release asset $($parts[1])" }
+        $actual = (Get-FileHash $path -Algorithm SHA256).Hash.ToLower()
+        if ($actual -ne $parts[0].Trim().ToLower()) { throw "hash mismatch for $($parts[1])" }
+    }
+}
+
+if (-not $SkipWslCheck) {
+    $pkg = Join-Path $releaseDir "wjsxgd.embedded-0.1.0.oiplugin"
+    if (Test-Path $pkg) {
+        Check "openidea-plugin check (WSL)" {
+            $wsl = Get-Command wsl -ErrorAction SilentlyContinue
+            if (-not $wsl) { throw "wsl not found" }
+            $env:WSL_UTF8 = "1"
+            $repoWsl = "/mnt/" + $repo.Substring(0, 1).ToLower() + ($repo.Substring(2) -replace '\\', '/')
+            $pkgWsl = "$repoWsl/release-out/wjsxgd.embedded-0.1.0.oiplugin"
+            $cliGz = Join-Path ([IO.Path]::GetTempPath()) "opencode\openidea-plugin-linux-x86_64.gz"
+            $setup = "test -x /tmp/openidea-plugin-linux-x86_64"
+            if (Test-Path $cliGz) {
+                $gzWsl = "/mnt/" + $cliGz.Substring(0, 1).ToLower() + ($cliGz.Substring(2) -replace '\\', '/')
+                $setup = "$setup || { cp '$gzWsl' /tmp/ && gunzip -f /tmp/openidea-plugin-linux-x86_64.gz && chmod +x /tmp/openidea-plugin-linux-x86_64; }"
+            }
+            $output = wsl -d Debian -u root -e sh -lc "$setup; /tmp/openidea-plugin-linux-x86_64 check '$pkgWsl'" 2>$null
+            if ($LASTEXITCODE -ne 0) { throw "check failed: $output" }
+            if (($output -join "`n") -notmatch '(?m)^ok\s*$') { throw "check did not print ok: $output" }
+        }
+    }
+}
+
+Write-Host ""
+Write-Host "================ SUMMARY ================"
+foreach ($r in $results) { Write-Host $r }
+if ($failures.Count -gt 0) {
+    Write-Host ""
+    foreach ($f in $failures) { Write-Host "FAIL  $f" -ForegroundColor Red }
+    exit 1
+}
+Write-Host "ALL AUTOMATED CHECKS PASSED"
