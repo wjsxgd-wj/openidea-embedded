@@ -36,6 +36,11 @@ Check "Agent + protocol unit tests" {
     try { cargo test --workspace } finally { Pop-Location }
 }
 
+Check "Agent release build" {
+    Push-Location $repo
+    try { cargo build --release -p openidea-embedded-agent } finally { Pop-Location }
+}
+
 Check "Plugin unit tests" {
     Push-Location $pluginDir
     try { cargo test --release } finally { Pop-Location }
@@ -56,8 +61,10 @@ Check "Manifest + package files" {
     if ($manifest -notmatch 'categories\s*=\s*\["tools"\]') { throw "categories missing" }
     if ($manifest -notmatch 'engines\.openidea\s*=\s*"\^1\.24"') { throw "engine pin missing" }
     if ($manifest -notmatch 'optional\s*=\s*\[[^\]]*"project\.read"[^\]]*"storage"[^\]]*"process:openidea-embedded-agent"[^\]]*\]') {
-        throw "expected 3 optional capabilities"
+        throw "expected core optional capabilities"
     }
+    if ($manifest -notmatch '"project\.write"') { throw "project.write capability missing" }
+    if ($manifest -match '"ide\.commands"') { throw "unexpected ide.commands capability" }
     if ($manifest -match '"net:' -or $manifest -match '"events"') { throw "unexpected network/events capability in manifest" }
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
@@ -65,7 +72,7 @@ Check "Manifest + package files" {
     $iconSize = (Get-Item (Join-Path $pluginDir "icons\embedded.svg")).Length
     if ($iconSize -gt 16384) { throw "icon exceeds 16 KiB" }
     $desc = Get-Content (Join-Path $pluginDir "README.md") -Raw
-    foreach ($cap in @("project.read", "storage", "process:openidea-embedded-agent")) {
+    foreach ($cap in @("project.read", "storage", "process:openidea-embedded-agent", "project.write")) {
         if ($desc -notmatch [regex]::Escape($cap)) { throw "plugin README does not explain $cap" }
     }
 }
@@ -79,9 +86,9 @@ Check "Page script + element ids" {
 
 if (-not $SkipAgentSmoke) {
     Check "Agent JSON-RPC smoke test" {
-        $agent = Join-Path $releaseDir "openidea-embedded-agent-windows-x86_64.exe"
+        $agent = Join-Path $repo "target\release\openidea-embedded-agent.exe"
         if (-not (Test-Path $agent)) {
-            $agent = Join-Path $repo "target\release\openidea-embedded-agent.exe"
+            $agent = Join-Path $releaseDir "openidea-embedded-agent-windows-x86_64.exe"
         }
         if (-not (Test-Path $agent)) { throw "agent executable not found" }
         $tmp = Join-Path ([IO.Path]::GetTempPath()) ("embedded-verify-" + [guid]::NewGuid().ToString("N"))
@@ -127,6 +134,16 @@ if (-not $SkipAgentSmoke) {
             Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+}
+
+Check "Agent concurrency + serial-list stress (no hardware)" {
+    $agent = Join-Path $repo "target\release\openidea-embedded-agent.exe"
+    if (-not (Test-Path $agent)) { throw "built agent not found" }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
+    if (-not $py) { throw "python not found" }
+    & $py.Source (Join-Path $PSScriptRoot "stress_agent.py") basic --agent $agent
+    if ($LASTEXITCODE -ne 0) { throw "stress_agent basic failed" }
 }
 
 Check "Release SHA256SUMS consistency" {

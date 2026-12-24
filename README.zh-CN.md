@@ -203,13 +203,14 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ### 4.1 权限说明（为什么需要这些能力）
 
-插件只申请三个 **optional** 能力，不申请任何 `network:` 能力：
+插件申请四个 **optional** 能力（`project.write` 仅用于可选的新工程脚手架生成），不申请任何 `network:` 能力：
 
 | 能力 | 风险 | 用途 |
 |---|---|---|
 | `project.read` | 低 | 读取当前工程根目录与 `CMakePresets.json`、`.openidea/settings.toml`、`mcu-tools.toml`、`Kconfig` 等，用于自动填充配置；不写工程文件 |
 | `storage` | 低 | 按工程保存工作台配置（预设、命令模板、调试后端、串口、常用命令等），重载/重启后保留 |
 | `process:openidea-embedded-agent` | **高** | 启动同仓库开源的本地 Agent 进程：工程探测、工具链检测、执行用户配置的构建/烧录命令、启动 GDB Server 与 GDB、读写串口。OpenIDEA 的 WASM 沙箱没有串口、原始 TCP 和长期进程树接口，且同步调用模型不适合长期会话，因此这些操作放在原生 Agent 中 |
+| `project.write` | 低（可选） | 仅在用户确认新工程引导后，在无构建的目录生成最小 Cortex-M 工程骨架；不覆盖已有文件，不写入调试适配器或原生运行配置 |
 
 拒绝 `process:openidea-embedded-agent` 时界面仍能打开和编辑配置，但工程探测、构建、烧录、调试和串口不可用。
 外部工具（`cmake`、`arm-none-eabi-gcc`、`arm-none-eabi-gdb`、`JLinkGDBServerCL` 或 `probe-rs`）由用户自行安装，

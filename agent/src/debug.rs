@@ -7,6 +7,7 @@ use crate::jobs::{notify_line, Out};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -38,6 +39,7 @@ struct ActiveDebug {
     server: Option<Child>,
     gdb: Child,
     gdb_in: Arc<AsyncMutex<ChildStdin>>,
+    running: Arc<AtomicBool>,
     #[allow(dead_code)]
     reader: JoinHandle<()>,
 }
@@ -210,13 +212,20 @@ impl DebugManager {
 
         self.next_id += 1;
         let session_id = self.next_id;
+        let running = Arc::new(AtomicBool::new(continue_after || run_to_main));
         let out_reader = out.clone();
         let gdb_in_reader = gdb_in.clone();
+        let running_reader = running.clone();
         let reader = tokio::spawn(async move {
-            read_gdb_output(stdout, out_reader, gdb_in_reader).await;
+            read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader).await;
         });
 
-        let mut commands: Vec<String> = vec![format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}")];
+        // GDB/MI defaults to synchronous mode; without async mode -exec-interrupt
+        // can be left queued while the target runs (SEGGER's stop-mode behaviour).
+        let mut commands: Vec<String> = vec![
+            "-gdb-set mi-async on".into(),
+            format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}"),
+        ];
         if backend == "jlink" && reset_halt {
             commands.push(reset_halt_command(&backend));
             commands.push("-interpreter-exec console \"monitor halt\"".into());
@@ -263,6 +272,7 @@ impl DebugManager {
             server: Some(server),
             gdb,
             gdb_in,
+            running,
             reader,
         });
         Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
@@ -273,9 +283,62 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        if command.starts_with("-exec-") && !command.starts_with("-exec-interrupt") {
+            session.running.store(true, Ordering::SeqCst);
+        }
         write_mi(&session.gdb_in, command).await;
         let _ = out;
         Ok(json!({ "sent": true }))
+    }
+
+    /// Interrupts a running target. MI's `-exec-interrupt` is the primary path;
+    /// if no stop arrives, fall back to Ctrl-C on GDB stdin (the classic GDB
+    /// interrupt) and, for J-Link, a final `monitor halt`. The reader task owns
+    /// the true state: this never pretends the target is halted.
+    pub async fn halt(&mut self, out: &Out) -> Result<Value, (i32, String)> {
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        session.running.store(true, Ordering::SeqCst);
+        write_mi(&session.gdb_in, "-exec-interrupt").await;
+        let gdb_in = session.gdb_in.clone();
+        let running = session.running.clone();
+        let backend = session.backend.clone();
+        let out = out.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(350)).await;
+            if !running.load(Ordering::SeqCst) {
+                return;
+            }
+            out.send_low(notify_line(
+                "debug.console",
+                json!({ "text": "halt: no stop from -exec-interrupt; sending Ctrl-C (0x03)\n" }),
+            ));
+            {
+                let mut stdin = gdb_in.lock().await;
+                let _ = stdin.write_all(&[0x03]).await;
+                let _ = stdin.flush().await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if !running.load(Ordering::SeqCst) {
+                return;
+            }
+            if backend == "jlink" {
+                out.send_low(notify_line(
+                    "debug.console",
+                    json!({ "text": "halt: still running; sending J-Link monitor halt\n" }),
+                ));
+                write_mi(&gdb_in, "-interpreter-exec console \"monitor halt\"").await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            if running.load(Ordering::SeqCst) {
+                let _ = out.send(notify_line(
+                    "debug.error",
+                    json!({ "msg": "Halt timed out: the target did not report a stop. Check the debug console and GDB/MI log." }),
+                ));
+            }
+        });
+        Ok(json!({ "sent": true, "interrupt": "async" }))
     }
 
     pub async fn queries(&mut self, out: &Out) -> Result<Value, (i32, String)> {
@@ -304,7 +367,8 @@ impl DebugManager {
                 write_mi(&session.gdb_in, &line).await;
             }
             let _ = out;
-            let _ = out.send(notify_line("debug.state", json!({ "state": "halted" })));
+            // Do not emit a synthetic halted state: the reader task reports the
+            // real *stopped record (or the reset failure).
         }
         Ok(json!({ "reset": true }))
     }
@@ -439,7 +503,12 @@ async fn write_mi(gdb_in: &Arc<AsyncMutex<ChildStdin>>, command: &str) {
     let _ = stdin.flush().await;
 }
 
-async fn read_gdb_output(stdout: tokio::process::ChildStdout, out: Out, gdb_in: Arc<AsyncMutex<ChildStdin>>) {
+async fn read_gdb_output(
+    stdout: tokio::process::ChildStdout,
+    out: Out,
+    gdb_in: Arc<AsyncMutex<ChildStdin>>,
+    running: Arc<AtomicBool>,
+) {
     let mut lines = BufReader::new(stdout).lines();
     let mut last_result: Option<MiRecord> = None;
     while let Ok(Some(line)) = lines.next_line().await {
@@ -447,11 +516,12 @@ async fn read_gdb_output(stdout: tokio::process::ChildStdout, out: Out, gdb_in: 
         match record.kind {
             '~' | '&' | '@' => {
                 if !record.text.is_empty() {
-                    let _ = out.send(notify_line("debug.console", json!({ "text": record.text })));
+                    out.send_low(notify_line("debug.console", json!({ "text": record.text })));
                 }
             }
             '*' => {
                 if record.class == "stopped" {
+                    running.store(false, Ordering::SeqCst);
                     let reason = record.fields["reason"].as_str().unwrap_or("stopped").to_string();
                     let frame = &record.fields["frame"];
                     let stop = json!({
@@ -468,11 +538,13 @@ async fn read_gdb_output(stdout: tokio::process::ChildStdout, out: Out, gdb_in: 
                         write_mi(&gdb_in, &query).await;
                     }
                 } else if record.class == "running" {
+                    running.store(true, Ordering::SeqCst);
                     let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
                 }
             }
             '^' => {
                 if record.class == "running" {
+                    running.store(true, Ordering::SeqCst);
                     let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
                 } else if record.class == "error" {
                     let _ = out.send(notify_line("debug.error", json!({ "msg": record.fields["msg"].as_str().unwrap_or("GDB error") })));
@@ -509,6 +581,7 @@ async fn read_gdb_output(stdout: tokio::process::ChildStdout, out: Out, gdb_in: 
         }
     }
     let _ = last_result;
+    running.store(false, Ordering::SeqCst);
     let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));
 }
 

@@ -53,7 +53,8 @@ Source, releases and the companion Agent executable: <https://github.com/wjsxgd-
    - `storage`
    - `process:openidea-embedded-agent` — choose the downloaded Agent executable when
      asked (the IDE pins its path and file hash; after replacing the executable,
-     re-approve it).
+     re-approve it);
+   - `project.write` (optional) — only needed when you confirm the new-project prompt to generate a minimal Cortex-M CMake project. Existing files are never overwritten; debug settings are not written to the project.
 4. Open the **Embedded** tool window in a project. Dock it; do not use a floating
    tool window in OpenIDEA 0.1.62 (floating web views lose messages).
 
@@ -62,13 +63,14 @@ with buttons to open the plugin's permission page and the Agent download page.
 
 ## Why these capabilities are needed
 
-The plugin requests only three optional capabilities and **no** `network:` capability:
+The plugin requests four optional capabilities, including `project.write` only for optional new-project scaffolding and **no** `network:` capability:
 
 | Capability | Risk | Why it is needed |
 |---|---|---|
 | `project.read` | Low | Reads the open project's root and configuration files (`CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `Kconfig`) to detect presets, build commands and debug settings. The plugin never writes project files. |
 | `storage` | Low | Persists the workbench configuration (preset, command templates, debug backend, serial port, quick commands) per project in the plugin's private storage so it survives reloads and restarts. |
 | `process:openidea-embedded-agent` | **High** | Starts the companion OpenIDEA Embedded Agent, a native helper built from the same open-source repository. The Agent inspects the project, detects the toolchain, runs the user-configured build/flash commands, launches the configured GDB server / GDB, and opens serial ports. OpenIDEA's WASM sandbox has no serial-port, raw TCP or long-lived process-tree APIs, so these operations must run in a native helper. |
+| `project.write` | Low (optional) | Writes the minimal Cortex-M project files (`CMakeLists.txt`, `CMakePresets.json`, toolchain file, startup, linker script, `main.c`, README, `.gitignore`) only after you confirm the prompt in an empty/no-build folder. Never overwrites existing files. No debug adapter scripts or native run configurations are generated. |
 
 If `process:openidea-embedded-agent` is denied, the UI still opens and configuration
 can be edited, but project inspection, builds, flashing, debugging and serial are

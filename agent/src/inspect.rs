@@ -13,12 +13,43 @@ pub fn project_inspect(root: &Path) -> Value {
     json!({
         "root": forward_slashes(&root.to_string_lossy()),
         "cmakePresetsFile": if presets_file.is_file() { Some("CMakePresets.json") } else { None },
+        "cmakeLists": root.join("CMakeLists.txt").is_file(),
+        "sourceFiles": count_source_files(root),
         "presets": presets,
         "activeProfile": active_profile,
         "enabledPresets": enabled_presets,
         "mcuTools": mcu_tools,
         "debugHints": read_debug_hints(root),
     })
+}
+
+/// Counts C/C++/assembly sources near the root so the workbench can tell an
+/// empty folder from a source tree that simply has no CMake build yet.
+fn count_source_files(root: &Path) -> usize {
+    fn walk(dir: &Path, depth: usize, count: &mut usize) {
+        if depth > 4 || *count >= 500 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if path.is_dir() {
+                if matches!(name.as_str(), "build" | ".git" | "target" | "node_modules" | ".openidea") {
+                    continue;
+                }
+                walk(&path, depth + 1, count);
+            } else if matches!(
+                path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+                Some("c" | "cc" | "cpp" | "cxx" | "s" | "asm")
+            ) {
+                *count += 1;
+            }
+        }
+    }
+    let mut count = 0;
+    walk(root, 0, &mut count);
+    count
 }
 
 /// Best-effort debug defaults from the project's existing files (read-only):

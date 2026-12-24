@@ -41,6 +41,23 @@
   button.small { padding: 1px 6px; font-size: 11px; }
   button.icon { padding: 1px 7px; font-size: 14px; line-height: 1.35; }
   .dbg-btn { padding: 3px 7px; }
+  /* Keep the toolbar quiet until debugging is actually active; only Debug is always shown. */
+  #topbar .dbg-btn:not(#btn-debug) { display: none; }
+  body.debug-open #topbar .dbg-btn { display: inline-flex; }
+  body:not(.debug-open) #topbar .vsep.group { display: none; }
+  details.cfg-group > summary { cursor: pointer; margin-bottom: 0; }
+  details.cfg-group[open] > summary { margin-bottom: 6px; }
+  #workspace { position: relative; }
+  #onboard { position: absolute; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center;
+    padding: 16px; background: var(--openidea-bg, #1e1e1e); overflow: auto; }
+  #onboard.hidden, #onboard-form.hidden { display: none; }
+  .onboard-card { width: min(560px, 100%); max-height: 100%; overflow: auto; border: 1px solid var(--openidea-border, #8885);
+    border-radius: 6px; padding: 16px 18px; background: var(--openidea-bg-elevated, var(--openidea-bg, #252526)); }
+  .onboard-card h2 { margin: 0 0 6px; font-size: 16px; }
+  .onboard-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  #onboard-form { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--openidea-border, #8885); }
+  #onboard-form .row { margin-bottom: 7px; }
+  #onboard-form input, #onboard-form select { width: 100%; min-width: 0; }
   select, input[type=text], input[type=number], textarea {
     font-size: 12px; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
     background: var(--openidea-bg-input, var(--openidea-bg-sunken, #8881)); color: inherit; }
@@ -235,6 +252,45 @@
 </div>
 
 <div id="workspace">
+  <div id="onboard" class="hidden">
+    <div class="onboard-card">
+      <h2>New project</h2>
+      <p class="hint">No CMake build was detected in this folder. Generate a minimal Cortex-M project, or continue to manual setup. Debug support is built into the plugin; no debug scripts are added to the project.</p>
+      <div class="onboard-actions">
+        <button id="btn-onboard-generate" class="primary">Generate minimal project</button>
+        <button id="btn-onboard-manual">Manual setup</button>
+      </div>
+      <div id="onboard-form" class="hidden">
+        <div class="row">
+          <label class="field" style="margin:0;flex:1"><span>Core</span>
+            <select id="onb-core"><option value="cortex-m0">Cortex-M0</option><option value="cortex-m3">Cortex-M3</option><option value="cortex-m4" selected>Cortex-M4</option><option value="cortex-m7">Cortex-M7</option></select>
+          </label>
+          <label class="field" style="margin:0;flex:1"><span>Debug backend</span>
+            <select id="onb-backend"><option value="jlink">J-Link</option><option value="probe-rs">probe-rs</option></select>
+          </label>
+        </div>
+        <div class="row">
+          <label class="field onb-jlink" style="margin:0"><span>J-Link device</span><input id="onb-device" type="text" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
+          <label class="field onb-probers" style="margin:0"><span>probe-rs chip</span><input id="onb-chip" type="text" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
+        </div>
+        <div class="row">
+          <label class="field" style="margin:0;flex:1"><span>Flash start</span><input id="onb-flash-start" type="text" value="0x08000000" spellcheck="false"></label>
+          <label class="field" style="margin:0;flex:1"><span>Flash size</span><input id="onb-flash-size" type="text" value="0x00100000" spellcheck="false"></label>
+        </div>
+        <div class="row">
+          <label class="field" style="margin:0;flex:1"><span>RAM start</span><input id="onb-ram-start" type="text" value="0x20000000" spellcheck="false"></label>
+          <label class="field" style="margin:0;flex:1"><span>RAM size</span><input id="onb-ram-size" type="text" value="0x00020000" spellcheck="false"></label>
+        </div>
+        <label class="field" style="margin:0 0 7px"><span>Existing ELF instead (project-relative path)</span><input id="onb-elf" type="text" placeholder="build/Debug/app.elf" spellcheck="false"></label>
+        <p class="hint">Create files writes CMakeLists.txt, CMakePresets.json, cmake/arm-gcc.cmake, startup/startup.s, linker.ld, src/main.c, README.md and .gitignore (never overwrites existing files; generic Cortex-M startup only, add your board SDK for peripheral init). Or use an existing ELF with the selected debug backend above and skip project generation.</p>
+        <div class="onboard-actions">
+          <button id="btn-onboard-create" class="primary">Create files</button>
+          <button id="btn-onboard-use-elf">Use this ELF</button>
+          <button id="btn-onboard-cancel">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="work-col">
     <div id="upper-row">
       <main id="main-col">
@@ -312,11 +368,11 @@
                     <option value="probe-rs">probe-rs gdb</option>
                   </select>
                 </label>
-                <label class="field"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" spellcheck="false"></label>
-                <label class="field"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
-                <label class="field"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" spellcheck="false" placeholder="STM32F407VG"></label>
-                <label class="field"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
-                <label class="field"><span>probe-rs program</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
+                <label class="field" data-backend="jlink"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" spellcheck="false"></label>
+                <label class="field" data-backend="jlink"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
+                <label class="field" data-backend="probe-rs"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" spellcheck="false" placeholder="STM32F407VG"></label>
+                <label class="field" data-backend="probe-rs"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
+                <label class="field" data-backend="probe-rs"><span>probe-rs program</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
               </section>
 
               <section class="cfg-group">
@@ -339,6 +395,11 @@
                   <label class="chk"><input type="checkbox" id="cfg-debug_run_to_main">启动后运行到 main（tbreak main + continue）</label>
                 </div>
               </section>
+
+              <details class="cfg-group">
+                <summary class="section">Advanced</summary>
+                <label class="field"><span>Serial TX gap between queued commands (ms)</span><input id="cfg-serial_command_gap_ms" class="wide" type="number" min="0" max="2000" step="5"></label>
+              </details>
 
               <section class="cfg-group">
                 <div class="section">Probe / Toolchain</div>
@@ -430,7 +491,7 @@
   const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd",
     "clean_cmd", "flash_cmd", "probe_rs_program", "jlink_device", "jlink_gdbserver", "probe_rs_chip",
     "probe_rs_chip_yaml", "gdb_path"];
-  const NUM_FIELDS = ["debug_speed", "debug_port"];
+  const NUM_FIELDS = ["debug_speed", "debug_port", "serial_command_gap_ms"];
   const SELECT_FIELDS = ["debug_backend", "debug_protocol"];
   const CHECK_FIELDS = ["debug_load", "debug_reset_halt", "debug_run_to_main"];
   const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);
@@ -443,6 +504,8 @@
   let cfg = null;
   let presets = [];
   let detectedActive = "";
+  let detected = null;
+  let onboardDismissed = false;
   let rootText = "";
   let busy = false;
   let running = null;
@@ -614,6 +677,13 @@
     $("btn-default").textContent = isDefault ? "★ 已设为默认" : "☆ 设为默认";
   }
 
+  function syncDebugFields() {
+    const backend = $("cfg-debug_backend").value;
+    for (const el of document.querySelectorAll("#tab-config [data-backend]")) {
+      el.style.display = el.dataset.backend === backend ? "" : "none";
+    }
+  }
+
   function renderConfig() {
     if (!cfg) return;
     fillPresetSelect($("cfg-preset"), cfg.preset);
@@ -633,6 +703,7 @@
       const el = $("cfg-" + key);
       if (el) el.checked = !!cfg[key];
     }
+    syncDebugFields();
     defaultUi();
     $("detected-info").textContent = presets.length
       ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
@@ -727,6 +798,7 @@
     status.className = "mono " + (DEBUG_STOPPED.has(state) ? "status ok" : state === "running" ? "status" : "muted");
     const stopped = DEBUG_STOPPED.has(state);
     const active = DEBUG_ACTIVE.has(state);
+    document.body.classList.toggle("debug-open", active);
     $("btn-debug").disabled = state === "starting" || state === "running";
     $("btn-debug-continue").disabled = !stopped;
     for (const id of ["btn-debug-over", "btn-debug-into", "btn-debug-out"]) $(id).disabled = !stopped;
@@ -1073,16 +1145,17 @@
     });
   }
 
-  function feedSerialText(text) {
+  function feedSerialText(text, ts) {
+    const when = ts ? new Date(ts) : new Date();
     serialPending += text.replace(/\r\n/g, "\n");
     let idx;
     while ((idx = serialPending.indexOf("\n")) >= 0) {
       const line = serialPending.slice(0, idx).replace(/\r$/, "");
       serialPending = serialPending.slice(idx + 1);
-      pushSerialLine(line, new Date());
+      pushSerialLine(line, when);
     }
     if (serialPending.length > 2000) {
-      pushSerialLine(terminalLineText(serialPending), new Date());
+      pushSerialLine(terminalLineText(serialPending), when);
       serialPending = "";
     }
     scheduleSerialRender();
@@ -1314,6 +1387,20 @@
     $("btn-probe").textContent = "检测探针";
   }
 
+  // ---------- new-project onboarding ----------------------------------------------
+  function syncOnboardFields() {
+    const backend = $("onb-backend").value;
+    for (const el of document.querySelectorAll(".onb-jlink")) el.classList.toggle("hidden", backend !== "jlink");
+    for (const el of document.querySelectorAll(".onb-probers")) el.classList.toggle("hidden", backend !== "probe-rs");
+  }
+
+  function updateOnboard() {
+    const blank = !!detected && detected.cmakeLists === false && !detected.cmakePresetsFile;
+    const show = blank && !onboardDismissed;
+    $("onboard").classList.toggle("hidden", !show);
+    if (show) syncOnboardFields();
+  }
+
   // ---------- messages from the plugin --------------------------------------------
   function handleMessage(msg) {
     switch (msg.type) {
@@ -1332,14 +1419,22 @@
         break;
       case "detected": {
         const d = msg.detected || {};
+        detected = d;
         presets = (d.presets || []).map((p) => p.name).filter(Boolean);
         detectedActive = d.activeProfile || "";
         if (d.root) rootText = d.root;
         renderConfig();
+        updateOnboard();
         break;
       }
       case "elf":
         updateElf(msg.elf);
+        break;
+      case "scaffold":
+        if (msg.ok) {
+          $("onboard").classList.add("hidden");
+          toast(`Created minimal project: ${(msg.files || []).join(", ")}`);
+        }
         break;
       case "probe":
         updateProbe(msg.probe);
@@ -1402,7 +1497,7 @@
         break;
       case "serial":
         markSerialFast(500);
-        feedSerialText(msg.text || "");
+        feedSerialText(msg.text || "", msg.ts);
         break;
       case "serialLog":
         loadSerialSnapshot(msg.text || "");
@@ -1559,6 +1654,7 @@
     const el = $(id);
     if (el) el.addEventListener("change", saveConfig);
   }
+  $("cfg-debug_backend").addEventListener("change", syncDebugFields);
 
   $("btn-toolchain").addEventListener("click", () => {
     toolchainOut = "检测中…";
@@ -1614,6 +1710,46 @@
   }
   $("btn-bp-add").addEventListener("click", addBreakpointFromInput);
   $("bp-input").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addBreakpointFromInput(); } });
+
+  // onboarding controls
+  $("btn-onboard-generate").addEventListener("click", () => {
+    $("onboard-form").classList.toggle("hidden");
+    syncOnboardFields();
+  });
+  $("btn-onboard-manual").addEventListener("click", () => {
+    onboardDismissed = true;
+    $("onboard").classList.add("hidden");
+    activateTab("config");
+  });
+  $("btn-onboard-cancel").addEventListener("click", () => $("onboard-form").classList.add("hidden"));
+  $("onb-backend").addEventListener("change", syncOnboardFields);
+  $("btn-onboard-create").addEventListener("click", () => {
+    send("project.scaffold", {
+      core: $("onb-core").value,
+      debugBackend: $("onb-backend").value,
+      device: $("onb-device").value.trim(),
+      chip: $("onb-chip").value.trim(),
+      flashStart: $("onb-flash-start").value.trim(),
+      flashSize: $("onb-flash-size").value.trim(),
+      ramStart: $("onb-ram-start").value.trim(),
+      ramSize: $("onb-ram-size").value.trim(),
+    });
+  });
+  $("btn-onboard-use-elf").addEventListener("click", () => {
+    const elf = $("onb-elf").value.trim();
+    if (!elf) { toast("Enter the ELF path relative to the project root", true); return; }
+    if (!cfg) { toast("Configuration is still loading", true); return; }
+    cfg = collectConfig();
+    cfg.elf_pattern = elf;
+    cfg.debug_backend = $("onb-backend").value;
+    if (cfg.debug_backend === "probe-rs") cfg.probe_rs_chip = $("onb-chip").value.trim();
+    else cfg.jlink_device = $("onb-device").value.trim();
+    saveConfig();
+    onboardDismissed = true;
+    $("onboard").classList.add("hidden");
+    send("project.redetect");
+    activateTab("debug");
+  });
 
   // serial pane controls
   $("serial-position").addEventListener("change", () => {

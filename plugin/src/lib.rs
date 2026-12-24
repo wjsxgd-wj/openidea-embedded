@@ -1,4 +1,5 @@
 mod config;
+mod scaffold;
 
 use config::{apply_detected, build_command, elf_pattern_of, sanitize, ProjectConfig};
 use openidea_plugin::{
@@ -206,6 +207,7 @@ enum Pending {
     SerialList,
     SerialOpen { port: String, baud: u32 },
     SerialClose,
+    SerialRead,
     SerialWrite,
     StartJob { kind: String, label: String, chain_flash: bool },
     CancelJob,
@@ -246,6 +248,12 @@ struct SessionState {
     serial_connect_started: Option<Instant>,
     serial_send_started: Option<Instant>,
     serial_port: Option<(String, u32)>,
+    /// Highest serial RX chunk sequence already consumed by the plugin.
+    serial_after_seq: u64,
+    /// A `serial.read` request is in flight; avoid piling up pull requests.
+    serial_read_pending: bool,
+    /// Last reported dropped byte count for the current serial session.
+    serial_overflow_reported: u64,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
     /// Tail of a possibly incomplete ANSI sequence for the plain-text Output tab.
@@ -540,6 +548,13 @@ impl SessionState {
 
     fn poll_agent(&mut self) {
         self.poll_agent_impl(true);
+        // Keep pulling serial RX even when the page is hidden or its rAF loop is
+        // throttled: the Agent ring buffer must not be the only consumer.
+        if self.serial_session.is_some() && !self.serial_connecting {
+            if let Err(error) = self.request_serial_read() {
+                host::log(LogLevel::Warn, &format!("openidea-embedded: serial.read request failed: {error}"));
+            }
+        }
     }
 
     /// `arm` is false for page-driven `serial.tick` calls: they poll directly at
@@ -624,27 +639,9 @@ impl SessionState {
                 })),
                 "job.exit" => self.on_job_exit(params),
                 "serial.data" => {
-                    let text = params["text"].as_str().unwrap_or("");
-                    if let Some(started) = self.serial_send_started.take() {
-                        host::log(
-                            LogLevel::Info,
-                            &format!(
-                                "openidea-embedded: serial first reply {} ms (ws={})",
-                                started.elapsed().as_millis(),
-                                self.ws_active()
-                            ),
-                        );
-                    }
-                    push_capped(&mut self.serial_log, text, SERIAL_LOG_CAP);
-                    // The native Output tab is plain text: strip colour codes, keeping
-                    // a split escape sequence for the next chunk.
-                    self.output_pending.push_str(text);
-                    let clean = strip_ansi_stream(&mut self.output_pending);
-                    if !clean.is_empty() {
-                        let _ = host::output_append(OUTPUT_CHANNEL, &clean);
-                    }
-                    // The page receives the raw text so it can colour it.
-                    post(&json!({ "type": "serial", "text": text }));
+                    // Legacy push path; current Agents deliver RX via serial.read.
+                    let text = params["text"].as_str().unwrap_or("").to_owned();
+                    self.handle_serial_chunk(&text, params.get("ts").and_then(Value::as_u64));
                 }
                 "serial.closed" => {
                     self.serial_session = None;
@@ -768,11 +765,22 @@ impl SessionState {
                     );
                 }
                 self.serial_port = Some((port.clone(), baud));
+                self.serial_after_seq = 0;
+                self.serial_overflow_reported = 0;
+                self.serial_read_pending = false;
                 post(&json!({ "type": "serialStatus", "connected": true, "port": port, "baud": baud }));
+                if let Err(error) = self.request_serial_read() {
+                    post_error("serial.read", &error);
+                }
             }
             Pending::SerialClose => {
                 self.serial_session = None;
+                self.serial_read_pending = false;
                 post(&json!({ "type": "serialStatus", "connected": false }));
+            }
+            Pending::SerialRead => {
+                self.serial_read_pending = false;
+                self.on_serial_read(result);
             }
             Pending::SerialWrite => {}
             Pending::StartJob { kind, label, chain_flash } => {
@@ -831,6 +839,13 @@ impl SessionState {
                 }));
             }
             Pending::SerialClose | Pending::SerialWrite => post_error("serial", message),
+            Pending::SerialRead => {
+                self.serial_read_pending = false;
+                self.serial_session = None;
+                post(&json!({
+                    "type": "serialStatus", "connected": false, "error": message,
+                }));
+            }
             Pending::StartJob { .. } => post_error("job.start", message),
             Pending::CancelJob => post_error("job.cancel", message),
             Pending::DebugStart => {
@@ -899,6 +914,9 @@ impl SessionState {
             self.save_config();
         }
         post(&json!({ "type": "detected", "detected": result }));
+        if let Err(error) = self.request_elf() {
+            post_error("file.glob", &error);
+        }
     }
 
     fn on_job_exit(&mut self, params: &Value) {
@@ -997,6 +1015,7 @@ impl SessionState {
                 Err(error) => post(&json!({ "type": "toolchain", "ok": false, "error": error })),
             },
             "config.save" => self.op_config_save(&message),
+            "project.scaffold" => self.op_scaffold(&message, ctx),
             "config.setDefault" => self.op_set_default(&message),
             "ui.openPermissions" => {
                 if let Err(error) = host::open_permissions() {
@@ -1058,6 +1077,9 @@ impl SessionState {
                         self.drain_websocket();
                     } else {
                         self.poll_agent_impl(false);
+                    }
+                    if self.serial_session.is_some() && !self.serial_connecting {
+                        let _ = self.request_serial_read();
                     }
                 }
             }
@@ -1432,6 +1454,9 @@ impl SessionState {
         let pending = Pending::SerialOpen { port: port.clone(), baud: config.serial_baud };
         self.serial_connecting = true;
         self.serial_connect_started = Some(Instant::now());
+        self.serial_after_seq = 0;
+        self.serial_read_pending = false;
+        self.serial_overflow_reported = 0;
         if let Err(error) =
             self.agent_request("serial.open", json!({ "port": port, "baud": config.serial_baud }), pending)
         {
@@ -1446,6 +1471,7 @@ impl SessionState {
             post(&json!({ "type": "serialStatus", "connected": false }));
             return;
         };
+        self.serial_read_pending = false;
         if let Err(error) =
             self.agent_request("serial.close", json!({ "sessionId": session_id }), Pending::SerialClose)
         {
@@ -1470,12 +1496,200 @@ impl SessionState {
             _ => self.config.as_ref().map(|c| c.serial_line_ending.clone()).unwrap_or_else(|| "\r\n".into()),
         };
         let payload = format!("{text}{ending}");
+        let gap_ms = self.config.as_ref().map(|c| c.serial_command_gap_ms).unwrap_or(30);
         if let Err(error) = self.agent_request(
             "serial.write",
-            json!({ "sessionId": session_id, "text": payload }),
+            json!({ "sessionId": session_id, "text": payload, "gapMs": gap_ms }),
             Pending::SerialWrite,
         ) {
             post_error("serial.send", &error);
+        }
+    }
+
+    fn request_serial_read(&mut self) -> Result<(), String> {
+        let Some(session_id) = self.serial_session else { return Ok(()) };
+        if self.serial_read_pending {
+            return Ok(());
+        }
+        self.serial_read_pending = true;
+        if let Err(error) = self.agent_request(
+            "serial.read",
+            json!({
+                "sessionId": session_id,
+                "afterSeq": self.serial_after_seq,
+                "maxChunks": 64,
+                "maxBytes": 65536,
+            }),
+            Pending::SerialRead,
+        ) {
+            self.serial_read_pending = false;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn handle_serial_chunk(&mut self, text: &str, _ts: Option<u64>) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(started) = self.serial_send_started.take() {
+            host::log(
+                LogLevel::Info,
+                &format!(
+                    "openidea-embedded: serial first reply {} ms (ws={})",
+                    started.elapsed().as_millis(),
+                    self.ws_active()
+                ),
+            );
+        }
+        push_capped(&mut self.serial_log, text, SERIAL_LOG_CAP);
+        // The native Output tab is plain text: strip colour codes, keeping
+        // a split escape sequence for the next chunk.
+        self.output_pending.push_str(text);
+        let clean = strip_ansi_stream(&mut self.output_pending);
+        if !clean.is_empty() {
+            let _ = host::output_append(OUTPUT_CHANNEL, &clean);
+        }
+        // The page receives raw text (and optionally the Agent RX timestamp).
+        post(&json!({ "type": "serial", "text": text, "ts": _ts }));
+    }
+
+    fn on_serial_read(&mut self, result: Value) {
+        if let Some(next_seq) = result["nextSeq"].as_u64() {
+            if next_seq > self.serial_after_seq {
+                self.serial_after_seq = next_seq;
+            }
+        }
+        let dropped = result["droppedBytes"].as_u64().unwrap_or(0);
+        if dropped > self.serial_overflow_reported {
+            let lost = dropped - self.serial_overflow_reported;
+            self.serial_overflow_reported = dropped;
+            post(&json!({
+                "type": "notice",
+                "message": format!("Serial receive buffer overflow: {lost} bytes were dropped before they could be displayed."),
+            }));
+        }
+        if let Some(chunks) = result["chunks"].as_array() {
+            for chunk in chunks {
+                let text = chunk["text"].as_str().unwrap_or("");
+                let ts = chunk["ts"].as_u64();
+                self.handle_serial_chunk(text, ts);
+            }
+        }
+        if result["closed"].as_bool() == Some(true) && self.serial_session.is_some() {
+            let reason = result["closedReason"].as_str().unwrap_or("serial port closed");
+            self.serial_session = None;
+            self.serial_read_pending = false;
+            post(&json!({
+                "type": "serialStatus",
+                "connected": false,
+                "error": reason,
+            }));
+        }
+    }
+
+    /// Generates a minimal Cortex-M CMake project after the user confirmed the
+    /// file list. Existing files are never overwritten; debug settings stay in
+    /// the plugin configuration rather than in project scripts.
+    fn op_scaffold(&mut self, message: &Value, ctx: &Invocation) {
+        if !self.config_loaded {
+            post_error("project.scaffold", "Configuration is still loading; try again.");
+            return;
+        }
+        let Some(project) = ctx.project() else {
+            post_error("project.scaffold", "Open a project folder first.");
+            return;
+        };
+        let root_name = self
+            .project_root
+            .trim_end_matches(['/', '\\'])
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or("firmware");
+        let plan = match scaffold::plan(message, root_name) {
+            Ok(plan) => plan,
+            Err(error) => {
+                post_error("project.scaffold", &error);
+                return;
+            }
+        };
+        let mut conflicts = Vec::new();
+        for (path, _) in &plan.files {
+            match project.exists(path) {
+                Ok(true) => conflicts.push(path.clone()),
+                Ok(false) => {}
+                Err(error) => {
+                    post_error("project.scaffold", &format!("Cannot inspect `{path}`: {error}"));
+                    return;
+                }
+            }
+        }
+        if !conflicts.is_empty() {
+            post_error(
+                "project.scaffold",
+                &format!(
+                    "Refusing to overwrite existing files: {}. Move them away or use manual setup.",
+                    conflicts.join(", ")
+                ),
+            );
+            return;
+        }
+        let mut written = Vec::new();
+        for (path, text) in &plan.files {
+            if let Err(error) = project.write_file(path, text) {
+                post_error(
+                    "project.scaffold",
+                    &format!(
+                        "Cannot write `{path}` ({error}). Written so far: {}. Grant 'project.write' in Settings > Plugins if it was denied.",
+                        written.join(", ")
+                    ),
+                );
+                return;
+            }
+            written.push(path.clone());
+        }
+        let backend = message.get("debugBackend").and_then(Value::as_str).unwrap_or("jlink");
+        let backend = if backend.eq_ignore_ascii_case("probe-rs") { "probe-rs" } else { "jlink" };
+        let mut config = self.config.clone().unwrap_or_default();
+        config.preset = "Debug".into();
+        config.default_preset = "Debug".into();
+        config.build_dir = "build".into();
+        config.elf_pattern = "{build_dir}/Debug/*.elf".into();
+        config.configure_cmd = "cmake --preset Debug".into();
+        config.build_cmd = "cmake --build --preset Debug".into();
+        config.rebuild_cmd = "cmake --build --preset Debug --clean-first".into();
+        config.clean_cmd = "cmake --build --preset Debug --target clean".into();
+        config.menuconfig_cmd = String::new();
+        config.debug_backend = backend.into();
+        if backend == "probe-rs" {
+            config.probe_rs_chip = plan.probe_rs_chip.clone();
+            config.flash_cmd = if plan.probe_rs_chip.is_empty() {
+                String::new()
+            } else {
+                "cmake --build --preset Debug --target flash".into()
+            };
+        } else {
+            config.jlink_device = message
+                .get("device")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned();
+            config.flash_cmd = String::new();
+        }
+        let config = sanitize(config);
+        self.config = Some(config.clone());
+        self.save_config();
+        post(&json!({ "type": "config", "config": config }));
+        post(&json!({
+            "type": "scaffold",
+            "ok": true,
+            "project": plan.project_name,
+            "files": written,
+        }));
+        post(&json!({ "type": "notice", "message": format!("Created minimal project ({} files).", written.len()) }));
+        if let Err(error) = self.request_inspect() {
+            post_error("project.scaffold", &error);
         }
     }
 

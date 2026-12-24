@@ -6,11 +6,48 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{self, UnboundedSender};
 use tokio::task::JoinHandle;
 use tokio::time::{timeout_at, Instant};
 
-pub type Out = UnboundedSender<String>;
+/// Output channels to the Agent writer. Control responses and state events use
+/// the unbounded high-priority lane; high-volume console/job output uses a
+/// bounded low-priority lane and is dropped when the consumer falls far behind
+/// instead of growing without bound. Serial RX data never goes through here.
+#[derive(Clone)]
+pub struct Out {
+    high: UnboundedSender<String>,
+    low: Option<mpsc::Sender<String>>,
+}
+
+impl Out {
+    pub fn new(high: UnboundedSender<String>, low: mpsc::Sender<String>) -> Self {
+        Self { high, low: Some(low) }
+    }
+
+    /// Test helper: both lanes share one unbounded receiver so ordering is observable.
+    #[cfg(test)]
+    pub fn for_tests(high: UnboundedSender<String>) -> Self {
+        Self { high, low: None }
+    }
+
+    /// High-priority line: response or state event.
+    pub fn send(&self, line: String) -> Result<(), ()> {
+        self.high.send(line).map_err(|_| ())
+    }
+
+    /// Low-priority high-volume line (job output, debug console).
+    pub fn send_low(&self, line: String) {
+        match &self.low {
+            Some(tx) => {
+                let _ = tx.try_send(line);
+            }
+            None => {
+                let _ = self.high.send(line);
+            }
+        }
+    }
+}
 
 /// One NDJSON notification line (no `id`: notifications never expect a response).
 pub fn notify_line(method: &str, params: Value) -> String {
@@ -151,7 +188,7 @@ async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid:
         Ok(child) => child,
         Err(error) => {
             let text = format!("Failed to start `{program}`: {error}\n");
-            let _ = out.send(notify_line(
+            out.send_low(notify_line(
                 "job.output",
                 json!({ "jobId": job_id, "stream": "stderr", "text": text }),
             ));
@@ -209,7 +246,7 @@ async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid:
 }
 
 fn send_output(out: &Out, job_id: u64, is_stderr: bool, text: &str) {
-    let _ = out.send(notify_line(
+    out.send_low(notify_line(
         "job.output",
         json!({
             "jobId": job_id,

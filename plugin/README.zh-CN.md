@@ -30,20 +30,22 @@
 3. 打开 **设置 › 插件 › OpenIDEA Embedded › 权限**，授予：
    - `project.read`
    - `storage`
-   - `process:openidea-embedded-agent` —— 按提示选择第 2 步下载的 Agent 可执行文件（IDE 会固定路径和文件哈希；替换可执行文件后需要重新授权）。
+   - `process:openidea-embedded-agent` —— 按提示选择第 2 步下载的 Agent 可执行文件（IDE 会固定路径和文件哈希；替换可执行文件后需要重新授权）；
+   - `project.write`（可选）—— 仅在你确认新工程引导后生成最小 Cortex-M CMake 工程时使用；不覆盖已有文件，不向工程写入调试配置。
 4. 在工程窗口中打开 **Embedded** 工具窗口。请保持停靠；OpenIDEA 0.1.62 中悬浮工具窗口的插件 web 视图会丢失消息。
 
 如果 Agent 缺失或权限被拒，工作台会显示提示条，并提供“打开权限设置”和“下载 Agent”按钮。
 
 ## 为什么需要这些能力
 
-插件只申请三个 optional 能力，**不申请任何网络能力**：
+插件申请四个 optional 能力，其中 `project.write` 仅用于可选的新工程脚手架生成；**不申请任何网络能力**：
 
 | 能力 | 风险 | 用途 |
 |---|---|---|
 | `project.read` | 低 | 读取当前工程根目录和 `CMakePresets.json`、`.openidea/settings.toml`、`mcu-tools.toml`、`Kconfig` 等配置文件，用于自动填充配置；不写工程文件 |
 | `storage` | 低 | 按工程在插件私有存储中保存工作台配置（预设、命令模板、调试后端、串口、常用命令），重载/重启后保留 |
 | `process:openidea-embedded-agent` | **高** | 启动同仓库开源的配套 Agent 进程：工程探测、工具链检测、执行用户配置的构建/烧录命令、启动 GDB Server 和 GDB、读写串口。OpenIDEA 的 WASM 沙箱没有串口、原始 TCP 和长期进程树接口，同步调用模型也不适合长期会话，因此这些操作放在原生 Agent 中 |
+| `project.write` | 低（可选） | 仅在你确认引导后，于空目录/无构建目录生成最小 Cortex-M 工程文件（`CMakeLists.txt`、`CMakePresets.json`、工具链文件、启动文件、链接脚本、`main.c`、README、`.gitignore`）。不覆盖已有文件，不生成调试适配脚本或原生运行配置。 |
 
 拒绝 `process:openidea-embedded-agent` 时仍可打开界面和编辑配置，但工程探测、构建、烧录、调试和串口不可用。
 Agent 只以 `openidea-embedded-agent` 名称调用；`cmake`、`arm-none-eabi-gdb`、`JLinkGDBServerCL`、`probe-rs` 等外部工具由 Agent 作为子进程启动，插件不直接调用，需用户自行安装。

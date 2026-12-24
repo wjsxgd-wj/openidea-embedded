@@ -1,0 +1,142 @@
+# OpenIDEA Embedded 问题与回归验证清单
+
+> 状态说明：`待修` / `待复验` / `待硬件确认` / `已退役` / `待实施`
+> 每次修改后逐项更新；`自动` = `scripts/verify.ps1` 或单元测试可覆盖，`手动` = IDE 操作，`硬件` = 需要真实板卡/串口/调试器。
+> 本文件当前保存在 Plan 目录；进入执行阶段后复制为仓库内正式清单（如 `docs/VERIFICATION.md`）并在提交中维护。
+
+## Debug
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| D01 | J-Link 全速 Continue 后点 Halt 无法暂停 | Continue 全速运行后 1 秒内 Halt 成功，收到 `*stopped`，UI 显示 halted，调用栈/寄存器刷新；连续 Halt 3 次稳定 | 自动：MI 异步模式/中断序列单测；硬件：J-Link 会话 Continue→Halt×3 | 待修（P0） |
+| D02 | probe-rs 能进入但停不下来（插件 GDB 后端保留） | 启动/停在 main 或断点后，Continue 可再次被 Halt、断点、Step 暂停；周界内不丢 `*stopped`；与 J-Link 同样通过中断/状态机压测 | 自动：GDB/MI 异步中断状态机单测；手动+硬件：Continue→Halt×50、Step/断点循环 | 待修（保留功能，P0） |
+| D03 | J-Link 首次/再次启动复位并停到 main | 新会话 reset+halt 后停在 `main`；重复启动不出现停不住或 PC 错乱 | 硬件：启动两次，检查 `debug.start ok`→`debug.state running`→`debug.stopped reason=breakpoint-hit func=main` | 待复验 |
+| D04 | J-Link `monitor reset halt` 语法被拒 | 日志无 `Expected an decimal digit`；使用分开发送的 `monitor reset` + `monitor halt` | 自动：命令构造单测；硬件：启动日志 | 已改，待复验 |
+| D05 | probe-rs GDB 启动参数与端口问题 | 不再发 `monitor reset halt`；`--non-interactive` 正常；端口 0 避开 Windows 保留端口 | 自动：参数/端口单测；手动：启动日志 | 已改；若退役则转为历史项 |
+| D06 | Debug 每次启动新会话；启动瞬态 stop 不误报；stop 打开源文件 | 点 Debug 总是新会话；首帧 `reason=stopped` 不弹错误；停止事件打开对应源码行 | 自动：事件过滤单测；手动：连续两次 Debug | 已改，待复验 |
+| D07 | Halt 重试与状态反馈可靠 | 不再只乐观显示 halted；以真实 `*stopped` 为准；超时给出可诊断错误 | 自动：状态机单测；硬件：全速 Halt | 待修（随 D01） |
+| D08 | 调试 UI 控件完整 | Start/Continue/Halt/Step Over/Into/Out/Reset/Stop、断点、调用栈、变量、寄存器、控制台均可用 | 手动：J-Link 会话逐项点击；硬件 | 待复验 |
+
+## 串口
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| S01 | 串口偶发卡住、延迟十几秒后一次性刷出 | 视图可见/隐藏、IDE 最小化、持续高吞吐时均不阻塞；不会因 Agent stdout 管道背压死锁；缓冲有界并提示溢出 | 自动：环形缓冲/无背压单测；硬件：高吞吐日志 30 分钟 + 隐藏/恢复视图 | 待修（P0，根因优先查背压与 rAF 轮询） |
+| S02 | 连续快速发快捷命令时命令损坏（如 `nosYon`）或堆积 | 快捷命令与多行 TX 串行排队，按可配置发送间隔发出；不丢、不乱序、不并发写 | 自动：发送队列单测；硬件：10 ms 间隔连点 20 次，检查回显/执行 | 待修（P0；含设备侧 UART 溢出风险） |
+| S03 | 日志时间戳是刷出时间而非实际接收时间 | Agent 侧记录接收时间，缓冲后显示仍为真实到达时间 | 自动：时间戳透传单测；手动：隐藏视图 10 秒后恢复对比时间 | 待修 |
+| S04 | 串口响应接近外部工具 | 回显往返延迟通常 <150 ms；发送/接收活跃时 25–100 ms 轮询 | 手动：秒表/脚本回显测量；硬件 | 待复验（以 S01 修复为前提） |
+| S05 | 连接/断开/重连/端口枚举/超时 | 首次连接 6 秒超时提示；断开后可重连；刷新端口不残留旧句柄 | 手动：真串口连接、拔插、断开重连；硬件 | 待复验 |
+| S06 | ANSI 颜色、UTF-8 分片、CRLF 处理 | 转义色正常显示；中文跨包不乱码；不出现多余空行 | 自动：UTF-8 流解码单测；手动：带 ANSI 日志 | 待复验 |
+| S07 | 快捷命令支持每条结束符 CRLF/LF/NONE 并持久化 | 重启 IDE/重载插件后命令和结束符保持 | 自动：配置往返单测；手动：重载后检查 | 待复验 |
+| S08 | 多行 TX 可展开编辑 | 多行输入可扩展，发送换行与结束符符合设置 | 手动：发送 3 行文本检查设备回显 | 待复验 |
+| S09 | 时间戳/暂停/过滤/保存/镜像到 Output | 暂停不影响后台接收；恢复后补显示；过滤不丢数据；保存内容完整 | 手动：暂停 5 秒再恢复；保存对比 | 待复验 |
+| S10 | 串口面板布局符合约定 | 默认右侧约 50%，支持底部/页签；快捷命令列可折叠；无内部滚动条打架；Config 多列 | 手动：多窗口宽度、切换位置 | 待复验 |
+| S11 | 插件重载/启动后首次点击串口正常 | 首次 Connect/发送不被加载态吞掉或超时；状态条正确 | 手动：重载插件后立即连接并发送；自动：队列回放单测 | 待复验 |
+| S12 | 串口与调试/构建并行时互不阻塞 | 串口高吞吐接收期间，Continue→Halt、断点、构建输出仍及时响应；无 Agent stdout 阻塞；恢复视图后无积压死锁 | 自动：并发队列/背压单测；硬件：串口日志持续输出时执行调试 Halt/继续 50 次 | 待修/压测（P0） |
+
+## 运行配置、按钮与 UI
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| R01 | 4 个常用操作是主工具栏的直接按钮 | Build/Clean/Flash/Debug 四按钮一键触发插件自己的构建/调试功能；在此之前不需要先选配置；不依赖 `.openidea/run.toml` 的配置映射 | 手动：RTxx 与 SmartX 逐个点击；自动：命令/handler/manifest 校验 | 已有按钮，待按新范围复验 |
+| R02 | 项目/工具链/ELF/调试后端自动检测，无需手工配原生配置 | 打开工程自动识别预设、ELF、J-Link/probe-rs 芯片/工具路径、串口默认值；可在 Config 覆盖；检测失败明确提示；不写死项目名 | 自动：检测/sanitize 单测；手动：RTxx/SmartX 切换、改名/缺工具 | 待复验（这是新的主路径） |
+| R03 | 插件 Build/Clean/Flash 输出、停止、重跑正常 | 点击按钮由 Agent 执行正确任务并流式输出；Stop 终止整棵进程树；重跑正常；失败有明确错误 | 手动：RTxx/SmartX；自动：任务/进程树单测；硬件：Flash | 待复验 |
+| R04 | J-Link 与 probe-rs 两个 Debug 按钮/后端都可用 | 两个后端均能启动、停在 main/断点、Continue、Halt、Step Over/Into/Out、Reset、Stop；切换后端不串会话；各自 50 次循环压测通过 | 自动：GDB/MI 驱动/状态机单测；手动+硬件：双后端循环压测 | 待修/压测（P0） |
+| R05 | menuconfig / 外部控制台 Cancel 不残留子进程 | 取消后 CMake/ninja/python 子进程全部退出 | 手动：启动后 Cancel，任务管理器检查；硬件/本地 | 待复验（若改由原生接管则验证原生） |
+| R06 | 插件重载后首次点击 4 个按钮 | 点击不丢、不重复；配置加载期间的点击排队后回放 | 手动：重载后立即点 4 个按钮；自动：队列单测 | 待复验 |
+| R07 | 单 WebView、不漂浮、无重复视图 | 仅一个 `embedded.workbench` 视图；不弹浮动工具窗；构建开始时按约定切到输出 | 手动：打开/切换标签/构建；自动：manifest | 待复验 |
+| R08 | 不依赖原生运行配置 | 不新增 `ide.commands`；不读取/改写 `.openidea/run.toml` 作为运行入口；检测读取仅限只读 | 自动：权限/manifest 检查；评审 | 待实施 |
+| R09 | 新工程不需要调试脚本/适配器文件 | 插件调用 Agent 内置的 J-Link / probe-rs 调试后端，不依赖工程内 `tools/openidea/probe_rs_dap.py`、`baremetal.toml`、`not_a_host_program.py`、`mcu_tools`；仅需工具链与可选的芯片/设备名（probe-rs 内置 target 或用户提供的 target YAML） | 自动：空项目/新建最小工程调试启动；手动：删除上述工程文件后重试两个后端 | 待实施 |
+
+## 配置、权限与泛用性
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| C01 | 每工程配置持久化 | 串口默认值、映射、调试后端等按工程保存；重启后恢复；默认值可清理 | 自动：配置 sanitize/往返单测；手动：RTxx/SmartX 切换 | 待复验 |
+| C02 | 不引入原生配置依赖/高权限 | 保持现有权限集合，不新增 `ide.commands`；Agent 进程权限与说明一致；拒绝权限时明确提示 | 自动：manifest/权限单测；手动：拒绝授权后按钮行为 | 待复验 |
+| C03 | 插件与 Agent 不含项目硬编码 | 不写死 SmartX/HC32/SS10/RTxx 的值；项目差异来自配置/探测 | 自动：代码搜索 + 单测；评审 | 待复验 |
+
+## Agent 并发与隔离
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| A01 | 长耗时请求不阻塞其它子系统 | `debug.start/stop`、`probe.list`、`toolchain.detect`、`serial.open/close` 运行期间，`serial.send`/`debug.halt`/`ping` 仍能在约定延迟内得到响应 | 自动：并发 JSON-RPC 集成测试；手动：调试启动中同时发串口 | 待实施（当前 stdin 主循环串行 await，存在阻塞） |
+| A02 | Agent 输出不会因页面不读而阻塞或无限增长 | 串口数据走拉取环形缓冲；控制响应优先于批量事件；页面停止读取 10 秒后 Agent 内存有界、恢复后控制请求正常；缓冲溢出显式标记 | 自动：阻塞读取/背压测试、内存上限断言；硬件：串口刷屏时 Halt | 待实施（当前事件通道无界、stdout 会积压） |
+| A03 | 资源锁不跨子系统长时间持有 | 串口每会话独立锁、写队列顺序执行；串口关闭不阻塞请求循环；调试会话由独立 actor 管理；不共享 GDB/串口状态 | 自动：并发 open/write/close 与 debug 命令压力测试 | 待实施 |
+| A04 | 调试复位/暂停与串口的物理影响可解释 | 调试 Halt 时固件停止输出属正常；Continue 后恢复；外部 USB-UART 不被关闭/重开；若为 MCU USB-CDC，复位断连可被识别并提示/自动重连 | 硬件：串口持续输出时 Halt/Continue/Reset；检查 COM 句柄 | 待验证 |
+| A05 | 调试/构建/串口进程清理互不干扰 | 停止调试只清理 GDB + GDB Server，不影响串口；停止构建任务只杀掉任务进程树；不误杀其它会话 | 自动：清理单元测试/进程树检查；手动：三者并行后逐一停止 | 待复验 |
+| A06 | 页面渲染/解析不阻塞调试交互 | 高速串口/构建输出刷屏时，Debug 标签按钮、断点、Halt 仍可操作；串口渲染合帧且只渲染可见区域；隐藏面板不渲染；页面不因日志暴涨白屏/卡死 | 手动：刷屏时切 Debug 并操作；自动：JS 批处理/上限单测 | 待实施 |
+
+## 新工程引导与最小工程生成
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| N01 | 空白文件夹打开后给出清晰引导 | 未检测到 CMake/ELF 时显示引导：使用已有 ELF、导入已有工程、生成最小固件工程；不直接展示不可用的 Build/Debug 状态 | 手动：空目录/只有源码目录分别打开；自动：空工程 inspect 单测 | 待实施 |
+| N02 | 使用已有 ELF 无需工程调试文件 | 选择 ELF + 设备/芯片即可调试；不要求 CMake、Python 脚本或工程内调试配置 | 手动：临时目录只放 ELF 启动 J-Link/probe-rs；硬件 | 待实施 |
+| N03 | 一键生成最小可构建/可调试工程 | 空目录生成标准 CMake + Arm GCC 工具链 + 最小 Cortex-M 启动/链接脚本 + main；自动检测预设/ELF/调试目标；首建、Flash、J-Link/probe-rs Debug 可用；不生成工程内调试脚本 | 自动：模板生成/构建测试；手动+硬件：空目录全流程；至少一个 Cortex-M 目标 | 待实施 |
+| N04 | 生成前确认、可覆盖、无厂商硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自 probe-rs target 数据或用户输入的 Flash/RAM；不含 SmartX/HC32/SS10 硬编码；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 待实施 |
+| N05 | 生成/导入过程与权限降级 | `project.write` 未授权或用户拒绝时给出可手工照做的步骤；不阻塞已有工程检测/调试；写文件失败有明确原因 | 自动：权限分支单测；手动：拒绝权限后走引导 | 待实施 |
+
+## 简化与发布
+
+| ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
+|---|---|---|---|---|
+| B01 | Agent/插件按保留双调试的范围整理 | Agent 保留构建/任务 + 项目/工具链检测 + 串口 + J-Link GDB/MI + probe-rs GDB/MI；移除 WS relay 等无用路径；插件保留 4 按钮、串口、双调试 UI、Config | 自动：依赖/代码扫描、二进制大小记录；评审 | 待实施 |
+| B04 | 压力测试门禁 | 自动化：Agent 单元/集成测试 + 模拟串口/模拟 GDB 压测 + `scripts/verify.ps1`；硬件：双调试各 50 次循环、串口 30–60 分钟、串口+调试并行；报告可重复、带时间与失败日志 | 自动：压测脚本；手动+硬件：`docs/STRESS.md` 记录 | 待实施 |
+| B02 | 自动化验证门禁通过 | Agent 单测、插件单测、wasm 构建、manifest/包文件、workbench JS 语法/ID、JSON-RPC smoke、哈希一致、`openidea-plugin check` 全过 | 自动：`pwsh -File scripts/verify.ps1` | 待复验 |
+| B03 | 文档、签名、哈希、干净机器测试 | README/权限说明/哈希更新；签名包 check 通过；新环境安装可运行 | 自动：pack/check/SHA256SUMS；手动：干净环境 | 待复验 |
+
+## 压测矩阵（保留双调试、无原生配置依赖）
+
+| ID | 场景 | 规模 / 通过标准 | 自动/硬件 |
+|---|---|---|---|
+| T01 | J-Link：启动→停 main→Continue→Halt→Step→断点→Stop | 连续 50 次；Halt 成功率 100%，P95 <500 ms、最大 <1 s；无遗留进程/端口占用 | 硬件 + Agent 日志 |
+| T02 | probe-rs：同上 | 连续 50 次；Halt/断点/Step 全部生效；无卡住/退出；与 J-Link 同标准 | 硬件 + Agent 日志 |
+| T03 | 串口稳定性 | 高吞吐（真实日志）30–60 分钟，视图可见/隐藏/最小化切换；零死锁、零无提示断流；缓冲溢出必须显式提示 | 硬件 + 模拟串口 |
+| T04 | 串口快速命令 | 单命令 10/20/50/100 ms 间隔各 100 次，含多行 TX；记录设备端错误率，确定默认发送间隔；插件侧不丢不乱序 | 硬件（设备侧）+ Agent 队列单测 |
+| T05 | 串口 + 调试并发 | 持续串口输出/快捷命令时执行 Continue→Halt×50；Halt 延迟不因串口流量恶化 | 硬件 + 压测脚本 |
+| T06 | 插件重载/重连 | 重载插件后立即点 4 按钮 ×20；断开/重连串口 ×20；不得丢首个点击或建立重复会话 | 手动 + 自动队列测试 |
+| T07 | 构建/转换取消 | 构建、menuconfig 取消 ×20；无 CMake/ninja/python/GDB server 残留 | 手动 + 进程检查 |
+| T08 | 长时间浸泡 | 1 小时混合操作；Agent 内存/句柄无持续增长；无僵尸 gdb/JLinkGDBServer/probe-rs | 硬件/本机监控 |
+| T09 | 请求并发性 | 在 `debug.start`/`debug.stop`/`probe.list` 执行期间并发发 `serial.write`、`system.ping`、`debug.halt`；子请求响应不被长任务压住（目标：ping <200 ms，串口写入 <500 ms，不含设备执行时间）；1000 请求无乱序响应串号 | 自动：Agent JSON-RPC 并发压测 |
+| T10 | 输出洪峰隔离 | 串口持续推流 + 构建/调试控制台大量输出时执行 Halt/断点；控制响应延迟 P95 <200 ms；停止读取 stdout 10 秒后进程内存有界、无崩溃，恢复后完整拿到控制响应 | 自动：本地假数据洪峰 + 卡读测试；硬件：真实串口日志 + Halt |
+| T11 | 空白工程端到端 | 新建空目录→引导→生成最小工程→构建→Flash→J-Link 调试→probe-rs 调试→串口；工程内不含任何调试脚本/适配器文件；两个后端均通过 Halt/断点/单步/停止 | 手动+硬件：新目录全流程，分别在空机器/不同路径测试 |
+| T12 | 已有 ELF 最小调试 | 临时目录仅放一个 ELF（无 CMake、无 tools、无 .openidea），分别用 J-Link/probe-rs 进入调试并 Halt/断点/恢复 | 手动+硬件 |
+
+> 压测失败必须保留：时间、后端、最后 200 行 Agent 日志、GDB/MI 交互日志、串口缓冲计数、目标状态。"好用"以 T01–T08 全通过为准，而不是只看一次演示。
+
+## 对标 VS Code EIDE（CL.eide）的差距
+
+| 能力 | EIDE | 当前/计划方案 | 决策 |
+|---|---|---|---|
+| 新建工程 | 空项目、内置模板、本地/远程 `.ept` 模板 | 引导：已有 ELF / 最小 Cortex-M 生成 / 导入 SDK（N01–N05） | P0：最小工程；P1：模板库 |
+| 芯片信息 | 安装 CMSIS-Pack，自动取 CPU、RAM/ROM、SVD、J-Link 器件/算法、外设源码组件 | probe-rs 内置 target + 可选工程 YAML + 用户填 Flash/RAM | P0：接入设备靶标数据（probe-rs target / 可选 CMSIS-Pack）用于内存布局和 SVD；否则空白工程生成不够便利 |
+| 导入工程 | Keil5、IAR、Eclipse、CubeMX 流程 | 当前主要 CMake 预设检测 | P1：导入 CMake/Makefile/Eclipse；P2：Keil/IAR（成本高） |
+| 构建/工具链 | 多架构多编译器（ARMCC/AC5/AC6/GCC/RISC-V/8051）、自定义构建器、前后置任务 | CMake + ARM GCC + Ninja；Agent 执行构建任务 | 保持 Cortex-M/CMake 聚焦；不追 ARMCC/8051/RISC-V |
+| 烧录 | J-Link、ST-Link、OpenOCD、PyOCD、自定义命令、多文件/擦除 | J-Link、probe-rs（含项目/Agent flash 任务） | P0 保 J-Link/probe-rs；P1 可加通用自定义 flash 命令；ST-Link/OpenOCD 按需 |
+| 调试 | 自动生成 Cortex-Debug/probe-rs-debugger 配置（依赖 VS Code 扩展）；Live Watch、SVD 外设寄存器 | 插件内置 J-Link + probe-rs GDB/MI；断点/栈/变量/寄存器/控制台 | P0：双后端稳定 + 隔离 + 压测；P1：SVD 外设寄存器、内存/反汇编；P2：Live Watch（成本高） |
+| 串口 | 已标为废弃，推荐装 Serial Monitor | 内置串口面板、ANSI、快捷命令、按工程配置 | 我方保留并作为优势；必须过 S01–S12 |
+| 工具 | 反汇编、ELF 查看器、Map 视图、Callgraph、CMSIS 配置向导、Cppcheck、IntelliSense 提供器、MSYS、MCP | 暂无 | P2：优先反汇编/Map/ELF；其余不一次性堆叠 |
+| 多工程/工作区 | 多工程 workspace、导出项目 | 当前按工程根目录会话 | P2 |
+| 架构范围 | 8051/STM8/Cortex-M/MIPS/RISC-V | 当前 Cortex-M、ARM GCC/CMake | 明确范围；不追求 EIDE 全架构 |
+
+结论：核心“构建 + J-Link/probe-rs 调试 + 串口 + 空工程引导”可以对标 EIDE，但**设备靶标数据/模板库/调试配套工具**是与 EIDE 便利性差距最大的部分；设备数据是空白工程 P0，其它为 P1/P2。
+
+
+## 实施状态（feat/embedded-stability-plan）
+
+> 本轮仅做代码与纯软件自动验证；未调用 J-Link/probe-rs、未连接真实板卡/串口、未修改 SmartX/RTxx 测试工程。硬件项需按用户确认后再执行。
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| M0 文档/清单 | 已完成 | SPECIFICATION / IMPLEMENTATION_PLAN / VERIFICATION / STRESS 已进入 `docs/` |
+| A01 请求并发 | 已实现，自动 smoke 通过 | Agent 主循环不再 await debug/serial；Serial/Debug/Detect 分流；`scripts/stress_agent.py basic` 100 请求 ping P95 0.8ms |
+| A02 输出隔离 | 已实现，待压测 | 串口 RX 改拉取环形缓冲；控制/批量输出分高/低优先级；低优先级队列有界 |
+| A03/A05 清理隔离 | 已实现，待压力复验 | Serial actor 线程、Debug actor、Job 清理分属独立上下文 |
+| A06 UI 渲染简化 | 已实现 | 未调试时只显示 Debug 按钮；后端字段按选择显示；新工程引导按需展开 |
+| D01/D02/D07 调试 Halt | 已实现，待硬件压测 | GDB 启用 `mi-async`；Halt 等待真实 `*stopped`，Ctrl-C 回退，J-Link 最后 `monitor halt`；不再乐观显示状态 |
+| S01/S02/S03 串口 | 已实现，待硬件压测 | 环形缓冲/seq/溢出提示/接收时间戳；TX 队列与 `serial_command_gap_ms`（默认 30ms）；页面合帧接收时间戳 |
+| N01–N05 新工程 | 部分实现，待端到端硬件验证 | 空白目录引导；最小 Cortex-M 生成（模板单测含 CMake configure/build 通过）；使用已有 ELF；`project.write` 可选权限。N03 Flash/J-Link 烧录与真实板卡步骤未执行 |
+| B01 精简 | 部分实现 | Agent 已做 actor/通道精简；插件 jobs/debug 完整保留，未删除功能；probe-rs 后端保留 |
+| B02 自动门禁 | 通过 | `pwsh -File scripts/verify.ps1` 全过（含 Agent/插件单测、wasm、manifest、page、JSON-RPC smoke、并发 stress、SHA、openidea-plugin check） |
+| 硬件 T01–T12 | 未执行 | 按用户要求，调用 J-Link/探针前必须另行通知并获批准；测试工程保持未修改 |

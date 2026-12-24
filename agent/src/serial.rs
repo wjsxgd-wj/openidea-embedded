@@ -1,25 +1,147 @@
 use crate::jobs::{notify_line, Out};
 use serde_json::{json, Value};
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Per-session receive buffer cap. The plugin pulls chunks by sequence number;
+/// if it falls behind, the oldest chunks are dropped and `droppedBytes` is
+/// reported explicitly instead of letting memory grow or blocking the reader.
+const DEFAULT_RING_BYTES: usize = 2 * 1024 * 1024;
+const DEFAULT_READ_CHUNKS: usize = 128;
+const DEFAULT_READ_BYTES: usize = 64 * 1024;
+const MAX_READ_CHUNKS: usize = 512;
+const MAX_READ_BYTES: usize = 256 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SerialChunk {
+    seq: u64,
+    ts_ms: u64,
+    text: String,
+    bytes: usize,
+}
+
+#[derive(Debug)]
+struct RingBuffer {
+    chunks: VecDeque<SerialChunk>,
+    bytes: usize,
+    max_bytes: usize,
+    next_seq: u64,
+    last_seq: u64,
+    dropped_bytes: u64,
+    closed: Option<String>,
+}
+
+impl RingBuffer {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            chunks: VecDeque::new(),
+            bytes: 0,
+            max_bytes: max_bytes.max(64 * 1024),
+            next_seq: 1,
+            last_seq: 0,
+            dropped_bytes: 0,
+            closed: None,
+        }
+    }
+
+    fn push(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        let bytes = text.len();
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        self.last_seq = seq;
+        self.chunks.push_back(SerialChunk { seq, ts_ms: now_ms(), text, bytes });
+        self.bytes += bytes;
+        while self.bytes > self.max_bytes && self.chunks.len() > 1 {
+            if let Some(old) = self.chunks.pop_front() {
+                self.bytes = self.bytes.saturating_sub(old.bytes);
+                self.dropped_bytes = self.dropped_bytes.saturating_add(old.bytes as u64);
+            }
+        }
+    }
+
+    fn mark_closed(&mut self, reason: String) {
+        if self.closed.is_none() {
+            self.closed = Some(reason);
+        }
+    }
+
+    fn read(&self, after_seq: u64, max_chunks: usize, max_bytes: usize) -> Value {
+        let max_chunks = max_chunks.clamp(1, MAX_READ_CHUNKS);
+        let max_bytes = max_bytes.clamp(1, MAX_READ_BYTES);
+        let mut chunks = Vec::new();
+        let mut total = 0usize;
+        let mut next_seq = after_seq;
+        for chunk in &self.chunks {
+            if chunk.seq <= after_seq {
+                continue;
+            }
+            if !chunks.is_empty() && total + chunk.bytes > max_bytes {
+                break;
+            }
+            total += chunk.bytes;
+            next_seq = chunk.seq;
+            chunks.push(json!({
+                "seq": chunk.seq,
+                "ts": chunk.ts_ms,
+                "text": chunk.text,
+            }));
+            if chunks.len() >= max_chunks {
+                break;
+            }
+        }
+        // With no buffered data, advance an uninitialized cursor to the last
+        // sequence already lost so old chunks are not requested again forever.
+        if chunks.is_empty() && after_seq == 0 {
+            next_seq = self.last_seq;
+        }
+        let oldest_seq = self.chunks.front().map(|c| c.seq).unwrap_or(self.last_seq);
+        json!({
+            "chunks": chunks,
+            "nextSeq": next_seq,
+            "lastSeq": self.last_seq,
+            "oldestSeq": oldest_seq,
+            "droppedBytes": self.dropped_bytes,
+            "overflow": self.dropped_bytes > 0,
+            "closed": self.closed.is_some(),
+            "closedReason": self.closed,
+        })
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+struct WriteRequest {
+    text: Vec<u8>,
+    gap_ms: u64,
+}
 
 struct Session {
-    port: Mutex<Box<dyn SerialPort>>,
     stop: Arc<AtomicBool>,
     reader: Option<JoinHandle<()>>,
+    writer: Option<JoinHandle<()>>,
+    write_tx: Option<Sender<WriteRequest>>,
+    buffer: Arc<Mutex<RingBuffer>>,
     #[allow(dead_code)]
     name: String,
     #[allow(dead_code)]
     baud: u32,
 }
 
-/// Serial ports opened by the Agent. Each open port owns a reader thread that
-/// forwards received text to the plugin as `serial.data` notifications.
+/// Serial ports opened by the Agent. Each session has a reader thread that fills
+/// a bounded ring buffer and a writer thread that sends queued TX payloads in
+/// order. RX data is pulled by the plugin via `serial.read`; it is never pushed
+/// through stdout, so a busy or hidden view cannot block the Agent.
 pub struct SerialManager {
     next_id: u64,
     sessions: Arc<Mutex<HashMap<u64, Session>>>,
@@ -69,18 +191,25 @@ impl SerialManager {
             .flow_control(FlowControl::None)
             .open()
             .map_err(|error| (-32000, format!("cannot open {name} at {baud}: {error}")))?;
-        let mut reader = port
+        let mut reader_port = port
             .try_clone()
             .map_err(|error| (-32000, format!("cannot clone {name}: {error}")))?;
+        let mut writer_port = port
+            .try_clone()
+            .map_err(|error| (-32000, format!("cannot clone {name}: {error}")))?;
+        drop(port);
 
         self.next_id += 1;
         let session_id = self.next_id;
         let stop = Arc::new(AtomicBool::new(false));
+        let buffer = Arc::new(Mutex::new(RingBuffer::new(DEFAULT_RING_BYTES)));
+
         let stop_reader = stop.clone();
+        let buffer_reader = buffer.clone();
         let out_reader = out.clone();
         let thread_name = name.clone();
         let reader_thread = std::thread::Builder::new()
-            .name(format!("serial-{name}"))
+            .name(format!("serial-rx-{name}"))
             .spawn(move || {
                 let mut buf = [0u8; 1024];
                 let mut pending: Vec<u8> = Vec::new();
@@ -88,22 +217,25 @@ impl SerialManager {
                     if stop_reader.load(Ordering::Relaxed) {
                         break;
                     }
-                    match reader.read(&mut buf) {
+                    match reader_port.read(&mut buf) {
                         Ok(0) => continue,
                         Ok(n) => {
                             let text = decode_utf8_stream(&mut pending, &buf[..n]);
                             if !text.is_empty() {
-                                let _ = out_reader.send(notify_line(
-                                    "serial.data",
-                                    json!({ "sessionId": session_id, "text": text }),
-                                ));
+                                if let Ok(mut guard) = buffer_reader.lock() {
+                                    guard.push(text);
+                                }
                             }
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => continue,
                         Err(error) => {
+                            let reason = error.to_string();
+                            if let Ok(mut guard) = buffer_reader.lock() {
+                                guard.mark_closed(reason.clone());
+                            }
                             let _ = out_reader.send(notify_line(
                                 "serial.closed",
-                                json!({ "sessionId": session_id, "reason": error.to_string() }),
+                                json!({ "sessionId": session_id, "reason": reason }),
                             ));
                             break;
                         }
@@ -112,24 +244,70 @@ impl SerialManager {
             })
             .map_err(|error| (-32000, format!("cannot start reader thread for {thread_name}: {error}")))?;
 
+        let stop_writer = stop.clone();
+        let buffer_writer = buffer.clone();
+        let out_writer = out.clone();
+        let write_name = name.clone();
+        let (write_tx, write_rx) = mpsc::channel::<WriteRequest>();
+        let writer_thread = std::thread::Builder::new()
+            .name(format!("serial-tx-{name}"))
+            .spawn(move || run_writer(write_name, write_rx, &mut writer_port, stop_writer, buffer_writer, out_writer, session_id))
+            .map_err(|error| (-32000, format!("cannot start writer thread for {name}: {error}")))?;
+
         self.sessions.lock().unwrap().insert(
             session_id,
-            Session { port: Mutex::new(port), stop, reader: Some(reader_thread), name: name.clone(), baud },
+            Session {
+                stop,
+                reader: Some(reader_thread),
+                writer: Some(writer_thread),
+                write_tx: Some(write_tx),
+                buffer,
+                name: name.clone(),
+                baud,
+            },
         );
         Ok(json!({ "sessionId": session_id, "port": name, "baud": baud }))
     }
 
+    /// Queues a TX payload. The writer thread sends requests in order; `gapMs`
+    /// is the pacing delay inserted after this payload before the next one.
     pub fn write(&self, params: &Value) -> Result<Value, (i32, String)> {
         let session_id = session_param(params)?;
         let text = params.get("text").and_then(Value::as_str).unwrap_or("");
+        let gap_ms = params.get("gapMs").and_then(Value::as_u64).unwrap_or(0).min(2000);
         let sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get(&session_id)
             .ok_or((-32001, format!("serial session {session_id} is not open")))?;
-        let mut port = session.port.lock().unwrap();
-        port.write_all(text.as_bytes()).map_err(|error| (-32000, format!("serial write failed: {error}")))?;
-        port.flush().map_err(|error| (-32000, format!("serial flush failed: {error}")))?;
-        Ok(json!({ "written": text.len() }))
+        let tx = session
+            .write_tx
+            .as_ref()
+            .ok_or((-32001, format!("serial session {session_id} is closing")))?;
+        tx.send(WriteRequest { text: text.as_bytes().to_vec(), gap_ms })
+            .map_err(|_| (-32000, "serial writer is not running".to_string()))?;
+        Ok(json!({ "written": text.len(), "queued": true }))
+    }
+
+    /// Returns chunks after `afterSeq` from the bounded receive buffer.
+    pub fn read(&self, params: &Value) -> Result<Value, (i32, String)> {
+        let session_id = session_param(params)?;
+        let after_seq = params.get("afterSeq").and_then(Value::as_u64).unwrap_or(0);
+        let max_chunks = params
+            .get("maxChunks")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(DEFAULT_READ_CHUNKS);
+        let max_bytes = params
+            .get("maxBytes")
+            .and_then(Value::as_u64)
+            .map(|v| v as usize)
+            .unwrap_or(DEFAULT_READ_BYTES);
+        let sessions = self.sessions.lock().unwrap();
+        let session = sessions
+            .get(&session_id)
+            .ok_or((-32001, format!("serial session {session_id} is not open")))?;
+        let guard = session.buffer.lock().unwrap();
+        Ok(guard.read(after_seq, max_chunks, max_bytes))
     }
 
     pub fn close(&mut self, params: &Value) -> Result<Value, (i32, String)> {
@@ -138,10 +316,15 @@ impl SerialManager {
         match removed {
             Some(mut session) => {
                 session.stop.store(true, Ordering::Relaxed);
+                // Dropping the sender wakes the writer queue; both threads use
+                // short timeouts so close stays bounded.
+                session.write_tx.take();
+                if let Some(handle) = session.writer.take() {
+                    let _ = handle.join();
+                }
                 if let Some(handle) = session.reader.take() {
                     let _ = handle.join();
                 }
-                drop(session.port);
                 Ok(json!({ "closed": true, "sessionId": session_id }))
             }
             None => Ok(json!({ "closed": false, "sessionId": session_id })),
@@ -152,6 +335,47 @@ impl SerialManager {
         let ids: Vec<u64> = self.sessions.lock().unwrap().keys().copied().collect();
         for id in ids {
             let _ = self.close(&json!({ "sessionId": id }));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_writer(
+    name: String,
+    rx: Receiver<WriteRequest>,
+    port: &mut Box<dyn SerialPort>,
+    stop: Arc<AtomicBool>,
+    buffer: Arc<Mutex<RingBuffer>>,
+    out: Out,
+    session_id: u64,
+) {
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        let request = match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(request) => request,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        if let Err(error) = port.write_all(&request.text).and_then(|_| port.flush()) {
+            let reason = format!("serial write failed on {name}: {error}");
+            if let Ok(mut guard) = buffer.lock() {
+                guard.mark_closed(reason.clone());
+            }
+            let _ = out.send(notify_line(
+                "serial.closed",
+                json!({ "sessionId": session_id, "reason": reason }),
+            ));
+            break;
+        }
+        // Pace the next payload after this one. Sleep in short slices so close
+        // does not have to wait for a long configured gap.
+        let mut remaining = Duration::from_millis(request.gap_ms);
+        while !remaining.is_zero() && !stop.load(Ordering::Relaxed) {
+            let slice = remaining.min(Duration::from_millis(25));
+            std::thread::sleep(slice);
+            remaining = remaining.saturating_sub(slice);
         }
     }
 }
@@ -204,7 +428,7 @@ pub fn decode_utf8_stream(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::decode_utf8_stream;
+    use super::{decode_utf8_stream, RingBuffer};
 
     #[test]
     fn passes_ascii_through() {
@@ -216,11 +440,11 @@ mod tests {
     #[test]
     fn joins_a_character_split_across_chunks() {
         let mut pending = Vec::new();
-        let bytes = "温度\n".as_bytes();
-        // First chunk ends after "温" plus the first byte of "度".
-        assert_eq!(decode_utf8_stream(&mut pending, &bytes[..4]), "温");
+        let bytes = "中文\n".as_bytes();
+        // First chunk ends after "中" plus the first byte of "文".
+        assert_eq!(decode_utf8_stream(&mut pending, &bytes[..4]), "中");
         assert_eq!(pending, &[bytes[3]]);
-        assert_eq!(decode_utf8_stream(&mut pending, &bytes[4..]), "度\n");
+        assert_eq!(decode_utf8_stream(&mut pending, &bytes[4..]), "文\n");
         assert!(pending.is_empty());
     }
 
@@ -229,5 +453,58 @@ mod tests {
         let mut pending = Vec::new();
         let text = decode_utf8_stream(&mut pending, &[b'a', 0xFF, b'b']);
         assert_eq!(text, "a\u{FFFD}b");
+    }
+
+    #[test]
+    fn ring_buffer_reads_by_sequence_without_losing_order() {
+        let mut ring = RingBuffer::new(64 * 1024);
+        ring.push("one\n".into());
+        ring.push("two\n".into());
+        ring.push("three\n".into());
+        let page = ring.read(0, 2, 1024);
+        assert_eq!(page["chunks"].as_array().unwrap().len(), 2);
+        assert_eq!(page["nextSeq"], 2);
+        assert_eq!(page["chunks"][0]["text"], "one\n");
+        assert_eq!(page["chunks"][1]["text"], "two\n");
+        let rest = ring.read(2, 8, 1024);
+        assert_eq!(rest["chunks"].as_array().unwrap().len(), 1);
+        assert_eq!(rest["chunks"][0]["seq"], 3);
+        assert_eq!(rest["nextSeq"], 3);
+        let empty = ring.read(3, 8, 1024);
+        assert_eq!(empty["chunks"].as_array().unwrap().len(), 0);
+        assert_eq!(empty["nextSeq"], 3);
+    }
+
+    #[test]
+    fn ring_buffer_overflow_is_bounded_and_reported() {
+        // RingBuffer::new clamps to a 64 KiB minimum, so exceed that.
+        let mut ring = RingBuffer::new(16 * 1024);
+        for i in 0..80 {
+            ring.push(format!("{i:0>1023}\n"));
+        }
+        let page = ring.read(0, 512, 1024 * 1024);
+        assert_eq!(page["overflow"], true);
+        assert!(page["droppedBytes"].as_u64().unwrap() > 0);
+        let chunks = page["chunks"].as_array().unwrap();
+        assert!(!chunks.is_empty());
+        // Newest chunk is retained, oldest chunks were dropped.
+        assert!(chunks.last().unwrap()["text"].as_str().unwrap().trim_end().ends_with("79"));
+        let first_seq = chunks[0]["seq"].as_u64().unwrap();
+        assert!(first_seq > 1);
+        let buffer_bytes: usize = chunks
+            .iter()
+            .map(|c| c["text"].as_str().unwrap().len())
+            .sum();
+        assert!(buffer_bytes <= 64 * 1024 + 1024);
+    }
+
+    #[test]
+    fn uninitialized_reader_advances_over_dropped_prefix() {
+        let mut ring = RingBuffer::new(64 * 1024);
+        ring.push("a".into());
+        ring.push("b".into());
+        // Simulate the reader starting after a gap: only oldest->newest matter.
+        let page = ring.read(0, 1, 1024);
+        assert_eq!(page["nextSeq"], 1);
     }
 }

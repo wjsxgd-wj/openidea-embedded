@@ -4,6 +4,7 @@ mod jobs;
 mod probe;
 mod serial;
 mod toolpath;
+#[allow(dead_code)]
 mod ws;
 
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
@@ -11,10 +12,12 @@ use jobs::{JobManager, Out};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::mpsc as std_mpsc;
+use std::time::Duration;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
-    sync::mpsc,
+    sync::{mpsc, oneshot},
 };
 
 #[tokio::main]
@@ -26,32 +29,65 @@ async fn main() {
     }
 }
 
+struct ActorRequest {
+    id: Value,
+    method: String,
+    params: Value,
+}
+
+enum DebugCommand {
+    Request(ActorRequest),
+    Shutdown(oneshot::Sender<()>),
+}
+
+enum SerialCommand {
+    Request(ActorRequest),
+    Shutdown(std_mpsc::Sender<()>),
+}
+
 struct App {
     jobs: JobManager,
-    serial: serial::SerialManager,
-    debug: debug::DebugManager,
+    debug_tx: mpsc::UnboundedSender<DebugCommand>,
+    serial_tx: std_mpsc::Sender<SerialCommand>,
+}
+
+fn send_result(out: &Out, id: Value, result: Result<Value, (i32, String)>) {
+    let response = match result {
+        Ok(value) => RpcResponse::success(id, value),
+        Err((code, message)) => RpcResponse::failure(id, code, message),
+    };
+    if let Ok(line) = serde_json::to_string(&response) {
+        let _ = out.send(line);
+    }
 }
 
 async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
-    // Loopback WebSocket relay for event-driven plugins (optional: the plugin
-    // falls back to stdout polling when it cannot connect).
-    let (ws_tx, ws_url) = match ws::start().await {
-        Some((tx, url)) => (Some(tx), Some(url)),
-        None => (None, None),
-    };
-
-    // One writer task owns stdout so responses and job/serial notifications
-    // never interleave mid-line. Every line is mirrored to the WebSocket relay.
-    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    // Control responses and state events use the high-priority lane. High-volume
+    // job/debug console output uses a bounded low-priority lane, so a busy build
+    // or console cannot bury a Halt/serial response or grow memory without bound.
+    // Serial RX never uses either lane: the plugin pulls it from the ring buffer.
+    let (high_tx, mut high_rx) = mpsc::unbounded_channel::<String>();
+    let (low_tx, mut low_rx) = mpsc::channel::<String>(4096);
+    let out = Out::new(high_tx, low_tx);
     let writer = tokio::spawn(async move {
         let mut writer = tokio::io::BufWriter::new(stdout);
-        while let Some(line) = out_rx.recv().await {
-            if let Some(tx) = &ws_tx {
-                let _ = tx.send(line.clone());
-            }
+        let mut high_open = true;
+        let mut low_open = true;
+        while high_open || low_open {
+            let line = tokio::select! {
+                biased;
+                line = high_rx.recv(), if high_open => match line {
+                    Some(line) => line,
+                    None => { high_open = false; continue; }
+                },
+                line = low_rx.recv(), if low_open => match line {
+                    Some(line) => line,
+                    None => { low_open = false; continue; }
+                },
+            };
             if writer.write_all(line.as_bytes()).await.is_err() {
                 break;
             }
@@ -63,16 +99,51 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
-    if let Some(url) = ws_url {
-        let _ = out_tx.send(jobs::notify_line("agent.transport", json!({ "websocket": url })));
-    }
+
+    // Debug and serial each run in their own actor. Long debug starts/stops or
+    // blocking COM-port operations never hold up the stdin reader or each other.
+    let debug_out = out.clone();
+    let (debug_tx, mut debug_rx) = mpsc::unbounded_channel::<DebugCommand>();
+    let debug_task = tokio::spawn(async move {
+        let mut debug = debug::DebugManager::new();
+        while let Some(command) = debug_rx.recv().await {
+            match command {
+                DebugCommand::Request(request) => {
+                    let result = handle_debug(&mut debug, &request, &debug_out).await;
+                    send_result(&debug_out, request.id, result);
+                }
+                DebugCommand::Shutdown(ack) => {
+                    let _ = debug.stop(&debug_out).await;
+                    let _ = ack.send(());
+                    break;
+                }
+            }
+        }
+    });
+
+    let serial_out = out.clone();
+    let (serial_tx, serial_rx) = std_mpsc::channel::<SerialCommand>();
+    let serial_task = std::thread::Builder::new()
+        .name("serial-actor".into())
+        .spawn(move || {
+            let mut serial = serial::SerialManager::new();
+            while let Ok(command) = serial_rx.recv() {
+                match command {
+                    SerialCommand::Request(request) => {
+                        let result = handle_serial(&mut serial, &request, &serial_out);
+                        send_result(&serial_out, request.id, result);
+                    }
+                    SerialCommand::Shutdown(ack) => {
+                        serial.close_all();
+                        let _ = ack.send(());
+                        break;
+                    }
+                }
+            }
+        })?;
 
     let mut reader = BufReader::new(stdin);
-    let mut app = App {
-        jobs: JobManager::new(),
-        serial: serial::SerialManager::new(),
-        debug: debug::DebugManager::new(),
-    };
+    let mut app = App { jobs: JobManager::new(), debug_tx, serial_tx };
     let mut line = Vec::with_capacity(4096);
 
     loop {
@@ -93,7 +164,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         }
 
         let response = match serde_json::from_slice::<RpcRequest>(&line) {
-            Ok(request) => dispatch(request, &mut app, &out_tx).await,
+            Ok(request) => dispatch(request, &mut app, &out).await,
             Err(error) => {
                 eprintln!("invalid JSON-RPC request: {error}");
                 continue;
@@ -103,15 +174,25 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if let Some(response) = response
             && let Ok(encoded) = serde_json::to_string(&response)
         {
-            let _ = out_tx.send(encoded);
+            let _ = out.send(encoded);
         }
     }
 
-    // stdin closed: stop the jobs we started, then let the writer drain.
+    // stdin closed: stop jobs, debug sessions and serial ports, then let the
+    // writer drain. Each subsystem cleans only its own process tree/handles.
     app.jobs.cancel_all();
-    app.serial.close_all();
-    let _ = app.debug.stop(&out_tx).await;
-    drop(out_tx);
+    let (debug_ack_tx, debug_ack_rx) = oneshot::channel();
+    if app.debug_tx.send(DebugCommand::Shutdown(debug_ack_tx)).is_ok() {
+        let _ = tokio::time::timeout(Duration::from_secs(3), debug_ack_rx).await;
+    }
+    let (serial_ack_tx, serial_ack_rx) = std_mpsc::channel();
+    if app.serial_tx.send(SerialCommand::Shutdown(serial_ack_tx)).is_ok() {
+        let _ = serial_ack_rx.recv_timeout(Duration::from_secs(3));
+    }
+    let _ = debug_task.await;
+    let _ = serial_task.join();
+    drop(app);
+    drop(out);
     let _ = writer.await;
     Ok(())
 }
@@ -122,6 +203,54 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
         return Some(RpcResponse::failure(id, -32600, "Invalid JSON-RPC version"));
     }
     let params = if request.params.is_null() { json!({}) } else { request.params.clone() };
+
+    // Route the two stateful, potentially blocking subsystems to their actors.
+    if request.method.starts_with("debug.") {
+        let actor = ActorRequest { id: id.clone(), method: request.method, params };
+        return match app.debug_tx.send(DebugCommand::Request(actor)) {
+            Ok(()) => None,
+            Err(_) => Some(RpcResponse::failure(id, -32000, "Debug actor is not running")),
+        };
+    }
+    if request.method.starts_with("serial.") {
+        let actor = ActorRequest { id: id.clone(), method: request.method, params };
+        return match app.serial_tx.send(SerialCommand::Request(actor)) {
+            Ok(()) => None,
+            Err(_) => Some(RpcResponse::failure(id, -32000, "Serial actor is not running")),
+        };
+    }
+
+    // Detection commands can take seconds (toolchain --version, probe scan);
+    // run them in background tasks so ping/serial/debug remain responsive.
+    match request.method.as_str() {
+        "toolchain.detect" => {
+            let out = out.clone();
+            let task_id = id.clone();
+            tokio::spawn(async move {
+                let result = detect_toolchain().await;
+                send_result(&out, task_id, result);
+            });
+            return None;
+        }
+        "probe.list" => {
+            let out = out.clone();
+            let task_id = id.clone();
+            tokio::spawn(async move {
+                let result = probe::probe_list(&params).await;
+                send_result(&out, task_id, result);
+            });
+            return None;
+        }
+        "job.start" => {
+            return match app.jobs.start(&params, out, &id) {
+                // The job manager already wrote the success response (it must come
+                // before any notification from the job).
+                Ok(()) => None,
+                Err(error) => Some(RpcResponse::failure(id, error.0, error.1)),
+            };
+        }
+        _ => {}
+    }
 
     let result = match request.method.as_str() {
         "system.ping" => Ok(json!({
@@ -136,7 +265,6 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
             "platform": std::env::consts::OS,
             "architecture": std::env::consts::ARCH
         })),
-        "toolchain.detect" => detect_toolchain().await,
         "project.inspect" => {
             let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             Ok(inspect::project_inspect(&root))
@@ -149,30 +277,7 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
             let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             inspect::file_glob(&root, &params)
         }
-        "probe.list" => probe::probe_list(&params).await,
-        "job.start" => match app.jobs.start(&params, out, &id) {
-            // The job manager already wrote the success response (it must come
-            // before any notification from the job).
-            Ok(()) => return None,
-            Err(error) => Err(error),
-        },
         "job.cancel" => app.jobs.cancel(&params, out),
-        "serial.list" => app.serial.list(),
-        "serial.open" => app.serial.open(&params, out),
-        "serial.write" => app.serial.write(&params),
-        "serial.close" => app.serial.close(&params),
-        "debug.start" => app.debug.start(&params, out).await,
-        "debug.stop" => app.debug.stop(out).await,
-        "debug.continue" => app.debug.simple("-exec-continue", out).await,
-        "debug.halt" => app.debug.simple("-exec-interrupt", out).await,
-        "debug.step_over" => app.debug.simple("-exec-next", out).await,
-        "debug.step_into" => app.debug.simple("-exec-step", out).await,
-        "debug.step_out" => app.debug.simple("-exec-finish", out).await,
-        "debug.reset" => app.debug.reset(out).await,
-        "debug.refresh" => app.debug.queries(out).await,
-        "debug.break_list" => app.debug.queries(out).await,
-        "debug.break_insert" => app.debug.insert_breakpoint(&params, out).await,
-        "debug.break_delete" => app.debug.delete_breakpoint(&params, out).await,
         _ => Err((-32601, format!("Method not found: {}", request.method))),
     };
 
@@ -180,6 +285,42 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
         Ok(value) => RpcResponse::success(id, value),
         Err((code, message)) => RpcResponse::failure(id, code, message),
     })
+}
+
+async fn handle_debug(
+    debug: &mut debug::DebugManager,
+    request: &ActorRequest,
+    out: &Out,
+) -> Result<Value, (i32, String)> {
+    match request.method.as_str() {
+        "debug.start" => debug.start(&request.params, out).await,
+        "debug.stop" => debug.stop(out).await,
+        "debug.halt" => debug.halt(out).await,
+        "debug.continue" => debug.simple("-exec-continue", out).await,
+        "debug.step_over" => debug.simple("-exec-next", out).await,
+        "debug.step_into" => debug.simple("-exec-step", out).await,
+        "debug.step_out" => debug.simple("-exec-finish", out).await,
+        "debug.reset" => debug.reset(out).await,
+        "debug.refresh" | "debug.break_list" => debug.queries(out).await,
+        "debug.break_insert" => debug.insert_breakpoint(&request.params, out).await,
+        "debug.break_delete" => debug.delete_breakpoint(&request.params, out).await,
+        _ => Err((-32601, format!("Method not found: {}", request.method))),
+    }
+}
+
+fn handle_serial(
+    serial: &mut serial::SerialManager,
+    request: &ActorRequest,
+    out: &Out,
+) -> Result<Value, (i32, String)> {
+    match request.method.as_str() {
+        "serial.list" => serial.list(),
+        "serial.open" => serial.open(&request.params, out),
+        "serial.write" => serial.write(&request.params),
+        "serial.read" => serial.read(&request.params),
+        "serial.close" => serial.close(&request.params),
+        _ => Err((-32601, format!("Method not found: {}", request.method))),
+    }
 }
 
 async fn detect_toolchain() -> Result<Value, (i32, String)> {
@@ -243,6 +384,18 @@ fn resolve_under(root: &PathBuf, relative: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    fn test_out() -> (Out, UnboundedReceiver<String>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        (Out::for_tests(tx), rx)
+    }
+
+    fn test_app() -> App {
+        let (debug_tx, _debug_rx) = mpsc::unbounded_channel();
+        let (serial_tx, _serial_rx) = std_mpsc::channel();
+        App { jobs: JobManager::new(), debug_tx, serial_tx }
+    }
 
     #[tokio::test]
     async fn unknown_method_returns_method_not_found() {
@@ -252,13 +405,9 @@ mod tests {
             method: "not.a.method".into(),
             params: Value::Null,
         };
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let mut app = App {
-            jobs: JobManager::new(),
-            serial: serial::SerialManager::new(),
-            debug: debug::DebugManager::new(),
-        };
-        let response = dispatch(request, &mut app, &tx).await.unwrap();
+        let mut app = test_app();
+        let (out, _rx) = test_out();
+        let response = dispatch(request, &mut app, &out).await.unwrap();
         assert_eq!(response.error.unwrap().code, -32601);
     }
 
@@ -270,22 +419,18 @@ mod tests {
             method: "system.ping".into(),
             params: Value::Null,
         };
-        let (tx, _rx) = mpsc::unbounded_channel();
-        let mut app = App {
-            jobs: JobManager::new(),
-            serial: serial::SerialManager::new(),
-            debug: debug::DebugManager::new(),
-        };
-        let response = dispatch(request, &mut app, &tx).await.unwrap();
+        let mut app = test_app();
+        let (out, _rx) = test_out();
+        let response = dispatch(request, &mut app, &out).await.unwrap();
         assert_eq!(response.result.unwrap()["protocolVersion"], PROTOCOL_VERSION);
     }
 
     #[cfg(windows)]
     #[tokio::test]
     async fn job_runs_to_completion_and_streams_its_output() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (out, mut rx) = test_out();
         let mut jobs = JobManager::new();
-        jobs.start(&json!({"kind": "custom", "program": "cmd", "args": ["/C", "echo", "hello-job"]}), &tx, &json!(1))
+        jobs.start(&json!({"kind": "custom", "program": "cmd", "args": ["/C", "echo", "hello-job"]}), &out, &json!(1))
             .unwrap();
         let response: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
         assert_eq!(response["id"], 1);
@@ -313,17 +458,17 @@ mod tests {
     #[cfg(windows)]
     #[tokio::test]
     async fn job_cancel_stops_a_running_job() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (out, mut rx) = test_out();
         let mut jobs = JobManager::new();
         jobs.start(
             &json!({"kind": "custom", "program": "cmd", "args": ["/C", "ping", "-n", "30", "127.0.0.1"]}),
-            &tx,
+            &out,
             &json!(2),
         )
         .unwrap();
         let response: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
         let job_id = response["result"]["jobId"].as_u64().unwrap();
-        let cancelled = jobs.cancel(&json!({"jobId": job_id}), &tx).unwrap();
+        let cancelled = jobs.cancel(&json!({"jobId": job_id}), &out).unwrap();
         assert_eq!(cancelled["cancelled"], true);
         let mut exit = None;
         while let Some(line) = rx.recv().await {
@@ -336,16 +481,16 @@ mod tests {
         let exit = exit.unwrap();
         assert_eq!(exit["cancelled"], true);
         assert_eq!(exit["success"], false);
-        assert_eq!(jobs.cancel(&json!({"jobId": job_id}), &tx).unwrap()["cancelled"], false);
+        assert_eq!(jobs.cancel(&json!({"jobId": job_id}), &out).unwrap()["cancelled"], false);
     }
 
     #[tokio::test]
     async fn job_response_always_precedes_notifications_even_when_start_fails() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (out, mut rx) = test_out();
         let mut jobs = JobManager::new();
         jobs.start(
             &json!({"kind": "custom", "program": "openidea-definitely-missing-program-xyz", "args": []}),
-            &tx,
+            &out,
             &json!(9),
         )
         .unwrap();

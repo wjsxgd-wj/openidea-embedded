@@ -218,13 +218,14 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
 
 ### 4.1 Permissions (why each capability is needed)
 
-The plugin requests only three optional capabilities and **no** `network:` capability:
+The plugin requests four optional capabilities (`project.write` is only for optional new-project scaffolding) and **no** `network:` capability:
 
 | Capability | Risk | Purpose |
 |---|---|---|
 | `project.read` | Low | Read the current project root and `CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `Kconfig`, etc. to auto-fill configuration; never writes project files |
 | `storage` | Low | Persist workbench configuration (preset, command templates, debug backend, serial port, quick commands) per project across reloads/restarts |
 | `process:openidea-embedded-agent` | **High** | Start the local Agent process built from the same open-source repository: project inspection, toolchain detection, user-configured build/flash commands, GDB server + GDB, serial ports. OpenIDEA's WASM sandbox has no serial-port, raw TCP or long-lived process-tree APIs, and its synchronous call model does not suit long sessions, so these operations live in the native Agent |
+| `project.write` | Low (optional) | Generate a minimal Cortex-M project skeleton only after the user confirms the new-project prompt in a folder without a build. Never overwrites existing files; no debug adapter or native run configuration is written |
 
 If `process:openidea-embedded-agent` is denied, the UI still opens and configuration can be edited, but project inspection,
 build, flash, debug and serial are unavailable. External tools (`cmake`, `arm-none-eabi-gcc`, `arm-none-eabi-gdb`,
