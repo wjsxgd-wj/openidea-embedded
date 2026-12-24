@@ -40,6 +40,10 @@ pub struct ProjectConfig {
     /// Minimum gap between queued serial TX payloads, in milliseconds.
     /// Back-to-back quick commands otherwise overrun some MCU UART/line buffers.
     pub serial_command_gap_ms: u32,
+    /// Wait for this much RX silence before sending the next queued payload.
+    /// Prevents sending while the MCU is still printing/echoing and may be
+    /// unable to service its UART receive interrupt.
+    pub serial_idle_ms: u32,
     /// Where the serial pane sits inside the Embedded page: "right" | "bottom" | "tab".
     pub serial_position: String,
     /// Show the quick-command column next to the serial terminal.
@@ -83,7 +87,8 @@ impl Default for ProjectConfig {
             serial_port: String::new(),
             serial_baud: 115200,
             serial_line_ending: "\r\n".into(),
-            serial_command_gap_ms: 30,
+            serial_command_gap_ms: 60,
+            serial_idle_ms: 50,
             serial_position: "right".into(),
             serial_quick_visible: true,
             serial_quick_commands: Vec::new(),
@@ -150,7 +155,8 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     }
     config.serial_port = clean(config.serial_port, 64);
     config.serial_baud = config.serial_baud.clamp(300, 4_000_000);
-config.serial_command_gap_ms = config.serial_command_gap_ms.min(2000);
+config.serial_command_gap_ms = config.serial_command_gap_ms.min(5000);
+config.serial_idle_ms = config.serial_idle_ms.min(5000);
     config.serial_line_ending = match config.serial_line_ending.as_str() {
         "\\n" | "\n" => "\n".into(),
         "\\r" | "\r" => "\r".into(),

@@ -254,6 +254,8 @@ struct SessionState {
     serial_read_pending: bool,
     /// Last reported dropped byte count for the current serial session.
     serial_overflow_reported: u64,
+    /// One-shot diagnostic for "probe found but target attach failed" output.
+    target_attach_warned: bool,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
     /// Tail of a possibly incomplete ANSI sequence for the plain-text Output tab.
@@ -631,12 +633,25 @@ impl SessionState {
                         }
                     }
                 }
-                "job.output" => post(&json!({
-                    "type": "log",
-                    "jobId": params["jobId"],
-                    "stream": params["stream"],
-                    "text": params["text"],
-                })),
+                "job.output" => {
+                    let text = params["text"].as_str().unwrap_or("");
+                    if !self.target_attach_warned
+                        && (text.contains("Could not connect to the target device")
+                            || text.contains("Failed to attach to CPU"))
+                    {
+                        self.target_attach_warned = true;
+                        post(&json!({
+                            "type": "notice",
+                            "message": "Target attach failed: the probe is visible to the IDE, but the MCU did not answer. Check board power / soft-power button (VTref), SWD wiring and reset, then retry (a lower SWD speed may help).",
+                        }));
+                    }
+                    post(&json!({
+                        "type": "log",
+                        "jobId": params["jobId"],
+                        "stream": params["stream"],
+                        "text": text,
+                    }));
+                }
                 "job.exit" => self.on_job_exit(params),
                 "serial.data" => {
                     // Legacy push path; current Agents deliver RX via serial.read.
@@ -784,6 +799,7 @@ impl SessionState {
             }
             Pending::SerialWrite => {}
             Pending::StartJob { kind, label, chain_flash } => {
+                self.target_attach_warned = false;
                 if let Some(job_id) = result["jobId"].as_u64() {
                     self.jobs.insert(job_id, JobState { kind: kind.clone(), label: label.clone(), running: true });
                     self.active_job = Some(job_id);
@@ -1496,10 +1512,14 @@ impl SessionState {
             _ => self.config.as_ref().map(|c| c.serial_line_ending.clone()).unwrap_or_else(|| "\r\n".into()),
         };
         let payload = format!("{text}{ending}");
-        let gap_ms = self.config.as_ref().map(|c| c.serial_command_gap_ms).unwrap_or(30);
+        let (gap_ms, idle_ms) = self
+            .config
+            .as_ref()
+            .map(|c| (c.serial_command_gap_ms, c.serial_idle_ms))
+            .unwrap_or((60, 50));
         if let Err(error) = self.agent_request(
             "serial.write",
-            json!({ "sessionId": session_id, "text": payload, "gapMs": gap_ms }),
+            json!({ "sessionId": session_id, "text": payload, "gapMs": gap_ms, "idleMs": idle_ms }),
             Pending::SerialWrite,
         ) {
             post_error("serial.send", &error);
@@ -1528,9 +1548,22 @@ impl SessionState {
         Ok(())
     }
 
-    fn handle_serial_chunk(&mut self, text: &str, _ts: Option<u64>) {
+    fn handle_serial_chunk(&mut self, text: &str, ts: Option<u64>) {
         if text.is_empty() {
             return;
+        }
+        if let Some(agent_ms) = ts {
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis() as u64)
+                .unwrap_or(agent_ms);
+            let lag = now_ms.saturating_sub(agent_ms);
+            if lag > 300 {
+                host::log(
+                    LogLevel::Warn,
+                    &format!("openidea-embedded: serial RX drain lag {lag} ms (agent ts {agent_ms})"),
+                );
+            }
         }
         if let Some(started) = self.serial_send_started.take() {
             host::log(
@@ -1551,7 +1584,7 @@ impl SessionState {
             let _ = host::output_append(OUTPUT_CHANNEL, &clean);
         }
         // The page receives raw text (and optionally the Agent RX timestamp).
-        post(&json!({ "type": "serial", "text": text, "ts": _ts }));
+        post(&json!({ "type": "serial", "text": text, "ts": ts }));
     }
 
     fn on_serial_read(&mut self, result: Value) {

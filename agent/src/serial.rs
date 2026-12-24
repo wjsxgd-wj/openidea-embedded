@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -124,6 +124,7 @@ fn now_ms() -> u64 {
 struct WriteRequest {
     text: Vec<u8>,
     gap_ms: u64,
+    idle_ms: u64,
 }
 
 struct Session {
@@ -203,6 +204,8 @@ impl SerialManager {
         let session_id = self.next_id;
         let stop = Arc::new(AtomicBool::new(false));
         let buffer = Arc::new(Mutex::new(RingBuffer::new(DEFAULT_RING_BYTES)));
+        let last_rx_ms = Arc::new(AtomicU64::new(0));
+        let last_rx_reader = last_rx_ms.clone();
 
         let stop_reader = stop.clone();
         let buffer_reader = buffer.clone();
@@ -222,6 +225,7 @@ impl SerialManager {
                         Ok(n) => {
                             let text = decode_utf8_stream(&mut pending, &buf[..n]);
                             if !text.is_empty() {
+                                last_rx_reader.store(now_ms(), Ordering::SeqCst);
                                 if let Ok(mut guard) = buffer_reader.lock() {
                                     guard.push(text);
                                 }
@@ -251,7 +255,18 @@ impl SerialManager {
         let (write_tx, write_rx) = mpsc::channel::<WriteRequest>();
         let writer_thread = std::thread::Builder::new()
             .name(format!("serial-tx-{name}"))
-            .spawn(move || run_writer(write_name, write_rx, &mut writer_port, stop_writer, buffer_writer, out_writer, session_id))
+            .spawn(move || {
+                run_writer(
+                    write_name,
+                    write_rx,
+                    &mut writer_port,
+                    stop_writer,
+                    buffer_writer,
+                    out_writer,
+                    session_id,
+                    last_rx_ms,
+                )
+            })
             .map_err(|error| (-32000, format!("cannot start writer thread for {name}: {error}")))?;
 
         self.sessions.lock().unwrap().insert(
@@ -274,7 +289,8 @@ impl SerialManager {
     pub fn write(&self, params: &Value) -> Result<Value, (i32, String)> {
         let session_id = session_param(params)?;
         let text = params.get("text").and_then(Value::as_str).unwrap_or("");
-        let gap_ms = params.get("gapMs").and_then(Value::as_u64).unwrap_or(0).min(2000);
+        let gap_ms = params.get("gapMs").and_then(Value::as_u64).unwrap_or(60).min(5000);
+        let idle_ms = params.get("idleMs").and_then(Value::as_u64).unwrap_or(50).min(5000);
         let sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get(&session_id)
@@ -283,7 +299,7 @@ impl SerialManager {
             .write_tx
             .as_ref()
             .ok_or((-32001, format!("serial session {session_id} is closing")))?;
-        tx.send(WriteRequest { text: text.as_bytes().to_vec(), gap_ms })
+        tx.send(WriteRequest { text: text.as_bytes().to_vec(), gap_ms, idle_ms })
             .map_err(|_| (-32000, "serial writer is not running".to_string()))?;
         Ok(json!({ "written": text.len(), "queued": true }))
     }
@@ -348,7 +364,9 @@ fn run_writer(
     buffer: Arc<Mutex<RingBuffer>>,
     out: Out,
     session_id: u64,
+    last_rx_ms: Arc<AtomicU64>,
 ) {
+    let mut last_tx_ms: u64 = 0;
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -358,6 +376,36 @@ fn run_writer(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        // Wait for a quiet RX line and the minimum gap since the previous TX.
+        // This keeps a burst of quick commands from colliding with the device's
+        // echo/prompt or UART receive interrupt. A bounded wait avoids starving
+        // commands while the device prints continuously.
+        let wait_started = std::time::Instant::now();
+        let max_wait_ms = request.gap_ms.max(request.idle_ms).saturating_mul(4).clamp(150, 1500);
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            let now = now_ms();
+            let mut wait_ms = 0u64;
+            let last_rx = last_rx_ms.load(Ordering::SeqCst);
+            if request.idle_ms > 0 && last_rx > 0 {
+                let age = now.saturating_sub(last_rx);
+                if age < request.idle_ms {
+                    wait_ms = wait_ms.max(request.idle_ms - age);
+                }
+            }
+            if request.gap_ms > 0 && last_tx_ms > 0 {
+                let age = now.saturating_sub(last_tx_ms);
+                if age < request.gap_ms {
+                    wait_ms = wait_ms.max(request.gap_ms - age);
+                }
+            }
+            if wait_ms == 0 || wait_started.elapsed().as_millis() as u64 >= max_wait_ms {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(wait_ms.clamp(1, 15)));
+        }
         if let Err(error) = port.write_all(&request.text).and_then(|_| port.flush()) {
             let reason = format!("serial write failed on {name}: {error}");
             if let Ok(mut guard) = buffer.lock() {
@@ -369,14 +417,7 @@ fn run_writer(
             ));
             break;
         }
-        // Pace the next payload after this one. Sleep in short slices so close
-        // does not have to wait for a long configured gap.
-        let mut remaining = Duration::from_millis(request.gap_ms);
-        while !remaining.is_zero() && !stop.load(Ordering::Relaxed) {
-            let slice = remaining.min(Duration::from_millis(25));
-            std::thread::sleep(slice);
-            remaining = remaining.saturating_sub(slice);
-        }
+        last_tx_ms = now_ms();
     }
 }
 

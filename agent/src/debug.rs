@@ -36,7 +36,9 @@ struct ActiveDebug {
     #[allow(dead_code)]
     id: u64,
     backend: String,
-    server: Option<Child>,
+    /// Shared with a watcher so an early GDB-server exit ends the session and
+    /// asks GDB to exit instead of leaving an orphaned arm-none-eabi-gdb.
+    server: Option<Arc<AsyncMutex<Option<Child>>>>,
     gdb: Child,
     gdb_in: Arc<AsyncMutex<ChildStdin>>,
     running: Arc<AtomicBool>,
@@ -193,6 +195,7 @@ impl DebugManager {
             return Err((-32000, message));
         }
 
+        let server = Arc::new(AsyncMutex::new(Some(server)));
         let gdb_path = non_empty(param_str(params, "gdb_path"), "arm-none-eabi-gdb");
         let mut gdb_cmd = Command::new(&gdb_path);
         let (path_key, path_value) = crate::toolpath::path_env();
@@ -218,6 +221,36 @@ impl DebugManager {
         let running_reader = running.clone();
         let reader = tokio::spawn(async move {
             read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader).await;
+        });
+
+        // If JLinkGDBServerCL / probe-rs gdb exits unexpectedly (probe conflict,
+        // target power loss, bad GDB connection), GDB can remain alive waiting
+        // on stdin. Watch the server and tell GDB to exit and report the state.
+        let server_watch = server.clone();
+        let gdb_in_watch = gdb_in.clone();
+        let out_watch = out.clone();
+        let running_watch = running.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let exited = {
+                    let mut guard = server_watch.lock().await;
+                    match guard.as_mut() {
+                        Some(child) => matches!(child.try_wait(), Ok(Some(_)) | Err(_)),
+                        None => return,
+                    }
+                };
+                if exited {
+                    running_watch.store(false, Ordering::SeqCst);
+                    let _ = out_watch.send(notify_line(
+                        "debug.error",
+                        json!({ "msg": "GDB server exited; ending debug session." }),
+                    ));
+                    let _ = out_watch.send(notify_line("debug.state", json!({ "state": "exited" })));
+                    write_mi(&gdb_in_watch, "-gdb-exit").await;
+                    break;
+                }
+            }
         });
 
         // GDB/MI defaults to synchronous mode; without async mode -exec-interrupt
@@ -408,8 +441,13 @@ impl DebugManager {
         if let Some(mut session) = self.session.take() {
             session.reader.abort();
             let _ = session.gdb.kill().await;
-            if let Some(mut server) = session.server.take() {
-                let _ = server.kill().await;
+            let _ = session.gdb.wait().await;
+            if let Some(server) = session.server.take() {
+                let mut guard = server.lock().await;
+                if let Some(mut server) = guard.take() {
+                    let _ = server.kill().await;
+                    let _ = server.wait().await;
+                }
             }
             if notify {
                 let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));

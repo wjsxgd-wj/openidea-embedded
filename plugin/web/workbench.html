@@ -398,7 +398,10 @@
 
               <details class="cfg-group">
                 <summary class="section">Advanced</summary>
-                <label class="field"><span>Serial TX gap between queued commands (ms)</span><input id="cfg-serial_command_gap_ms" class="wide" type="number" min="0" max="2000" step="5"></label>
+                <div class="row">
+                  <label class="field" style="margin:0;flex:1;min-width:80px"><span>Serial TX gap (ms)</span><input id="cfg-serial_command_gap_ms" class="wide" type="number" min="0" max="5000" step="5"></label>
+                  <label class="field" style="margin:0;flex:1;min-width:80px"><span>Wait for RX idle (ms)</span><input id="cfg-serial_idle_ms" class="wide" type="number" min="0" max="5000" step="5"></label>
+                </div>
               </details>
 
               <section class="cfg-group">
@@ -491,7 +494,7 @@
   const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd",
     "clean_cmd", "flash_cmd", "probe_rs_program", "jlink_device", "jlink_gdbserver", "probe_rs_chip",
     "probe_rs_chip_yaml", "gdb_path"];
-  const NUM_FIELDS = ["debug_speed", "debug_port", "serial_command_gap_ms"];
+  const NUM_FIELDS = ["debug_speed", "debug_port", "serial_command_gap_ms", "serial_idle_ms"];
   const SELECT_FIELDS = ["debug_backend", "debug_protocol"];
   const CHECK_FIELDS = ["debug_load", "debug_reset_halt", "debug_run_to_main"];
   const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);

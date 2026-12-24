@@ -140,3 +140,13 @@
 | B01 精简 | 部分实现 | Agent 已做 actor/通道精简；插件 jobs/debug 完整保留，未删除功能；probe-rs 后端保留 |
 | B02 自动门禁 | 通过 | `pwsh -File scripts/verify.ps1` 全过（含 Agent/插件单测、wasm、manifest、page、JSON-RPC smoke、并发 stress、SHA、openidea-plugin check） |
 | 硬件 T01–T12 | 未执行 | 按用户要求，调用 J-Link/探针前必须另行通知并获批准；测试工程保持未修改 |
+
+
+## 追加修复（真实测试反馈，未调用硬件）
+
+| 项 | 状态 | 说明 |
+|---|---|---|
+| S02 发送节流增强 | 已实现，待用户复测 | 发送前等待 RX 静默（`serial_idle_ms`，默认 50ms）+ 最小 TX 间隔（`serial_command_gap_ms`，默认 60ms，均可在 Config > Advanced 调整）；有界等待避免持续日志时饿死 |
+| S03 延迟诊断 | 已实现 | 插件记录 Agent RX 时间戳与当前时间差，>300ms 记录 `serial RX drain lag`；不再把“命令损坏无回复后的下一条数据”误判为真实响应延迟 |
+| D09 调试进程清理 | 已实现，待验证 | 监听 GDB Server 提前退出，发送 `-gdb-exit` 并上报 exited，避免遗留 `arm-none-eabi-gdb`；Stop 等待 GDB/Server 退出 |
+| R03 Flash 排障提示 | 已实现 | 检测到 `Could not connect to the target device` / `Failed to attach to CPU` 时提示检查软电源/VTref/SWD/复位/降速；Flash 命令仍来自工程配置，不修改测试工程 |
