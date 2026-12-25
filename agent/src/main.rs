@@ -1,5 +1,7 @@
 mod debug;
+mod device;
 mod diag;
+mod flash;
 mod inspect;
 mod jobs;
 mod probe;
@@ -249,11 +251,32 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
             });
             return None;
         }
+        "device.list" => {
+            let out = out.clone();
+            let task_id = id.clone();
+            tokio::spawn(async move {
+                let result = device::list(&params).await;
+                send_result(&out, task_id, result);
+            });
+            return None;
+        }
         "job.start" => {
             return match app.jobs.start(&params, out, &id) {
                 // The job manager already wrote the success response (it must come
                 // before any notification from the job).
                 Ok(()) => None,
+                Err(error) => Some(RpcResponse::failure(id, error.0, error.1)),
+            };
+        }
+        "flash.start" => {
+            return match flash::build_command(&params) {
+                Ok(built) => match app.jobs.start(&built, out, &id) {
+                    Ok(()) => None,
+                    Err(error) => {
+                        flash::cleanup_files(&built);
+                        Some(RpcResponse::failure(id, error.0, error.1))
+                    }
+                },
                 Err(error) => Some(RpcResponse::failure(id, error.0, error.1)),
             };
         }
@@ -319,6 +342,11 @@ async fn handle_debug(
         "debug.break_insert" => debug.insert_breakpoint(&request.params, out).await,
         "debug.break_delete" => debug.delete_breakpoint(&request.params, out).await,
         "debug.break_sync" => debug.sync_breakpoints(&request.params, out).await,
+        "debug.watch" => debug.watch(&request.params, out).await,
+        "debug.read_memory" => debug.read_memory(&request.params, out).await,
+        "debug.disassemble" => debug.disassemble(&request.params, out).await,
+        "debug.run_to" => debug.run_to(&request.params, out).await,
+        "debug.select_frame" => debug.select_frame(&request.params, out).await,
         _ => Err((-32601, format!("Method not found: {}", request.method))),
     }
 }
@@ -344,6 +372,18 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
     let ninja = probe(if cfg!(windows) { "ninja.exe" } else { "ninja" }, &["--version"]).await;
     let gdb = probe("arm-none-eabi-gdb", &["--version"]).await;
     let probe_rs = probe("probe-rs", &["--version"]).await;
+    let jlink = match debug::find_jlink_gdbserver() {
+        Some(path) => json!({
+            "available": true,
+            "program": path,
+            "version": "SEGGER J-Link GDB Server (found; version queried only when starting)"
+        }),
+        None => json!({
+            "available": false,
+            "program": if cfg!(windows) { "JLinkGDBServerCL.exe" } else { "JLinkGDBServerCL" },
+            "error": "not found in standard install folders or JLINK_GDBSERVER; set the path in Config"
+        }),
+    };
 
     Ok(json!({
         "armGcc": gcc,
@@ -351,6 +391,7 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
         "ninja": ninja,
         "gdb": gdb,
         "probeRs": probe_rs,
+        "jlinkGdbserver": jlink,
         "ready": gcc["available"] == true && cmake["available"] == true && ninja["available"] == true
     }))
 }
@@ -442,6 +483,47 @@ mod tests {
         let (out, _rx) = test_out();
         let response = dispatch(request, &mut app, &out).await.unwrap();
         assert_eq!(response.result.unwrap()["protocolVersion"], PROTOCOL_VERSION);
+    }
+
+    #[test]
+    fn cleanup_files_are_removed() {
+        let dir = std::env::temp_dir().join(format!("openidea-job-cleanup-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("script.jlink");
+        std::fs::write(&file, b"exit").unwrap();
+        jobs::remove_cleanup_files_for_test(&[file.to_string_lossy().into_owned()]);
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn job_cleanup_runs_after_completion() {
+        let dir = std::env::temp_dir().join(format!("openidea-job-cleanup-job-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("script.jlink");
+        std::fs::write(&file, b"exit").unwrap();
+        let (out, mut rx) = test_out();
+        let mut jobs = JobManager::new();
+        jobs.start(
+            &json!({
+                "kind": "custom",
+                "program": "cmd",
+                "args": ["/C", "echo", "cleanup"],
+                "cleanup": [file.to_string_lossy()]
+            }),
+            &out,
+            &json!(3),
+        )
+        .unwrap();
+        while let Some(line) = rx.recv().await {
+            let value: Value = serde_json::from_str(&line).unwrap();
+            if value["method"] == "job.exit" {
+                break;
+            }
+        }
+        assert!(!file.exists(), "temporary script should be removed after the job exits");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[cfg(windows)]

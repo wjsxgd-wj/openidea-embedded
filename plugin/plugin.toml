@@ -21,7 +21,7 @@ optional = ["project.read", "storage", "process:openidea-embedded-agent", "proje
 "storage" = "Stores the workbench configuration (preset, commands, debug backend, serial port, layout) per project so it survives restarts."
 "process:openidea-embedded-agent" = "Starts the companion OpenIDEA Embedded Agent (openidea-embedded-agent, published with this plugin at https://github.com/wjsxgd-wj/openidea-embedded) to inspect the project, detect the ARM GCC / CMake / Ninja toolchain, run build/flash jobs, drive GDB debugging and talk to serial ports."
 "project.write" = "Writes the minimal Cortex-M project files (CMake, startup, linker, main) only after you confirm the new-project prompt; existing files are never overwritten. Debug configuration is not written into the project."
-"editor.read" = "Reads the active editor cursor line and text so the Embedded: Toggle Plugin Breakpoint at Cursor command can add a file:line breakpoint and place an end-of-line marker. No edits are made to source files."
+"editor.read" = "Reads the active editor cursor line and file so the Embedded breakpoint-at-cursor and Run-to-Cursor commands can target that location. No edits are made to source files."
 
 [[contributes.commands]]
 id = "embedded.agent.ping"
@@ -57,6 +57,13 @@ id = "embedded.debug.toggle-breakpoint"
 title = "Embedded: Toggle Plugin Breakpoint at Cursor"
 category = "Embedded"
 icon = "icons/debug.svg"
+
+[[contributes.commands]]
+id = "embedded.debug.run-to-cursor"
+title = "Embedded: Run to Cursor (Temporary Breakpoint)"
+category = "Embedded"
+icon = "icons/debug.svg"
+when = "plugin.wjsxgd.embedded.debug_stopped"
 
 [[contributes.commands]]
 id = "embedded.debug"
@@ -111,10 +118,20 @@ when = "plugin.wjsxgd.embedded.debug_active"
 menu = "editor.context"
 command = "embedded.debug.toggle-breakpoint"
 
+[[contributes.menus]]
+menu = "editor.context"
+command = "embedded.debug.run-to-cursor"
+when = "plugin.wjsxgd.embedded.debug_stopped"
+
 [[contributes.keymaps]]
 command = "embedded.debug.toggle-breakpoint"
 key = "Ctrl+Alt+F8"
 mac = "Meta+Alt+F8"
+
+[[contributes.keymaps]]
+command = "embedded.debug.run-to-cursor"
+key = "Ctrl+Alt+F10"
+mac = "Meta+Alt+F10"
 
 [[contributes.menus]]
 menu = "mainToolbar"

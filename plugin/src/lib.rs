@@ -1,7 +1,10 @@
 mod config;
 mod scaffold;
 
-use config::{apply_detected, build_command, elf_pattern_of, sanitize, ProjectConfig};
+use config::{
+    apply_detected, artifact_pattern_of, build_command, elf_pattern_of, native_flash_tool, sanitize,
+    BreakpointMeta, ProjectConfig,
+};
 use openidea_plugin::{
     host::{self, Child, Command, WebSocketRequest},
     register_plugin, DecorationColors, Error, Event, EventKind, Invocation, LogLevel, Plugin, Position, Range,
@@ -203,7 +206,9 @@ fn strip_ansi(text: &str) -> String {
 enum Pending {
     Inspect,
     ProbeList,
+    DeviceList,
     GlobElf,
+    GlobArtifacts,
     SerialList,
     SerialOpen { port: String, baud: u32 },
     SerialClose,
@@ -238,12 +243,18 @@ struct SessionState {
     config_loaded: bool,
     detected: Option<Value>,
     probe: Option<Value>,
+    devices: Option<Value>,
     ports: Value,
     ports_error: Option<String>,
     elf: Option<Value>,
+    artifacts: Option<Value>,
     jobs: BTreeMap<u64, JobState>,
     active_job: Option<u64>,
     chain_flash_after_build: bool,
+    /// Debug requested with "Build before Debug": wait for build success, then
+    /// wait for the ELF glob refresh before starting the debug session.
+    debug_after_build: bool,
+    debug_after_glob: bool,
     serial_session: Option<u64>,
     serial_connecting: bool,
     serial_connect_started: Option<Instant>,
@@ -259,6 +270,8 @@ struct SessionState {
     target_attach_warned: bool,
     /// Cursor breakpoint toggle waiting for the first project.inspect.
     pending_breakpoint_toggle: Option<String>,
+    /// Run-to-Cursor location waiting for the first project.inspect.
+    pending_run_to_cursor: Option<String>,
     /// Files that currently carry our end-of-line breakpoint decorations.
     decorated_breakpoint_files: Vec<String>,
     /// Line buffer for GCC/CMake diagnostic parsing across job.output chunks.
@@ -291,6 +304,7 @@ struct SessionState {
     debug_variables: Value,
     debug_registers: Value,
     debug_breakpoints: Value,
+    debug_watch_results: Vec<Value>,
     debug_console: String,
     /// Ignore the transient halt J-Link/probe reports when attaching before
     /// our reset/tbreak-main/continue sequence reaches main.
@@ -543,6 +557,16 @@ impl SessionState {
         self.agent_request("file.glob", json!({ "pattern": pattern }), Pending::GlobElf)
     }
 
+    fn request_artifacts(&mut self) -> Result<(), String> {
+        let Some(config) = self.config.clone() else { return Ok(()) };
+        let pattern = artifact_pattern_of(&config);
+        self.agent_request(
+            "file.glob",
+            json!({ "pattern": pattern, "extensions": ["elf", "hex", "bin"] }),
+            Pending::GlobArtifacts,
+        )
+    }
+
     fn request_serial_list(&mut self) -> Result<(), String> {
         self.agent_request("serial.list", json!({}), Pending::SerialList)
     }
@@ -555,6 +579,20 @@ impl SessionState {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| "probe-rs".to_string());
         self.agent_request("probe.list", json!({ "program": program }), Pending::ProbeList)
+    }
+
+    fn request_devices(&mut self) -> Result<(), String> {
+        let (program, chip_yaml) = self
+            .config
+            .as_ref()
+            .map(|c| (c.probe_rs_program.clone(), c.probe_rs_chip_yaml.clone()))
+            .unwrap_or_else(|| ("probe-rs".to_string(), String::new()));
+        let program = if program.trim().is_empty() { "probe-rs".to_string() } else { program };
+        let mut params = json!({ "probe_rs": program });
+        if !chip_yaml.trim().is_empty() {
+            params["chip_yaml"] = json!(chip_yaml.trim());
+        }
+        self.agent_request("device.list", params, Pending::DeviceList)
     }
 
     // ----- polling the Agent child --------------------------------------------
@@ -618,6 +656,8 @@ impl SessionState {
             self.active_job = None;
             self.serial_session = None;
             self.chain_flash_after_build = false;
+            self.debug_after_build = false;
+            self.debug_after_glob = false;
             self.debug_state = "exited".into();
             self.update_debug_context();
             for job in self.jobs.values_mut() {
@@ -740,9 +780,35 @@ impl SessionState {
                     post(&json!({ "type": "debugRegisters", "registers": params["registers"] }));
                 }
                 "debug.breakpoints" => {
-                    self.debug_breakpoints = params["breakpoints"].clone();
-                    post(&json!({ "type": "debugBreakpoints", "breakpoints": params["breakpoints"] }));
+                    let enriched = self.enrich_breakpoints(params["breakpoints"].clone());
+                    self.debug_breakpoints = enriched.clone();
+                    post(&json!({ "type": "debugBreakpoints", "breakpoints": enriched }));
                     self.refresh_breakpoint_decorations();
+                }
+                "debug.watch" => {
+                    let expression = params["expression"].as_str().unwrap_or("").to_string();
+                    let entry = if let Some(error) = params["error"].as_str() {
+                        json!({ "expression": expression, "error": error })
+                    } else {
+                        json!({ "expression": expression, "value": params["value"].as_str().unwrap_or("") })
+                    };
+                    if let Some(existing) = self
+                        .debug_watch_results
+                        .iter_mut()
+                        .find(|item| item["expression"].as_str() == Some(expression.as_str()))
+                    {
+                        *existing = entry;
+                    } else if !expression.is_empty() {
+                        self.debug_watch_results.push(entry);
+                    }
+                    let results = self.debug_watch_results.clone();
+                    post(&json!({ "type": "debugWatch", "results": results }));
+                }
+                "debug.memory" => {
+                    post(&json!({ "type": "debugMemory", "memory": params }));
+                }
+                "debug.disassembly" => {
+                    post(&json!({ "type": "debugDisassembly", "instructions": params["instructions"] }));
                 }
                 "debug.console" => {
                     let text = params["text"].as_str().unwrap_or("");
@@ -783,9 +849,20 @@ impl SessionState {
                 self.probe = Some(result.clone());
                 post(&json!({ "type": "probe", "probe": result }));
             }
+            Pending::DeviceList => {
+                self.devices = Some(result.clone());
+                post(&json!({ "type": "devices", "devices": result }));
+            }
             Pending::GlobElf => {
                 self.elf = Some(result.clone());
                 post(&json!({ "type": "elf", "elf": result }));
+                if std::mem::take(&mut self.debug_after_glob) {
+                    self.start_debug_session();
+                }
+            }
+            Pending::GlobArtifacts => {
+                self.artifacts = Some(result.clone());
+                post(&json!({ "type": "artifacts", "artifacts": result }));
             }
             Pending::SerialList => {
                 let ports = result["ports"].clone();
@@ -865,7 +942,20 @@ impl SessionState {
                 "type": "probe",
                 "probe": { "available": false, "raw": "", "error": message },
             })),
-            Pending::GlobElf => post(&json!({ "type": "elf", "elf": { "matches": [], "error": message } })),
+            Pending::DeviceList => post(&json!({
+                "type": "devices",
+                "devices": { "targets": [], "probeRsChips": [], "warnings": [message] },
+            })),
+            Pending::GlobElf => {
+                post(&json!({ "type": "elf", "elf": { "matches": [], "error": message } }));
+                if std::mem::take(&mut self.debug_after_glob) {
+                    post_error("debug.start", &format!("Build succeeded but artifacts could not be refreshed: {message}"));
+                }
+            }
+            Pending::GlobArtifacts => post(&json!({
+                "type": "artifacts",
+                "artifacts": { "matches": [], "error": message },
+            })),
             Pending::SerialList => post(&json!({ "type": "ports", "ports": [], "error": message })),
             Pending::SerialOpen { .. } => {
                 self.serial_connecting = false;
@@ -887,7 +977,12 @@ impl SessionState {
                     "type": "serialStatus", "connected": false, "error": message,
                 }));
             }
-            Pending::StartJob { .. } => post_error("job.start", message),
+            Pending::StartJob { kind, .. } => {
+                if kind == "build" && std::mem::take(&mut self.debug_after_build) {
+                    post(&json!({ "type": "notice", "message": "Build could not start; Debug was cancelled." }));
+                }
+                post_error(&kind, message);
+            }
             Pending::CancelJob => post_error("job.cancel", message),
             Pending::DebugStart => {
                 self.debug_state = "idle".into();
@@ -931,8 +1026,14 @@ impl SessionState {
             if let Err(error) = self.request_elf() {
                 post_error("file.glob", &error);
             }
+            if let Err(error) = self.request_artifacts() {
+                post_error("file.glob", &error);
+            }
             if let Err(error) = self.request_serial_list() {
                 post_error("serial.refresh", &error);
+            }
+            if let Err(error) = self.request_devices() {
+                post_error("device.list", &error);
             }
             post(&json!({ "type": "loading", "active": false }));
             if let Some(kind) = self.queued_job.take() {
@@ -961,6 +1062,9 @@ impl SessionState {
         }
         post(&json!({ "type": "detected", "detected": result.clone() }));
         if let Err(error) = self.request_elf() {
+            post_error("file.glob", &error);
+        }
+        if let Err(error) = self.request_artifacts() {
             post_error("file.glob", &error);
         }
         self.notify_redetected(&result);
@@ -1002,6 +1106,7 @@ impl SessionState {
             job.running = false;
         }
         let chain = std::mem::take(&mut self.chain_flash_after_build);
+        let debug_after = std::mem::take(&mut self.debug_after_build);
         if self.active_job == job_id {
             self.active_job = None;
         }
@@ -1015,12 +1120,28 @@ impl SessionState {
             "error": params.get("error").cloned().unwrap_or(Value::Null),
         }));
         if success {
-            if let Err(error) = self.request_elf() {
+            if debug_after {
+                match self.request_elf() {
+                    Ok(()) => self.debug_after_glob = true,
+                    Err(error) => {
+                        post_error("file.glob", &error);
+                        post_error("debug.start", &format!("Build succeeded but artifacts could not be refreshed: {error}"));
+                    }
+                }
+            } else {
+                if let Err(error) = self.request_elf() {
+                    post_error("file.glob", &error);
+                }
+            }
+            if let Err(error) = self.request_artifacts() {
                 post_error("file.glob", &error);
             }
             if chain {
                 self.start_job("flash");
             }
+        } else if debug_after {
+            self.debug_after_glob = false;
+            post(&json!({ "type": "notice", "message": "Build failed or was cancelled; Debug was not started." }));
         }
     }
 
@@ -1056,7 +1177,15 @@ impl SessionState {
                 | "debug.to_main"
                 | "debug.break_add"
                 | "debug.break_remove"
+                | "debug.break_update"
+                | "debug.watch_add"
+                | "debug.watch_remove"
+                | "debug.read_memory"
+                | "debug.disassemble"
+                | "debug.select_frame"
+                | "debug.run_to"
                 | "probe.refresh"
+                | "device.refresh"
                 | "serial.refresh"
                 | "serial.connect"
                 | "serial.send"
@@ -1120,17 +1249,22 @@ impl SessionState {
                     post_error("ui.openUrl", "Blocked URL");
                 }
             }
-            "build.configure" => self.start_job("configure"),
-            "build.menuconfig" => self.start_job("menuconfig"),
-            "build.build" => self.start_job("build"),
-            "build.rebuild" => self.start_job("rebuild"),
-            "build.clean" => self.start_job("clean"),
-            "build.flash" => self.start_job("flash"),
-            "build.buildFlash" => self.start_job("build_flash"),
+            "build.configure" => { self.start_job("configure"); }
+            "build.menuconfig" => { self.start_job("menuconfig"); }
+            "build.build" => { self.start_job("build"); }
+            "build.rebuild" => { self.start_job("rebuild"); }
+            "build.clean" => { self.start_job("clean"); }
+            "build.flash" => { self.start_job("flash"); }
+            "build.buildFlash" => { self.start_job("build_flash"); }
             "job.cancel" => self.op_cancel_job(),
             "probe.refresh" => {
                 if let Err(error) = self.request_probe() {
                     post_error("probe.refresh", &error);
+                }
+            }
+            "device.refresh" => {
+                if let Err(error) = self.request_devices() {
+                    post_error("device.list", &error);
                 }
             }
             // ----- serial -----------------------------------------------------
@@ -1189,6 +1323,47 @@ impl SessionState {
                 }
             }
             "debug.break_remove" => self.op_debug_remove_breakpoint(&message),
+            "debug.break_update" => self.op_debug_update_breakpoint(&message),
+            "debug.watch_add" => self.op_debug_watch_change(&message, false),
+            "debug.watch_remove" => self.op_debug_watch_change(&message, true),
+            "debug.read_memory" => {
+                let address = message.get("address").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if address.is_empty() {
+                    post_error("debug.read_memory", "Enter a memory address (e.g. 0x20000000)");
+                } else {
+                    let length = message.get("length").cloned().unwrap_or(json!(64));
+                    self.debug_command(
+                        "debug.read_memory",
+                        json!({ "address": address, "length": length }),
+                        "debug.read_memory",
+                    );
+                }
+            }
+            "debug.disassemble" => {
+                let start = message.get("start").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if start.is_empty() {
+                    post_error("debug.disassemble", "Enter a start address (e.g. 0x08000000 or PC)");
+                } else {
+                    let mut params = json!({ "start": start });
+                    if let Some(length) = message.get("length") {
+                        params["length"] = length.clone();
+                    }
+                    self.debug_command("debug.disassemble", params, "debug.disassemble");
+                }
+            }
+            "debug.select_frame" => {
+                if let Some(level) = message.get("level").and_then(Value::as_u64) {
+                    self.debug_command("debug.select_frame", json!({ "level": level }), "debug.select_frame");
+                }
+            }
+            "debug.run_to" => {
+                let location = message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if location.is_empty() {
+                    post_error("debug.run_to", "Run to Cursor needs a location");
+                } else {
+                    self.debug_command("debug.run_to", json!({ "location": location }), "debug.run_to");
+                }
+            }
             other => post_error(other, &format!("Unsupported operation: {other}")),
         }
     }
@@ -1213,8 +1388,14 @@ impl SessionState {
         if let Some(probe) = &self.probe {
             post(&json!({ "type": "probe", "probe": probe }));
         }
+        if let Some(devices) = &self.devices {
+            post(&json!({ "type": "devices", "devices": devices }));
+        }
         if let Some(elf) = &self.elf {
             post(&json!({ "type": "elf", "elf": elf }));
+        }
+        if let Some(artifacts) = &self.artifacts {
+            post(&json!({ "type": "artifacts", "artifacts": artifacts }));
         }
         let jobs: Vec<Value> = self
             .jobs
@@ -1242,6 +1423,7 @@ impl SessionState {
             "variables": self.debug_variables,
             "registers": self.debug_registers,
             "breakpoints": self.debug_breakpoints,
+            "watchResults": self.debug_watch_results,
             "console": tail_chars(&self.debug_console, DEBUG_CONSOLE_CAP),
         }));
     }
@@ -1263,6 +1445,8 @@ impl SessionState {
         // a Config save (e.g. switching debug backend) overwrite this list.
         if let Some(existing) = &self.config {
             config.debug_breakpoints = existing.debug_breakpoints.clone();
+            config.debug_breakpoint_meta = existing.debug_breakpoint_meta.clone();
+            config.debug_watch = existing.debug_watch.clone();
         }
         let preset_changed = self.config.as_ref().map(|c| c.preset != config.preset).unwrap_or(true);
         let pattern_changed = self
@@ -1273,10 +1457,13 @@ impl SessionState {
         self.config = Some(config.clone());
         self.save_config();
         post(&json!({ "type": "config", "config": config }));
-        if (preset_changed || pattern_changed)
-            && let Err(error) = self.request_elf()
-        {
-            post_error("file.glob", &error);
+        if preset_changed || pattern_changed {
+            if let Err(error) = self.request_elf() {
+                post_error("file.glob", &error);
+            }
+            if let Err(error) = self.request_artifacts() {
+                post_error("file.glob", &error);
+            }
         }
     }
 
@@ -1311,15 +1498,20 @@ impl SessionState {
         self.start_job(kind);
     }
 
-    fn start_job(&mut self, kind: &str) {
+    fn start_job(&mut self, kind: &str) -> bool {
         if self.active_job.is_some() {
             post_error(kind, "A task is already running. Wait for it to finish or cancel it.");
-            return;
+            return false;
         }
         let Some(config) = self.config.clone() else {
             post_error(kind, "Configuration is not loaded yet");
-            return;
+            return false;
         };
+        if kind == "flash"
+            && let Some(tool) = native_flash_tool(&config)
+        {
+            return self.start_native_flash(&config, tool);
+        }
         let (template, label, chain_flash, job_kind) = match kind {
             "configure" => (&config.configure_cmd, "Configure", false, "configure"),
             "menuconfig" => (&config.menuconfig_cmd, "menuconfig", false, "menuconfig"),
@@ -1330,7 +1522,7 @@ impl SessionState {
             "build_flash" => (&config.build_cmd, "Build", true, "build"),
             _ => {
                 post_error(kind, "Unknown task");
-                return;
+                return false;
             }
         };
         let elf = elf_pattern_of(&config);
@@ -1339,7 +1531,7 @@ impl SessionState {
             Ok(command) => command,
             Err(error) => {
                 post_error(kind, &error);
-                return;
+                return false;
             }
         };
         // Switch the workbench to the Output tab even when the task was started
@@ -1348,8 +1540,97 @@ impl SessionState {
         let pending = Pending::StartJob { kind: job_kind.to_owned(), label: label.to_owned(), chain_flash };
         let params = json!({ "kind": job_kind, "label": label, "program": program, "args": args });
         match self.agent_request("job.start", params, pending) {
-            Ok(()) => post(&json!({ "type": "starting", "kind": job_kind, "label": label })),
-            Err(error) => post_error(kind, &error),
+            Ok(()) => {
+                post(&json!({ "type": "starting", "kind": job_kind, "label": label }));
+                true
+            }
+            Err(error) => {
+                post_error(kind, &error);
+                false
+            }
+        }
+    }
+
+    /// Resolves the artifact for Agent-native flash: explicit `flash_file`, else
+    /// the Debug ELF selection (preferred artifact or first glob match).
+    fn flash_artifact(&self, config: &ProjectConfig) -> Result<String, String> {
+        let explicit = config.flash_file.trim();
+        if !explicit.is_empty() {
+            return Ok(explicit.to_string());
+        }
+        self.debug_elf(config).map_err(|error| {
+            if error.contains("ELF") {
+                error.replace("ELF", "Flash artifact")
+            } else {
+                error
+            }
+        })
+    }
+
+    fn native_flash_params(&self, config: &ProjectConfig, tool: &str, file: &str) -> Result<Value, String> {
+        if file.to_ascii_lowercase().ends_with(".bin") && config.flash_address.trim().is_empty() {
+            return Err("Flashing a .bin artifact needs a load address; set Flash address in Config.".into());
+        }
+        let mut params = json!({
+            "tool": tool,
+            "file": file,
+            "protocol": config.debug_protocol,
+            "speed": config.debug_speed,
+            "erase": config.flash_erase,
+            "reset": config.flash_reset,
+            "run": config.flash_run,
+        });
+        if !config.flash_address.trim().is_empty() {
+            params["address"] = json!(config.flash_address.trim());
+        }
+        if tool == "probe-rs" {
+            if config.probe_rs_chip.trim().is_empty() && config.probe_rs_chip_yaml.trim().is_empty() {
+                return Err("probe-rs flash needs a chip/target; set it in Config > Debug.".into());
+            }
+            params["probe_rs"] = json!(config.probe_rs_program);
+            params["chip"] = json!(config.probe_rs_chip.trim());
+            params["chip_yaml"] = json!(config.probe_rs_chip_yaml.trim());
+        } else {
+            if config.jlink_device.trim().is_empty() {
+                return Err("J-Link flash needs a device; set it in Config > Debug.".into());
+            }
+            params["device"] = json!(config.jlink_device.trim());
+            params["jlink_gdbserver"] = json!(config.jlink_gdbserver);
+        }
+        Ok(params)
+    }
+
+    fn start_native_flash(&mut self, config: &ProjectConfig, tool: &str) -> bool {
+        let file = match self.flash_artifact(config) {
+            Ok(file) => file,
+            Err(error) => {
+                post_error("flash", &error);
+                return false;
+            }
+        };
+        let params = match self.native_flash_params(config, tool, &file) {
+            Ok(params) => params,
+            Err(error) => {
+                post_error("flash", &error);
+                return false;
+            }
+        };
+        let label = format!("Flash ({})", if tool == "jlink" { "J-Link" } else { "probe-rs" });
+        host::log(
+            LogLevel::Info,
+            &format!("openidea-embedded: flash.start tool={tool} file={file} erase={} reset={} run={}", config.flash_erase, config.flash_reset, config.flash_run),
+        );
+        post(&json!({ "type": "activateTab", "tab": "output" }));
+        let pending = Pending::StartJob { kind: "flash".into(), label: label.clone(), chain_flash: false };
+        match self.agent_request("flash.start", params, pending) {
+            Ok(()) => {
+                post(&json!({ "type": "starting", "kind": "flash", "label": label }));
+                true
+            }
+            Err(error) => {
+                post_error("flash", &error);
+                false
+            }
         }
     }
 
@@ -1392,6 +1673,33 @@ impl SessionState {
             post_error("debug.start", "Configuration is not loaded yet");
             return;
         };
+        if config.debug_build_before_start {
+            if self.active_job.is_some() {
+                post_error("debug.start", "A task is already running. Wait for it to finish or cancel it.");
+                return;
+            }
+            if config.build_cmd.trim().is_empty() {
+                post_error("debug.start", "Build before Debug is enabled, but the Build command is empty.");
+                return;
+            }
+            if self.agent.is_none() {
+                post_error("debug.start", "Agent is not running");
+                return;
+            }
+            if self.start_job("build") {
+                self.debug_after_build = true;
+                post(&json!({ "type": "notice", "message": "Building before Debug..." }));
+            }
+            return;
+        }
+        self.start_debug_session();
+    }
+
+    fn start_debug_session(&mut self) {
+        let Some(config) = self.config.clone() else {
+            post_error("debug.start", "Configuration is not loaded yet");
+            return;
+        };
         let elf = match self.debug_elf(&config) {
             Ok(elf) => elf,
             Err(error) => {
@@ -1409,7 +1717,8 @@ impl SessionState {
             "reset_halt": config.debug_reset_halt,
             "run_to_main": config.debug_run_to_main,
             "continue": false,
-            "breakpoints": config.debug_breakpoints,
+            "breakpoints": breakpoint_specs(&config),
+            "watch": config.debug_watch,
         });
         if config.debug_port != 0 {
             params["port"] = json!(config.debug_port);
@@ -1426,6 +1735,12 @@ impl SessionState {
         self.update_debug_context();
         self.debug_stop = Value::Null;
         self.debug_startup_stop = true;
+        self.debug_watch_results = config
+            .debug_watch
+            .iter()
+            .map(|expression| json!({ "expression": expression, "value": "", "pending": true }))
+            .collect();
+        post(&json!({ "type": "debugWatch", "results": self.debug_watch_results }));
         host::log(
             LogLevel::Info,
             &format!(
@@ -1455,6 +1770,10 @@ impl SessionState {
                 | "debug.to_main"
                 | "debug.refresh"
                 | "debug.break_list"
+                | "debug.run_to"
+                | "debug.read_memory"
+                | "debug.disassemble"
+                | "debug.select_frame"
         );
         if needs_paused && !matches!(state, "halted" | "stopped") {
             host::log(LogLevel::Info, &format!("openidea-embedded: ignored {method} while debug_state={state}"));
@@ -1509,9 +1828,49 @@ impl SessionState {
                 }
             }
             "debug.break_remove" => self.op_debug_remove_breakpoint(message),
+            "debug.break_update" => self.op_debug_update_breakpoint(message),
+            "debug.watch_add" => self.op_debug_watch_change(message, false),
+            "debug.watch_remove" => self.op_debug_watch_change(message, true),
+            "debug.run_to" => {
+                let location = message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if !location.is_empty() {
+                    self.debug_command("debug.run_to", json!({ "location": location }), "debug.run_to");
+                }
+            }
+            "debug.read_memory" => {
+                let address = message.get("address").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if !address.is_empty() {
+                    let length = message.get("length").cloned().unwrap_or(json!(64));
+                    self.debug_command(
+                        "debug.read_memory",
+                        json!({ "address": address, "length": length }),
+                        "debug.read_memory",
+                    );
+                }
+            }
+            "debug.disassemble" => {
+                let start = message.get("start").and_then(Value::as_str).unwrap_or("").trim().to_string();
+                if !start.is_empty() {
+                    let mut params = json!({ "start": start });
+                    if let Some(length) = message.get("length") {
+                        params["length"] = length.clone();
+                    }
+                    self.debug_command("debug.disassemble", params, "debug.disassemble");
+                }
+            }
+            "debug.select_frame" => {
+                if let Some(level) = message.get("level").and_then(Value::as_u64) {
+                    self.debug_command("debug.select_frame", json!({ "level": level }), "debug.select_frame");
+                }
+            }
             "probe.refresh" => {
                 if let Err(error) = self.request_probe() {
                     post_error("probe.refresh", &error);
+                }
+            }
+            "device.refresh" => {
+                if let Err(error) = self.request_devices() {
+                    post_error("device.list", &error);
                 }
             }
             "serial.refresh" => {
@@ -1658,7 +2017,11 @@ impl SessionState {
     }
 
     fn pending_breakpoints_value(&self) -> Value {
-        let locations = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
+        let (locations, meta_map) = self
+            .config
+            .as_ref()
+            .map(|c| (c.debug_breakpoints.clone(), c.debug_breakpoint_meta.clone()))
+            .unwrap_or_default();
         Value::Array(
             locations
                 .into_iter()
@@ -1672,6 +2035,7 @@ impl SessionState {
                     } else {
                         (String::new(), None, location.clone())
                     };
+                    let meta = meta_map.get(&location).cloned().unwrap_or_default();
                     json!({
                         "number": "",
                         "func": func,
@@ -1679,11 +2043,146 @@ impl SessionState {
                         "line": line,
                         "addr": location,
                         "location": location,
+                        "metaKey": location,
+                        "condition": meta.condition,
+                        "logMessage": meta.log_message,
+                        "enabled": meta.enabled,
                         "pending": true,
                     })
                 })
                 .collect(),
         )
+    }
+
+    /// Merges saved condition/log/enabled metadata into GDB's resolved
+    /// breakpoint list so the Debug list and editor markers show the same info.
+    fn enrich_breakpoints(&self, list: Value) -> Value {
+        let (locations, meta_map) = self
+            .config
+            .as_ref()
+            .map(|c| (c.debug_breakpoints.clone(), c.debug_breakpoint_meta.clone()))
+            .unwrap_or_default();
+        let Some(items) = list.as_array() else {
+            return list;
+        };
+        Value::Array(
+            items
+                .iter()
+                .map(|bp| {
+                    let mut bp = bp.clone();
+                    let location = bp["location"].as_str().unwrap_or("").to_string();
+                    let func = bp["func"].as_str().unwrap_or("").to_string();
+                    let file_line = match (bp["file"].as_str(), bp["line"].as_u64()) {
+                        (Some(file), Some(line)) => format!("{file}:{line}"),
+                        _ => String::new(),
+                    };
+                    let key = locations.iter().find(|candidate| {
+                        **candidate == location
+                            || **candidate == func
+                            || **candidate == file_line
+                            || candidate.ends_with(&location)
+                            || func.ends_with(candidate.as_str())
+                    });
+                    if let Some(key) = key {
+                        let meta = meta_map.get(key).cloned().unwrap_or_default();
+                        if bp["condition"].as_str().unwrap_or("").is_empty() {
+                            bp["condition"] = json!(meta.condition);
+                        }
+                        bp["logMessage"] = json!(meta.log_message);
+                        let gdb_enabled = bp["enabled"].as_bool().unwrap_or(true);
+                        bp["enabled"] = json!(gdb_enabled && meta.enabled);
+                        bp["metaKey"] = json!(key);
+                    } else {
+                        bp["metaKey"] = json!(location);
+                    }
+                    bp
+                })
+                .collect(),
+        )
+    }
+
+    fn op_debug_update_breakpoint(&mut self, message: &Value) {
+        let location = message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let Some(mut config) = self.config.clone() else {
+            post_error("debug.break_update", "Configuration is not loaded yet");
+            return;
+        };
+        if !config.debug_breakpoints.iter().any(|item| item == &location) {
+            post_error("debug.break_update", "Breakpoint is no longer in the saved list");
+            return;
+        }
+        let current = config.debug_breakpoint_meta.get(&location).cloned().unwrap_or_default();
+        let condition = message
+            .get("condition")
+            .and_then(Value::as_str)
+            .map(|value| value.trim().to_string())
+            .unwrap_or(current.condition);
+        let log_message = message
+            .get("log_message")
+            .or_else(|| message.get("logMessage"))
+            .and_then(Value::as_str)
+            .map(|value| value.trim().to_string())
+            .unwrap_or(current.log_message);
+        let enabled = message.get("enabled").and_then(Value::as_bool).unwrap_or(current.enabled);
+        config.debug_breakpoint_meta.insert(
+            location,
+            BreakpointMeta { condition, log_message, enabled },
+        );
+        let config = sanitize(config);
+        self.config = Some(config.clone());
+        self.save_config();
+        post(&json!({ "type": "config", "config": config }));
+        self.post_saved_breakpoints();
+        self.sync_debug_breakpoints_to_agent();
+        self.refresh_breakpoint_decorations();
+    }
+
+    fn op_debug_watch_change(&mut self, message: &Value, remove: bool) {
+        let expression = message.get("expression").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if expression.is_empty() {
+            return;
+        }
+        let Some(mut config) = self.config.clone() else {
+            post_error("debug.watch", "Configuration is not loaded yet");
+            return;
+        };
+        if remove {
+            config.debug_watch.retain(|item| item != &expression);
+        } else if !config.debug_watch.iter().any(|item| item == &expression) {
+            config.debug_watch.push(expression);
+        }
+        let config = sanitize(config);
+        self.config = Some(config.clone());
+        self.save_config();
+        post(&json!({ "type": "config", "config": config }));
+        self.debug_watch_results = config
+            .debug_watch
+            .iter()
+            .map(|expr| {
+                self.debug_watch_results
+                    .iter()
+                    .find(|item| item["expression"].as_str() == Some(expr.as_str()))
+                    .cloned()
+                    .unwrap_or_else(|| json!({ "expression": expr, "value": "", "pending": true }))
+            })
+            .collect();
+        let results = self.debug_watch_results.clone();
+        post(&json!({ "type": "debugWatch", "results": results }));
+        self.sync_watch_to_agent();
+    }
+
+    fn sync_watch_to_agent(&mut self) {
+        if !self.debug_session_active() {
+            return;
+        }
+        let expressions = self.config.as_ref().map(|c| c.debug_watch.clone()).unwrap_or_default();
+        if let Err(error) = self.agent_request(
+            "debug.watch",
+            json!({ "expressions": expressions }),
+            Pending::DebugCommand,
+        ) {
+            post_error("debug.watch", &error);
+        }
     }
 
     fn post_saved_breakpoints(&mut self) {
@@ -1696,6 +2195,9 @@ impl SessionState {
         if let Some(location) = self.pending_breakpoint_toggle.take() {
             self.toggle_breakpoint_location(location);
         }
+        if let Some(location) = self.pending_run_to_cursor.take() {
+            self.debug_command("debug.run_to", json!({ "location": location }), "debug.run_to");
+        }
     }
 
     fn toggle_breakpoint_location(&mut self, location: String) {
@@ -1707,7 +2209,9 @@ impl SessionState {
         let existing = config.debug_breakpoints.iter().position(|item| item == &location);
         if let Some(pos) = existing {
             config.debug_breakpoints.remove(pos);
+            config.debug_breakpoint_meta.remove(&location);
         } else {
+            config.debug_breakpoint_meta.entry(location.clone()).or_default();
             config.debug_breakpoints.push(location);
             config.debug_breakpoints.truncate(64);
         }
@@ -1824,7 +2328,7 @@ impl SessionState {
         if !self.debug_session_active() {
             return;
         }
-        let breakpoints = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
+        let breakpoints = self.config.as_ref().map(breakpoint_specs).unwrap_or_else(|| json!([]));
         if let Err(error) = self.agent_request(
             "debug.break_sync",
             json!({ "breakpoints": breakpoints }),
@@ -1837,6 +2341,7 @@ impl SessionState {
     fn op_debug_add_breakpoint(&mut self, location: String) {
         let mut config = self.config.clone().unwrap_or_default();
         if !config.debug_breakpoints.iter().any(|existing| existing == &location) {
+            config.debug_breakpoint_meta.entry(location.clone()).or_default();
             config.debug_breakpoints.push(location);
             config.debug_breakpoints.truncate(64);
             let config = sanitize(config);
@@ -1878,12 +2383,14 @@ impl SessionState {
                     || candidate.ends_with(loc.as_str())
             })
         }) {
-            config.debug_breakpoints.remove(pos);
+            let removed = config.debug_breakpoints.remove(pos);
+            config.debug_breakpoint_meta.remove(&removed);
         } else if let Some(n) = number {
             // Last-resort fallback: remove the matching ordinal, never all breakpoints.
             let index = n.saturating_sub(1) as usize;
             if index < config.debug_breakpoints.len() {
-                config.debug_breakpoints.remove(index);
+                let removed = config.debug_breakpoints.remove(index);
+                config.debug_breakpoint_meta.remove(&removed);
             }
         }
         if config.debug_breakpoints.len() != before {
@@ -2064,20 +2571,25 @@ impl SessionState {
         config.clean_cmd = "cmake --build --preset Debug --target clean".into();
         config.menuconfig_cmd = String::new();
         config.debug_backend = backend.into();
+        config.elf_file = plan.elf_file.clone();
+        config.flash_backend = backend.into();
+        config.flash_file = plan.elf_file.clone();
+        config.flash_address = plan.flash_address.clone();
+        config.flash_erase = false;
+        config.flash_reset = true;
+        config.flash_run = true;
+        config.probe_rs_chip_yaml = String::new();
         if backend == "probe-rs" {
             config.probe_rs_chip = plan.probe_rs_chip.clone();
+            config.jlink_device = String::new();
             config.flash_cmd = if plan.probe_rs_chip.is_empty() {
                 String::new()
             } else {
                 "cmake --build --preset Debug --target flash".into()
             };
         } else {
-            config.jlink_device = message
-                .get("device")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .trim()
-                .to_owned();
+            config.jlink_device = plan.jlink_device.clone();
+            config.probe_rs_chip = String::new();
             config.flash_cmd = String::new();
         }
         let config = sanitize(config);
@@ -2093,6 +2605,10 @@ impl SessionState {
         post(&json!({ "type": "notice", "message": format!("Created minimal project ({} files).", written.len()) }));
         if let Err(error) = self.request_inspect() {
             post_error("project.scaffold", &error);
+        }
+        let auto_configure = message.get("autoConfigure").and_then(Value::as_bool).unwrap_or(true);
+        if auto_configure && !config.configure_cmd.trim().is_empty() {
+            self.start_job("configure");
         }
     }
 
@@ -2236,6 +2752,43 @@ impl EmbeddedPlugin {
         Ok(())
     }
 
+    /// Editor context/keyboard command: runs the target until the cursor line
+    /// using a temporary breakpoint (requires a paused debug session).
+    fn run_to_cursor(&mut self, ctx: &Invocation) -> Result<(), String> {
+        let root = match self.ensure_session(ctx) {
+            Ok(root) => root,
+            Err(error) => {
+                post(&json!({ "type": "fatal", "message": error.clone() }));
+                return Err(error);
+            }
+        };
+        let editor = ctx.editor().ok_or_else(|| "No editor is open".to_string())?;
+        let path = editor.path().replace('\\', "/");
+        let selections = editor.selections().map_err(|error| {
+            format!("Cannot read the cursor line ({error}). Grant 'editor.read' in Settings > Plugins.")
+        })?;
+        let line = selections.first().map(|range| range.start.line + 1).unwrap_or(1);
+        let root_norm = root.replace('\\', "/");
+        let root_prefix = format!("{}/", root_norm.trim_end_matches('/'));
+        let location = if let Some(relative) = path.strip_prefix(&root_prefix) {
+            format!("{relative}:{line}")
+        } else {
+            format!("{path}:{line}")
+        };
+        let Some(session) = self.sessions.get_mut(&root) else {
+            return Err("Project session is not available".to_string());
+        };
+        let _ = host::reveal_view(WORKBENCH_VIEW);
+        if !session.config_loaded {
+            session.pending_run_to_cursor = Some(location.clone());
+            session.request_inspect()?;
+            post(&json!({ "type": "notice", "message": format!("Will run to {location} after project detection completes.") }));
+            return Ok(());
+        }
+        session.debug_command("debug.run_to", json!({ "location": location }), "debug.run_to");
+        Ok(())
+    }
+
     /// Resolves the invoking window's project and makes sure its session (and
     /// persistent Agent child, running in that project root) exists.
     fn ensure_session(&mut self, ctx: &Invocation) -> Result<String, String> {
@@ -2332,6 +2885,10 @@ impl Plugin for EmbeddedPlugin {
             }
             "embedded.debug.toggle-breakpoint" => {
                 self.toggle_breakpoint_at_cursor(ctx).map_err(Error::Failed)?;
+                Ok(None)
+            }
+            "embedded.debug.run-to-cursor" => {
+                self.run_to_cursor(ctx).map_err(Error::Failed)?;
                 Ok(None)
             }
             "embedded.build-flash" => {
@@ -2475,6 +3032,25 @@ impl Views for EmbeddedPlugin {
 }
 
 register_plugin!(EmbeddedPlugin, views);
+
+/// Builds the rich breakpoint list sent to `debug.start` / `debug.break_sync`.
+fn breakpoint_specs(config: &ProjectConfig) -> Value {
+    Value::Array(
+        config
+            .debug_breakpoints
+            .iter()
+            .map(|location| {
+                let meta = config.debug_breakpoint_meta.get(location).cloned().unwrap_or_default();
+                json!({
+                    "location": location,
+                    "condition": meta.condition,
+                    "log_message": meta.log_message,
+                    "enabled": meta.enabled,
+                })
+            })
+            .collect(),
+    )
+}
 
 /// Parses a typical GCC/Clang line: `path:line[:col]: error|warning|note: msg`.
 /// Paths with Windows drive letters are preserved.
@@ -2747,6 +3323,11 @@ mod tests {
         assert_eq!(item["line"], 12);
         assert_eq!(item["column"], 1);
         assert_eq!(item["severity"], "warning");
+        let item = parse_compiler_diagnostic("源码/驱动.c:7:3: error: 未定义的标识符", "G:/项目").unwrap();
+        assert_eq!(item["file"], "G:/项目/源码/驱动.c");
+        assert_eq!(item["line"], 7);
+        assert_eq!(item["column"], 3);
+        assert_eq!(item["severity"], "error");
         assert!(parse_compiler_diagnostic("ninja: build stopped: subcommand failed.", "G:/p").is_none());
         assert!(parse_compiler_diagnostic("no line number here", "G:/p").is_none());
     }
@@ -2843,6 +3424,166 @@ mod tests {
         for kind in ["debugStopped", "debugStack", "debugVariables", "debugBreakpoints", "debugConsole"] {
             assert!(messages.iter().any(|m| m["type"] == kind), "missing {kind}: {messages:?}");
         }
+    }
+
+    #[test]
+    fn native_flash_parameters_cover_probe_rs_jlink_and_bin_address() {
+        let session = session_with_config(ProjectConfig {
+            flash_backend: "probe-rs".into(),
+            flash_file: "build/Debug/app.hex".into(),
+            probe_rs_chip: "STM32F407VG".into(),
+            debug_protocol: "swd".into(),
+            debug_speed: 4000,
+            flash_erase: true,
+            flash_reset: false,
+            flash_run: true,
+            ..Default::default()
+        });
+        let config = session.config.as_ref().unwrap();
+        let file = session.flash_artifact(config).unwrap();
+        assert_eq!(file, "build/Debug/app.hex");
+        let params = session.native_flash_params(config, "probe-rs", &file).unwrap();
+        assert_eq!(params["tool"], "probe-rs");
+        assert_eq!(params["file"], "build/Debug/app.hex");
+        assert_eq!(params["chip"], "STM32F407VG");
+        assert_eq!(params["speed"], 4000);
+        assert_eq!(params["erase"], true);
+        assert_eq!(params["reset"], false);
+        assert_eq!(params["run"], true);
+        assert!(params.get("address").is_none());
+
+        let jlink = session_with_config(ProjectConfig {
+            flash_backend: "jlink".into(),
+            flash_file: "build/Debug/app.bin".into(),
+            jlink_device: "STM32F407VG".into(),
+            flash_address: String::new(),
+            ..Default::default()
+        });
+        let config = jlink.config.as_ref().unwrap();
+        assert!(jlink.native_flash_params(config, "jlink", "build/Debug/app.bin").is_err());
+        let mut config_with_address = config.clone();
+        config_with_address.flash_address = "0x08000000".into();
+        let params = jlink.native_flash_params(&config_with_address, "jlink", "build/Debug/app.bin").unwrap();
+        assert_eq!(params["tool"], "jlink");
+        assert_eq!(params["device"], "STM32F407VG");
+        assert_eq!(params["address"], "0x08000000");
+    }
+
+    #[test]
+    fn native_flash_validation_errors_use_the_flash_op_and_command_fallback_stays_legacy() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            flash_backend: "jlink".into(),
+            flash_file: "build/Debug/app.elf".into(),
+            jlink_device: String::new(),
+            ..Default::default()
+        });
+        session.start_job("flash");
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "error" && m["op"] == "flash" && m["message"].as_str().unwrap().contains("device")),
+            "{messages:?}"
+        );
+
+        let mut legacy = session_with_config(ProjectConfig {
+            flash_backend: "command".into(),
+            flash_cmd: String::new(),
+            ..Default::default()
+        });
+        legacy.start_job("flash");
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "error" && m["op"] == "flash" && m["message"].as_str().unwrap().contains("Command is empty")),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn breakpoint_meta_and_watch_changes_persist_and_reach_the_page() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            debug_breakpoints: vec!["main".into()],
+            ..Default::default()
+        });
+        session.handle_workbench(
+            &json!({"op": "debug.break_update", "location": "main", "condition": "count > 3", "log_message": "hit", "enabled": false}).to_string(),
+            &host.invocation(),
+        );
+        let meta = session.config.as_ref().unwrap().debug_breakpoint_meta.get("main").cloned().unwrap();
+        assert_eq!(meta.condition, "count > 3");
+        assert_eq!(meta.log_message, "hit");
+        assert!(!meta.enabled);
+
+        session.handle_workbench(&json!({"op": "debug.watch_add", "expression": " count "}).to_string(), &host.invocation());
+        assert_eq!(session.config.as_ref().unwrap().debug_watch, vec!["count"]);
+        session.handle_workbench(&json!({"op": "debug.watch_remove", "expression": "count"}).to_string(), &host.invocation());
+        assert!(session.config.as_ref().unwrap().debug_watch.is_empty());
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "debugBreakpoints"), "{messages:?}");
+        assert!(messages.iter().any(|m| m["type"] == "debugWatch"), "{messages:?}");
+    }
+
+    #[test]
+    fn debug_watch_memory_and_disassembly_notifications_reach_the_page() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = SessionState {
+            project_root: "/project".into(),
+            config: Some(ProjectConfig { debug_watch: vec!["count".into()], ..Default::default() }),
+            config_loaded: true,
+            ..Default::default()
+        };
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.watch","params":{"expression":"count","value":"3"}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.memory","params":{"begin":"0x20000000","contents":"0102","length":2}}"#);
+        session.handle_agent_line(r#"{"jsonrpc":"2.0","method":"debug.disassembly","params":{"instructions":[{"address":"0x08000000","instruction":"nop"}]}}"#);
+        assert_eq!(session.debug_watch_results[0]["value"], "3");
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "debugWatch" && m["results"][0]["value"] == "3"), "{messages:?}");
+        assert!(messages.iter().any(|m| m["type"] == "debugMemory" && m["memory"]["contents"] == "0102"), "{messages:?}");
+        assert!(messages.iter().any(|m| m["type"] == "debugDisassembly" && m["instructions"][0]["instruction"] == "nop"), "{messages:?}");
+    }
+
+    #[test]
+    fn debug_tools_are_guarded_while_running() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig::default());
+        session.debug_state = "running".into();
+        for method in ["debug.run_to", "debug.read_memory", "debug.disassemble", "debug.select_frame"] {
+            session.debug_command(method, json!({}), method);
+        }
+        let messages = view_messages(&host);
+        let notices = messages
+            .iter()
+            .filter(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("not paused"))
+            .count();
+        assert_eq!(notices, 4);
+        assert!(!messages.iter().any(|m| m["type"] == "error"));
+    }
+
+    #[test]
+    fn debug_before_build_runs_build_first_and_cancels_on_failure() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            debug_build_before_start: true,
+            build_cmd: "cmake --build --preset Debug".into(),
+            ..Default::default()
+        });
+        // No Agent: the build request fails before arming the debug chain.
+        session.start_debug();
+        assert!(!session.debug_after_build);
+        assert_eq!(session.debug_state, "");
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "error" && m["op"] == "debug.start" && m["message"].as_str().unwrap().contains("Agent")),
+            "{messages:?}"
+        );
+
+        // A failed/cancelled build clears the armed flag and explains why Debug did not start.
+        let host = MockHost::install().with_capabilities(CAPS);
+        session.debug_after_build = true;
+        session.on_job_exit(&json!({"jobId": 5, "success": false, "cancelled": false, "code": 2}));
+        assert!(!session.debug_after_build);
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap().contains("Debug was not started")), "{messages:?}");
     }
 
     #[test]

@@ -232,16 +232,33 @@
 
 ## 9. Sprint 进度
 
-### Sprint 1（进行中）
+### Sprint 1（已完成）
 
-- WP1（已完成基础）：
-  - `toolchain.detect` 增加 `arm-none-eabi-gdb`、`probe-rs` 版本检测并显示；
+- WP1（基础完成）：
+  - `toolchain.detect` 增加 `arm-none-eabi-gdb`、`probe-rs` 版本检测并显示；补充 JLinkGDBServer 路径检测与缺失提示；
   - 新增 Agent 诊断环形缓冲（GDB/MI、GDB Server/Agent 生命周期，900 行上限）；
-  - Config → Probe/Toolchain 新增 **Diagnostics** 按钮：导出 Agent/GDB/MI/Server/配置/调试/串口摘要到编辑器，不含密钥；
-  - 既有进程清理/会话清理保留并继续由 verify 检查。
-- WP4（已部分完成）：
-  - GCC/Clang `file:line[:col]: error|warning|note` 解析为可点击条目（Output 顶部 Problems 条），点击打开源码行；
-  - 生成工程开启 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`；
-  - Config 增加 Preferred ELF artifact 选择器，多 ELF 时指定调试/后续烧录产物；
-  - 待补：Debug 前自动 Build 选项、已有工程 compile_commands 检测提示、多产物完整烧录集成。
-- 待做：WP1 探针/版本缺失的更多提示与生命周期压力测试；WP2；WP3。
+  - Config → Probe/Toolchain 的 **Diagnostics** 按钮导出 Agent/GDB/MI/Server/配置/调试/串口摘要；
+  - 既有进程清理/会话清理保留并由 verify 检查。
+- WP4（收尾完成）：
+  - GCC/Clang `file:line[:col]: error|warning|note` 解析为可点击条目（含中文/Windows 路径单测）；
+  - 生成工程开启 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`；已有工程通过 `project.inspect.compileCommands` 检测并在 Config 提示位置；
+  - Config Preferred ELF 与 Flash artifact 选择器；`file.glob` 支持 `.elf/.hex/.bin` 扩展名过滤，构建成功后自动刷新；
+  - Debug 前自动 Build 选项（默认关闭）：构建成功刷新 ELF 后启动 Debug，失败/取消不启动并提示。
+
+### Sprint 2（WP2 已实现，自动门禁通过；真板待用户验收）
+
+- Agent：`device.list`（内置常用 Cortex-M 目标、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；
+- 插件：`ProjectConfig` 增加 `flash_backend/flash_file/flash_address/flash_erase/flash_reset/flash_run`，默认 `flash_backend=command` 保证已有工程行为不变；Config 增加目标选择/刷新和 Flash 配置区；
+- 新工程向导：目标选择器、自动 Configure（可关闭）、自动写入 native Flash 配置与 ELF 产物；工程内仍不生成调试脚本；
+- 验证：Agent 新增 flash/device/job cleanup 单测；插件新增 native flash 参数/旧配置迁移/命令回退/配置单测；`verify.ps1` 通过。
+
+### Sprint 3（WP3 已实现，自动门禁通过；真板待用户验收）
+
+- Agent：`debug.watch`、`debug.read_memory`、`debug.disassemble`、`debug.run_to`、`debug.select_frame`；条件/日志/禁用断点 via `-break-insert -c/-d` + `-break-commands`；停止/切帧自动刷新 Watch；CP1252 警告过滤；
+- 插件/UI：Debug 页按需展开 Watch / Memory / Disassembly；断点启用/禁用与条件/日志内联编辑；编辑器命令 `embedded.debug.run-to-cursor`；暂停守卫覆盖全部新查询/命令；断点元数据随配置迁移并同步到 `● BP` 列表；
+- 验证：Agent 新增 MI 解析/breakpoint spec/日志命令/watch 限制/编码过滤单测；插件新增断点元数据/watch/通知/暂停守卫/Build-before-Debug 单测；`verify.ps1` 通过。
+
+### P0 当前状态
+
+- 代码与自动测试：WP0–WP4 已实现并通过 `pwsh -File scripts\verify.ps1`。
+- 尚待用户执行的真实验证：新工程真板 Flash→Debug（J-Link/probe-rs 各一次）、条件/日志断点与 Run to Cursor、Watch/内存/反汇编、SmartX/RTxx R03 回归、串口与长时间浸泡、干净环境安装；完成前不得宣称这些项硬件通过。

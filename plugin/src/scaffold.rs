@@ -10,6 +10,9 @@ pub struct ScaffoldPlan {
     pub project_name: String,
     pub files: Vec<(String, String)>,
     pub probe_rs_chip: String,
+    pub jlink_device: String,
+    pub elf_file: String,
+    pub flash_address: String,
 }
 
 fn parse_u64(value: Option<&Value>, default: u64) -> u64 {
@@ -59,6 +62,7 @@ fn safe_chip(value: &str) -> Result<String, String> {
 fn core_name(value: &str) -> &'static str {
     match value.trim().to_ascii_lowercase().as_str() {
         "cortex-m0" | "m0" => "cortex-m0",
+        "cortex-m0plus" | "m0plus" | "cortex-m0+" => "cortex-m0plus",
         "cortex-m3" | "m3" => "cortex-m3",
         "cortex-m7" | "m7" => "cortex-m7",
         _ => "cortex-m4",
@@ -84,8 +88,9 @@ pub fn plan(params: &Value, root_name: &str) -> Result<ScaffoldPlan, String> {
     let chip_raw = params.get("chip").and_then(Value::as_str).unwrap_or("");
     let device_raw = params.get("device").and_then(Value::as_str).unwrap_or("");
     let chip = safe_chip(chip_raw)?;
-    let _device = safe_chip(device_raw)?;
+    let device = safe_chip(device_raw)?;
     let chip = if backend == "probe-rs" { chip } else { String::new() };
+    let jlink_device = if backend == "jlink" { device } else { String::new() };
 
     let cmake = format!(
         r#"cmake_minimum_required(VERSION 3.20)
@@ -314,10 +319,14 @@ int main(void) {
         (".gitignore".to_string(), "/build/\n".to_string()),
     ];
 
+    let elf_file = format!("build/Debug/{project_name}.elf");
     Ok(ScaffoldPlan {
         project_name,
         files,
         probe_rs_chip: if backend == "probe-rs" { chip } else { String::new() },
+        jlink_device,
+        elf_file,
+        flash_address: format!("0x{flash_start:08X}"),
     })
 }
 
@@ -355,6 +364,9 @@ mod tests {
         let linker = &result.files.iter().find(|(p, _)| p == "linker.ld").unwrap().1;
         assert!(linker.contains("ORIGIN = 0x08000000, LENGTH = 0x00100000"));
         assert!(linker.contains("ORIGIN = 0x20000000, LENGTH = 0x00020000"));
+        assert_eq!(result.probe_rs_chip, "STM32F407VG");
+        assert_eq!(result.elf_file, "build/Debug/demo-board.elf");
+        assert_eq!(result.flash_address, "0x08000000");
     }
 
     #[test]
@@ -413,5 +425,7 @@ mod tests {
         let cmake = &result.files.iter().find(|(p, _)| p == "CMakeLists.txt").unwrap().1;
         assert!(!cmake.contains("probe-rs download"));
         assert!(result.probe_rs_chip.is_empty());
+        assert_eq!(result.jlink_device, "HC32F460xE");
+        assert_eq!(result.elf_file, "build/Debug/app.elf");
     }
 }

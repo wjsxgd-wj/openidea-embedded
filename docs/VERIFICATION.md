@@ -46,7 +46,7 @@
 | R06 | 插件重载后首次点击 4 个按钮 | 点击不丢、不重复；配置加载期间的点击排队后回放 | 手动：重载后立即点 4 个按钮；自动：队列单测 | 待复验 |
 | R07 | 单 WebView、不漂浮、无重复视图 | 仅一个 `embedded.workbench` 视图；不弹浮动工具窗；构建开始时按约定切到输出 | 手动：打开/切换标签/构建；自动：manifest | 待复验 |
 | R08 | 不依赖原生运行配置 | 不新增 `ide.commands`；不读取/改写 `.openidea/run.toml` 作为运行入口；检测读取仅限只读 | 自动：权限/manifest 检查；评审 | 待实施 |
-| R09 | 新工程不需要调试脚本/适配器文件 | 插件调用 Agent 内置的 J-Link / probe-rs 调试后端，不依赖工程内 `tools/openidea/probe_rs_dap.py`、`baremetal.toml`、`not_a_host_program.py`、`mcu_tools`；仅需工具链与可选的芯片/设备名（probe-rs 内置 target 或用户提供的 target YAML） | 自动：空项目/新建最小工程调试启动；手动：删除上述工程文件后重试两个后端 | 待实施 |
+| R09 | 新工程不需要调试脚本/适配器文件 | 插件调用 Agent 内置的 J-Link / probe-rs 调试后端，不依赖工程内 `tools/openidea/probe_rs_dap.py`、`baremetal.toml`、`not_a_host_program.py`、`mcu_tools`；仅需工具链与可选的芯片/设备名（probe-rs 内置 target 或用户提供的 target YAML） | 自动：空项目/新建最小工程调试启动；手动：删除上述工程文件后重试两个后端 | 已实现（自动单测通过；真板待用户验收） |
 
 ## 配置、权限与泛用性
 
@@ -71,11 +71,11 @@
 
 | ID | 问题 / 要求 | 验收标准 | 验证方式 | 状态 |
 |---|---|---|---|---|
-| N01 | 空白文件夹打开后给出清晰引导 | 未检测到 CMake/ELF 时显示引导：使用已有 ELF、导入已有工程、生成最小固件工程；不直接展示不可用的 Build/Debug 状态 | 手动：空目录/只有源码目录分别打开；自动：空工程 inspect 单测 | 待实施 |
-| N02 | 使用已有 ELF 无需工程调试文件 | 选择 ELF + 设备/芯片即可调试；不要求 CMake、Python 脚本或工程内调试配置 | 手动：临时目录只放 ELF 启动 J-Link/probe-rs；硬件 | 待实施 |
-| N03 | 一键生成最小可构建/可调试工程 | 空目录生成标准 CMake + Arm GCC 工具链 + 最小 Cortex-M 启动/链接脚本 + main；自动检测预设/ELF/调试目标；首建、Flash、J-Link/probe-rs Debug 可用；不生成工程内调试脚本 | 自动：模板生成/构建测试；手动+硬件：空目录全流程；至少一个 Cortex-M 目标 | 待实施 |
-| N04 | 生成前确认、可覆盖、无厂商硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自 probe-rs target 数据或用户输入的 Flash/RAM；不含 SmartX/HC32/SS10 硬编码；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 待实施 |
-| N05 | 生成/导入过程与权限降级 | `project.write` 未授权或用户拒绝时给出可手工照做的步骤；不阻塞已有工程检测/调试；写文件失败有明确原因 | 自动：权限分支单测；手动：拒绝权限后走引导 | 待实施 |
+| N01 | 空白文件夹打开后给出清晰引导 | 未检测到 CMake/ELF 时显示引导：使用已有 ELF、导入已有工程、生成最小固件工程；不直接展示不可用的 Build/Debug 状态 | 手动：空目录/只有源码目录分别打开；自动：空工程 inspect 单测 | 已实现（自动通过；真板/手动待用户验收） |
+| N02 | 使用已有 ELF 无需工程调试文件 | 选择 ELF + 设备/芯片即可调试；不要求 CMake、Python 脚本或工程内调试配置 | 手动：临时目录只放 ELF 启动 J-Link/probe-rs；硬件 | 已实现（自动通过；真板/手动待用户验收） |
+| N03 | 一键生成最小可构建/可调试工程 | 空目录生成标准 CMake + Arm GCC 工具链 + 最小 Cortex-M 启动/链接脚本 + main；自动检测预设/ELF/调试目标；首建、Flash、J-Link/probe-rs Debug 可用；不生成工程内调试脚本 | 自动：模板生成/构建测试；手动+硬件：空目录全流程；至少一个 Cortex-M 目标 | 已实现（自动通过；真板/手动待用户验收） |
+| N04 | 生成前确认、可覆盖、无厂商硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自 probe-rs target 数据或用户输入的 Flash/RAM；不含 SmartX/HC32/SS10 硬编码；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 已实现（自动通过；真板/手动待用户验收） |
+| N05 | 生成/导入过程与权限降级 | `project.write` 未授权或用户拒绝时给出可手工照做的步骤；不阻塞已有工程检测/调试；写文件失败有明确原因 | 自动：权限分支单测；手动：拒绝权限后走引导 | 已实现（自动通过；真板/手动待用户验收） |
 
 ## 简化与发布
 
@@ -136,7 +136,7 @@
 | A06 UI 渲染简化 | 已实现 | 未调试时只显示 Debug 按钮；后端字段按选择显示；新工程引导按需展开 |
 | D01/D02/D07 调试 Halt | 已实现，待硬件压测 | GDB 启用 `mi-async`；Halt 等待真实 `*stopped`，Ctrl-C 回退，J-Link 最后 `monitor halt`；不再乐观显示状态 |
 | S01/S02/S03 串口 | 已实现，待硬件压测 | 环形缓冲/seq/溢出提示/接收时间戳；TX 队列与 `serial_command_gap_ms`（默认 30ms）；页面合帧接收时间戳 |
-| N01–N05 新工程 | 部分实现，待端到端硬件验证 | 空白目录引导；最小 Cortex-M 生成（模板单测含 CMake configure/build 通过）；使用已有 ELF；`project.write` 可选权限。N03 Flash/J-Link 烧录与真实板卡步骤未执行 |
+| N01–N05 新工程 | 自动通过，真板待用户验收 | 空白目录引导；目标配置选择器（内置常用 Cortex-M + probe-rs chip list + 可选 YAML）；最小 Cortex-M 生成（模板单测含 CMake configure/build 通过）；生成后自动 Configure 可关闭；使用已有 ELF；`project.write` 可选权限；J-Link/probe-rs 烧录由 Agent 原生执行。真实板卡 Flash/Debug 步骤仍需用户执行 |
 | B01 精简 | 部分实现 | Agent 已做 actor/通道精简；插件 jobs/debug 完整保留，未删除功能；probe-rs 后端保留 |
 | B02 自动门禁 | 通过 | `pwsh -File scripts/verify.ps1` 全过（含 Agent/插件单测、wasm、manifest、page、JSON-RPC smoke、并发 stress、SHA、openidea-plugin check） |
 | 硬件 T01–T12 | 未执行 | 按用户要求，调用 J-Link/探针前必须另行通知并获批准；测试工程保持未修改 |
@@ -300,8 +300,36 @@
 
 - 用户确认：**J-Link 与 probe-rs 两条调试链路均正常**（主流程、断点、主工具栏状态按钮与守卫、断点同步等）。
 - 已据此生成 0.1.0 发布候选：
-  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（273,381 字节，SHA-256 `8ec70c14705282a2443ea7cd94105d3367513d8c964f716b8afdbd7655ed1512`）
-  - Windows Agent：4,621,941 字节，SHA-256 `9bd213421faf08e3a45f8f5a1221d7fc22c4256780c3b80b8dfbbefcc6cc5dec`
-  - Linux Agent：2,816,096 字节，SHA-256 `0385f90c4c6281bff6c67f80e2af1ad066a7e9d89da70a7831f8e5704900fb87`
+  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,269 字节，SHA-256 `7f71601b20eaa79bff7eec52a36fae48da66938c475a4823066ef5841c68bcb4`）
+  - Windows Agent：4,769,352 字节，SHA-256 `321ba7d52ec717e998fcca1ac7507fc075b7cbfe90b9b8c5814ea82a1ad91bee`
+  - Linux Agent：2,991,976 字节，SHA-256 `7cafe1b46dbf196f90420e89e97cd9455276f102c105d94d3b76948396664e18`
   - `release-out/SHA256SUMS.txt` 已更新；插件包通过 `openidea-plugin check`。
 - 尚未由用户逐项确认的硬件项：串口发送间隔压测、新工程生成后的真实 Flash/Debug 全流程、Flash J-Link 目标连接（此前 VTref/目标 attach 失败）、长时间浸泡；发布说明中不得宣称这些项已验证。
+
+
+## P0 产品化 Sprint 2/3（U32–U41）
+
+> 状态：以下功能均已实现并通过自动单测/门禁；涉及 J-Link、probe-rs、真实板卡和真实串口的最终验收必须由用户执行，未执行前不得视为硬件通过。
+
+| ID | 需求 / 问题 | 实现 | 验证 / 状态 |
+|---|---|---|---|
+| U32 | Flash 不再依赖工程里的 `flash_jlink.py` 等脚本，同时不破坏已有工程 | 新增 Agent `flash.start`：J-Link Commander 生成临时脚本（`loadfile`/`loadbin` + erase/reset/run），probe-rs 使用 `download`（ELF/HEX/BIN、`--base-address`、verify/chip-erase/reset）；临时脚本在任务完成/取消/启动失败后清理；新增 `ProjectConfig.flash_backend` 默认 `command` 保留旧工程 `flash_cmd`，可选 `auto`/`jlink`/`probe-rs` | 自动：Agent flash 参数/脚本/临时文件清理单测、插件 native flash 参数/旧配置迁移/旧命令回退单测；手动真板：J-Link/probe-rs 各烧录一次（待用户） |
+| U33 | 设备目标与内存布局选择 | Agent `device.list` 返回常用 Cortex-M 目标（内核/Flash/RAM）、best-effort 合并 `probe-rs chip list` 的名称、解析可选 probe-rs chip YAML（内存映射/内核）；Config 增加 Target profile 选择器/刷新目标，新工程向导可选择目标自动填充内核、设备/芯片、Flash/RAM（仍可手动覆盖） | 自动：设备目录/chip list/YAML 解析单测；手动：Config/向导选择目标填充字段（待用户） |
+| U34 | 新工程生成后自动 Configure 与原生 Flash 配置 | 生成向导增加“Configure after creation”（默认勾选）；`op_scaffold` 写入配置并自动启动 Configure，CMake 输出仍在 Output 可见；根据所选设备/内存布局生成链接脚本/启动文件；自动设置 `debug_backend`、`flash_backend`、`flash_file`、`flash_address`，J-Link/probe-rs 均由 Agent 原生烧录；工程内不写调试脚本 | 自动：scaffold 模板/配置/CMake configure+build 单测；手动真板：空目录→生成→Configure/Build→Flash→Debug（待用户） |
+| U35 | Watch 表达式求值 | Debug 页按需展开 Watch 区；表达式持久化于 `ProjectConfig.debug_watch`；Agent 使用 `-data-evaluate-expression`，暂停/每次 stop/切换栈帧自动刷新，错误表达式显示错误而不弹全局错误 | 自动：watch MI 解析/清理/通知单测；手动真板：暂停/切帧后表达式值正确（待用户） |
+| U36 | 内存查看 | Debug 页按需展开 Memory 区，支持地址/长度与 PC/SP/0x08000000/0x20000000 快捷按钮；Agent 使用 `-data-read-memory-bytes`，限制最大 1 KB；UI 显示地址+十六进制+ASCII | 自动：memory MI 解析单测；手动真板：读取结果与预期一致（待用户） |
+| U37 | 条件/日志/禁用断点 | `ProjectConfig.debug_breakpoint_meta` 按位置保存 `condition`/`log_message`/`enabled`（serde default 兼容旧配置）；Agent 使用 `-break-insert -c/-d` 并收集返回编号后用 `-break-commands N "silent" "printf ..." "continue"` 安装日志命令；Debug 列表支持勾选启用/禁用、内联编辑条件/日志；`● BP` 标记与列表共用同一保存列表 | 自动：breakpoint spec/日志命令/元数据清理/页面同步单测；手动真板：条件命中、日志输出、禁用生效（待用户） |
+| U38 | Run to Cursor（临时断点） | 新增命令 `embedded.debug.run-to-cursor`（编辑器右键、`Ctrl+Alt+F10`/macOS `Meta+Alt+F10`，仅暂停时可用）；插件读取编辑器光标位置，Agent 先 `-break-insert -t`，成功返回后才 `-exec-continue`，插入失败不启动继续 | 自动：manifest/命令与暂停守卫单测；手动真板：在其它函数目标行命中并停住（待用户） |
+| U39 | 反汇编 + 控制台噪声修复 | Debug 页按需展开 Disassembly（地址范围只读展示，范围上限 0x400）；Agent 使用 `-data-disassemble ... -- 0` 解析指令；默认使用当前 stop PC 作为起点；过滤 Windows 上无意义的 host CP1252 转换警告；启动/中间 stop 查询竞争保持既有修复 | 自动：disassembly MI 解析/编码警告过滤单测；手动真板：显示当前函数指令（待用户） |
+| U40 | 构建体验与多产物 | Debug · target 增加“Build before Debug”（默认关）：构建成功→刷新 ELF 列表→再启动 Debug，失败/取消不启动并提示；Agent `project.inspect` 搜索 `compile_commands.json` 并在 Config 显示位置；`file.glob` 支持扩展名过滤；Config Flash 区增加 ELF/HEX/BIN 检测产物下拉与输入补全，构建完成后自动刷新 | 自动：配置/工作流/诊断解析（含中文路径）/编译数据库检测/扩展名过滤单测；手动：制造编译错误点击跳转、多产物选择、Build before Debug（待用户） |
+| U41 | 工具链/探针提示补全 | `toolchain.detect` 增加 JLinkGDBServer 路径检测并在 Config 显示/提示缺失；保留 gdb/probe-rs 版本显示；native flash 选择 J-Link/probe-rs 时校验 device/chip 与 .bin 地址 | 自动：verify smoke/单测；手动：缺工具提示（待用户） |
+
+### P0 收尾待用户验收清单
+
+1. `pwsh -File scripts\update-local.ps1 -Build` 更新本机 Agent/插件并重启、重新授权。
+2. 空目录：Generate minimal project → 选择目标 → Configure/Build 自动出现；分别用 J-Link/probe-rs Flash → Debug 到 main；确认工程目录无调试脚本。
+3. 现有 SmartX/RTxx 工程：Flash 仍走原 `flash_cmd`（`flash_backend=command`），R03 不回归。
+4. 暂停状态：Watch 表达式求值、内存读取、条件/日志/禁用断点、Run to Cursor、反汇编（J-Link 与 probe-rs 各一遍）。
+5. 上一轮发布候选确认的串口压测/长时间浸泡/干净环境安装仍待用户执行。
+
+- **P0 产品化增量（同版本 0.1.0 重新打包）**：已包含 WP2 设备目标 + Agent 原生 J-Link/probe-rs 烧录、WP3 Watch/内存/反汇编/条件/日志/禁用断点/Run to Cursor、WP4 Build-before-Debug/compile_commands/多产物；自动门禁全部通过。上述新增硬件/交互项尚未由用户验收，需完成本节下方 P0 收尾清单后再对外宣称硬件通过。

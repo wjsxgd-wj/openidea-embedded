@@ -61,6 +61,18 @@ struct JobEntry {
     label: String,
     handle: JoinHandle<()>,
     pid: Arc<AtomicU32>,
+    cleanup: Vec<String>,
+}
+
+fn remove_cleanup_files(files: &[String]) {
+    for path in files {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+pub fn remove_cleanup_files_for_test(files: &[String]) {
+    remove_cleanup_files(files);
 }
 
 /// Terminates the whole process tree rooted at `pid` (e.g. cmake -> ninja ->
@@ -117,6 +129,16 @@ impl JobManager {
             .unwrap_or_default();
         let kind = params.get("kind").and_then(Value::as_str).unwrap_or("custom").to_owned();
         let label = params.get("label").and_then(Value::as_str).unwrap_or(program).to_owned();
+        let cleanup: Vec<String> = params
+            .get("cleanup")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         self.next_id += 1;
         let job_id = self.next_id;
@@ -129,17 +151,20 @@ impl JobManager {
         let program = program.to_owned();
         let pid = Arc::new(AtomicU32::new(0));
         let job_pid = pid.clone();
+        let task_cleanup = cleanup.clone();
         let handle = tokio::spawn(async move {
             if go_rx.await.is_err() {
+                remove_cleanup_files(&task_cleanup);
                 return;
             }
             run_job(job_id, program, args, job_out, job_pid).await;
             jobs.lock().unwrap().remove(&job_id);
+            remove_cleanup_files(&task_cleanup);
         });
 
         let response = json!({ "jsonrpc": "2.0", "id": request_id, "result": { "jobId": job_id } }).to_string();
         let _ = out.send(response);
-        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle, pid });
+        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle, pid, cleanup });
         let _ = go_tx.send(());
         Ok(())
     }
@@ -156,6 +181,7 @@ impl JobManager {
                 // then abort the watcher task so kill_on_drop cleans the direct child.
                 kill_process_tree(entry.pid.load(Ordering::SeqCst));
                 entry.handle.abort();
+                remove_cleanup_files(&entry.cleanup);
                 let _ = out.send(notify_line(
                     "job.exit",
                     json!({ "jobId": job_id, "code": Value::Null, "success": false, "cancelled": true }),
@@ -171,6 +197,7 @@ impl JobManager {
         for entry in entries {
             kill_process_tree(entry.pid.load(Ordering::SeqCst));
             entry.handle.abort();
+            remove_cleanup_files(&entry.cleanup);
         }
     }
 }

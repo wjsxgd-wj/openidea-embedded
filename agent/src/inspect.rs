@@ -9,6 +9,7 @@ pub fn project_inspect(root: &Path) -> Value {
     let presets = read_presets(root, &presets_file);
     let (active_profile, enabled_presets) = read_ide_settings(root);
     let mcu_tools = read_mcu_tools(root);
+    let compile_commands = find_compile_commands(root);
 
     json!({
         "root": forward_slashes(&root.to_string_lossy()),
@@ -19,8 +20,42 @@ pub fn project_inspect(root: &Path) -> Value {
         "activeProfile": active_profile,
         "enabledPresets": enabled_presets,
         "mcuTools": mcu_tools,
+        "compileCommands": compile_commands,
         "debugHints": read_debug_hints(root),
     })
+}
+
+/// Finds compile_commands.json files at the root and in common build trees
+/// (without following symlinks or scanning huge dependency directories).
+fn find_compile_commands(root: &Path) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, depth: usize, out: &mut Vec<String>) {
+        if depth > 4 || out.len() >= 20 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if path.is_dir() {
+                if matches!(name.as_str(), ".git" | "target" | "node_modules" | ".openidea") {
+                    continue;
+                }
+                walk(&path, root, depth + 1, out);
+            } else if name == "compile_commands.json" {
+                if let Ok(relative) = path.strip_prefix(root) {
+                    out.push(forward_slashes(&relative.to_string_lossy()));
+                }
+            }
+            if out.len() >= 20 {
+                return;
+            }
+        }
+    }
+    let mut found = Vec::new();
+    walk(root, root, 0, &mut found);
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// Counts C/C++/assembly sources near the root so the workbench can tell an
@@ -242,6 +277,18 @@ pub fn file_glob(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
     if normalized.starts_with('/') || normalized.contains(':') || normalized.split('/').any(|s| s == "..") {
         return Err((-32602, format!("pattern must stay inside the project: {pattern}")));
     }
+    let extensions: Vec<String> = params
+        .get("extensions")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str())
+                .map(|ext| ext.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|ext| !ext.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
     let segments: Vec<String> = normalized.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
     let mut current: Vec<PathBuf> = vec![root.to_path_buf()];
     for segment in &segments {
@@ -273,6 +320,12 @@ pub fn file_glob(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
             let meta = std::fs::metadata(&path).ok()?;
             if !meta.is_file() {
                 return None;
+            }
+            if !extensions.is_empty() {
+                let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                if !extensions.iter().any(|allowed| allowed == &extension) {
+                    return None;
+                }
             }
             let modified_ms = meta
                 .modified()
@@ -447,6 +500,29 @@ mod tests {
         assert!(wildcard_match("app-?.elf", "app-1.elf"));
         assert!(!wildcard_match("app-?.elf", "app-12.elf"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_compile_commands_and_filters_artifact_extensions() {
+        let dir = std::env::temp_dir().join(format!("openidea-inspect-artifacts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("build").join("Debug")).unwrap();
+        std::fs::write(dir.join("build").join("Debug").join("compile_commands.json"), b"[]").unwrap();
+        std::fs::write(dir.join("build").join("Debug").join("app.elf"), b"elf").unwrap();
+        std::fs::write(dir.join("build").join("Debug").join("app.hex"), b"hex").unwrap();
+        std::fs::write(dir.join("build").join("Debug").join("app.bin"), b"bin").unwrap();
+        std::fs::write(dir.join("build").join("Debug").join("app.map"), b"map").unwrap();
+        let inspected = project_inspect(&dir);
+        assert_eq!(inspected["compileCommands"][0], "build/Debug/compile_commands.json");
+        let artifacts = file_glob(
+            &dir,
+            &json!({"pattern": "build/Debug/*", "extensions": ["elf", "hex", "bin"]}),
+        )
+        .unwrap();
+        let matches = artifacts["matches"].as_array().unwrap();
+        assert_eq!(matches.len(), 3, "{matches:?}");
+        assert!(matches.iter().all(|m| !m["path"].as_str().unwrap().ends_with(".map")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

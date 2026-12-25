@@ -290,3 +290,12 @@ Output writer:
   `docs/STRESS.md`（压测方法与结果记录模板）。
 - `scripts/verify.ps1`、压力测试脚本（Agent JSON-RPC 驱动）。
 - 更新后的 README/权限说明、签名 `.oiplugin`、Windows/Linux Agent、`SHA256SUMS.txt`。
+
+
+## 11. P0 产品化补充（2026-12-25）
+
+- **Agent 原生烧录**：新增 `flash.start`，J-Link Commander 使用临时脚本（`loadfile`/`loadbin` + erase/reset/run），probe-rs 使用 `download`（ELF/HEX/BIN、地址、verify/chip-erase/reset）；任务完成/取消/启动失败自动清理临时文件。`ProjectConfig.flash_backend` 默认 `command`，旧工程保留 `flash_cmd`，新工程默认使用 Agent 原生后端。
+- **目标数据**：Agent `device.list` 提供常用 Cortex-M 目标、可选 `probe-rs chip list` 名称与 chip YAML 内存布局解析；插件 Config/新工程向导使用目标选择器填充设备/芯片和 Flash/RAM，仍保留手动覆盖。
+- **调试工具**：Debug 页按需展开 Watch（`debug.watch`）、Memory（`debug.read_memory`）与只读 Disassembly（`debug.disassemble`）；支持栈帧切换、条件/日志/禁用断点（`debug.break_update`）以及 Run to Cursor（`embedded.debug.run-to-cursor` / `debug.run_to`）。
+- **构建体验**：Debug 前自动 Build（默认关）、`project.inspect.compileCommands` 检测、`file.glob` 的 `.elf/.hex/.bin` 扩展名过滤与产物选择。
+- **安全边界**：探针/板卡/真实串口验证仍由用户执行；未验证的硬件项在 `docs/VERIFICATION.md` 中明确标注。

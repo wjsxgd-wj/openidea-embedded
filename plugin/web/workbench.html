@@ -125,6 +125,32 @@
   #bp-input { flex: 1; min-width: 60px; }
   #debug-console-box { flex: none; height: 110px; }
   #debug-console-box > .list { white-space: pre-wrap; }
+  #debug-tools { flex: none; max-height: 46%; }
+  #debug-tools > summary { cursor: pointer; padding: 3px 8px; font-size: 11px; text-transform: uppercase;
+    letter-spacing: .04em; opacity: .85; border-bottom: 1px solid transparent; }
+  #debug-tools[open] > summary { border-bottom-color: var(--openidea-border, #8885); }
+  #debug-tools-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px;
+    padding: 6px; overflow: auto; max-height: 240px; }
+  .debug-tool { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .debug-tool > .tool-title { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+  .debug-tool .row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  .debug-tool input[type=text] { min-width: 0; flex: 1; }
+  .debug-tool .tool-list { min-height: 42px; max-height: 140px; overflow: auto; border: 1px solid var(--openidea-border, #8883);
+    border-radius: 4px; padding: 3px 5px; font: 11px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; }
+  .debug-tool button.small { padding: 1px 5px; }
+  .watch-row { display: flex; align-items: center; gap: 4px; }
+  .watch-row .grow { flex: 1; min-width: 0; word-break: break-all; }
+  .watch-row.error .grow { color: #d55; }
+  .bp-row-main { display: flex; align-items: center; gap: 5px; }
+  .bp-row-main .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bp-meta { font-size: 10px; opacity: .65; margin-left: 20px; white-space: pre-wrap; }
+  .bp-edit { margin: 4px 0 5px 20px; padding: 4px; border: 1px solid var(--openidea-border, #8885); border-radius: 4px;
+    display: flex; flex-direction: column; gap: 4px; }
+  .bp-edit input { width: 100%; box-sizing: border-box; font: 11px ui-monospace, Consolas, monospace; }
+  .bp-edit .row { display: flex; gap: 4px; align-items: center; }
+  .stack-row { cursor: pointer; padding: 1px 3px; border-radius: 3px; }
+  .stack-row:hover { background: var(--openidea-bg-hover, #8882); }
+  .muted { opacity: .65; }
 
   pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
             font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; }
@@ -271,17 +297,20 @@
         <button id="btn-onboard-manual">Manual setup</button>
       </div>
       <div id="onboard-form" class="hidden">
+        <label class="field" style="margin:0 0 7px"><span>Target profile (fills core, device/chip and memory layout)</span>
+          <select id="onb-target" class="wide"><option value="">Custom / manual layout</option></select>
+        </label>
         <div class="row">
           <label class="field" style="margin:0;flex:1"><span>Core</span>
-            <select id="onb-core"><option value="cortex-m0">Cortex-M0</option><option value="cortex-m3">Cortex-M3</option><option value="cortex-m4" selected>Cortex-M4</option><option value="cortex-m7">Cortex-M7</option></select>
+            <select id="onb-core"><option value="cortex-m0">Cortex-M0</option><option value="cortex-m0plus">Cortex-M0+</option><option value="cortex-m3">Cortex-M3</option><option value="cortex-m4" selected>Cortex-M4</option><option value="cortex-m7">Cortex-M7</option></select>
           </label>
           <label class="field" style="margin:0;flex:1"><span>Debug backend</span>
             <select id="onb-backend"><option value="jlink">J-Link</option><option value="probe-rs">probe-rs</option></select>
           </label>
         </div>
         <div class="row">
-          <label class="field onb-jlink" style="margin:0"><span>J-Link device</span><input id="onb-device" type="text" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
-          <label class="field onb-probers" style="margin:0"><span>probe-rs chip</span><input id="onb-chip" type="text" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
+          <label class="field onb-jlink" style="margin:0"><span>J-Link device</span><input id="onb-device" type="text" list="jlink-devices" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
+          <label class="field onb-probers" style="margin:0"><span>probe-rs chip</span><input id="onb-chip" type="text" list="probe-chips" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
         </div>
         <div class="row">
           <label class="field" style="margin:0;flex:1"><span>Flash start</span><input id="onb-flash-start" type="text" value="0x08000000" spellcheck="false"></label>
@@ -292,7 +321,10 @@
           <label class="field" style="margin:0;flex:1"><span>RAM size</span><input id="onb-ram-size" type="text" value="0x00020000" spellcheck="false"></label>
         </div>
         <label class="field" style="margin:0 0 7px"><span>Existing ELF instead (project-relative path)</span><input id="onb-elf" type="text" placeholder="build/Debug/app.elf" spellcheck="false"></label>
-        <p class="hint">Create files writes CMakeLists.txt, CMakePresets.json, cmake/arm-gcc.cmake, startup/startup.s, linker.ld, src/main.c, README.md and .gitignore (never overwrites existing files; generic Cortex-M startup only, add your board SDK for peripheral init). Or use an existing ELF with the selected debug backend above and skip project generation.</p>
+        <div class="row" style="margin-bottom:5px">
+          <label class="chk"><input type="checkbox" id="onb-autoconfigure" checked>Configure after creation (shows CMake errors in Output)</label>
+        </div>
+        <p class="hint">Create files writes CMakeLists.txt, CMakePresets.json, cmake/arm-gcc.cmake, startup/startup.s, linker.ld, src/main.c, README.md and .gitignore (never overwrites existing files; generic Cortex-M startup only, add your board SDK for peripheral init). Flash and debug are handled by the plugin/Agent with no project debug scripts. Or use an existing ELF with the selected debug backend above and skip project generation.</p>
         <div class="onboard-actions">
           <button id="btn-onboard-create" class="primary">Create files</button>
           <button id="btn-onboard-use-elf">Use this ELF</button>
@@ -340,6 +372,43 @@
                 <div id="reg-list" class="list" style="font-size:11px"></div>
               </div>
             </div>
+            <details id="debug-tools" class="dbg-box">
+              <summary>Watch / Memory / Disassembly <span class="muted">(expand on demand · Run to Cursor: editor menu / Ctrl+Alt+F10)</span></summary>
+              <div id="debug-tools-body">
+                <section class="debug-tool">
+                  <div class="tool-title">Watch</div>
+                  <div class="row">
+                    <input id="watch-input" type="text" placeholder="expression, e.g. count or &amp;var" spellcheck="false">
+                    <button id="btn-watch-add" class="small">+</button>
+                  </div>
+                  <div id="watch-list" class="tool-list"></div>
+                </section>
+                <section class="debug-tool">
+                  <div class="tool-title">Memory</div>
+                  <div class="row">
+                    <input id="mem-address" type="text" placeholder="0x20000000 or $sp" spellcheck="false">
+                    <input id="mem-length" type="text" value="64" style="width:52px" title="byte count (max 1024)" spellcheck="false">
+                    <button id="btn-mem-read" class="small">Read</button>
+                  </div>
+                  <div class="row">
+                    <button class="small" data-mem="pc" title="PC of the last stop">PC</button>
+                    <button class="small" data-mem="sp" title="SP register">SP</button>
+                    <button class="small" data-mem="0x08000000">0x08000000</button>
+                    <button class="small" data-mem="0x20000000">0x20000000</button>
+                  </div>
+                  <div id="mem-output" class="tool-list"></div>
+                </section>
+                <section class="debug-tool">
+                  <div class="tool-title">Disassembly (read-only)</div>
+                  <div class="row">
+                    <input id="disasm-start" type="text" placeholder="0x08000000" spellcheck="false">
+                    <input id="disasm-length" type="text" value="0x80" style="width:60px" title="byte range (max 0x400)" spellcheck="false">
+                    <button id="btn-disasm" class="small">Disassemble</button>
+                  </div>
+                  <div id="disasm-output" class="tool-list"></div>
+                </section>
+              </div>
+            </details>
             <div id="debug-console-box" class="dbg-box">
               <header>Debug Console</header>
               <div id="debug-console" class="list"></div>
@@ -368,20 +437,45 @@
                 <label class="field"><span>Build</span><input id="cfg-build_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Rebuild</span><input id="cfg-rebuild_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Clean</span><input id="cfg-clean_cmd" class="wide mono" type="text" spellcheck="false"></label>
-                <label class="field"><span>Flash</span><input id="cfg-flash_cmd" class="wide mono" type="text" spellcheck="false"></label>
+              </section>
+
+              <section class="cfg-group">
+                <div class="section">Flash</div>
+                <label class="field"><span>Flash method</span>
+                  <select id="cfg-flash_backend" class="wide">
+                    <option value="command">Custom command / project target (legacy)</option>
+                    <option value="auto">Auto (same tool as Debug backend)</option>
+                    <option value="jlink">J-Link Commander (Agent native)</option>
+                    <option value="probe-rs">probe-rs download (Agent native)</option>
+                  </select>
+                </label>
+                <label class="field" id="flash-cmd-field"><span>Custom Flash command</span><input id="cfg-flash_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>Detected flash artifact (ELF/HEX/BIN)</span><select id="cfg-flash_file_select" class="wide"><option value="">Auto / custom path below</option></select></label>
+                <label class="field"><span>Flash artifact (project-relative; empty = Debug ELF; .elf/.hex/.bin)</span><input id="cfg-flash_file" class="wide mono" type="text" list="flash-artifacts" spellcheck="false" placeholder="build/Debug/app.elf"></label>
+                <label class="field"><span>Load address for .bin (e.g. 0x08000000)</span><input id="cfg-flash_address" class="wide mono" type="text" spellcheck="false"></label>
+                <div class="row" style="margin-bottom:5px">
+                  <label class="chk"><input type="checkbox" id="cfg-flash_erase">Chip erase first</label>
+                  <label class="chk"><input type="checkbox" id="cfg-flash_reset">Reset after</label>
+                  <label class="chk"><input type="checkbox" id="cfg-flash_run">Run after</label>
+                </div>
+                <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from Debug below. Agent runs the programmer directly; no project flash script is needed.</p>
               </section>
 
               <section class="cfg-group">
                 <div class="section">Debug · backend</div>
+                <label class="field"><span>Target profile (fills device/chip; manual fields remain editable)</span>
+                  <select id="cfg-target-select" class="wide"><option value="">Custom / manual</option></select>
+                </label>
+                <div class="hint" id="device-info"></div>
                 <label class="field"><span>Backend</span>
                   <select id="cfg-debug_backend" class="wide">
                     <option value="jlink">J-Link GDB Server</option>
                     <option value="probe-rs">probe-rs gdb</option>
                   </select>
                 </label>
-                <label class="field" data-backend="jlink"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" spellcheck="false"></label>
+                <label class="field" data-backend="jlink"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" list="jlink-devices" spellcheck="false"></label>
                 <label class="field" data-backend="jlink"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
-                <label class="field" data-backend="probe-rs"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" spellcheck="false" placeholder="STM32F407VG"></label>
+                <label class="field" data-backend="probe-rs"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" list="probe-chips" spellcheck="false" placeholder="STM32F407VG"></label>
                 <label class="field" data-backend="probe-rs"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
                 <label class="field" data-backend="probe-rs"><span>probe-rs program</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
               </section>
@@ -396,6 +490,9 @@
                   <label class="field" style="margin:0;width:84px"><span>Port (0=auto)</span><input id="cfg-debug_port" class="wide" type="number" min="0" max="65535"></label>
                 </div>
                 <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb"></label>
+                <div class="row" style="margin-bottom:5px">
+                  <label class="chk"><input type="checkbox" id="cfg-debug_build_before_start">Build before Debug（先构建再启动调试）</label>
+                </div>
                 <div class="row" style="margin-bottom:5px">
                   <label class="chk"><input type="checkbox" id="cfg-debug_load">下载 ELF 后调试（load）</label>
                 </div>
@@ -417,7 +514,7 @@
 
               <section class="cfg-group">
                 <div class="section">Probe / Toolchain</div>
-                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
+                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-devices" title="Refresh target profiles and probe-rs chip list">刷新目标</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
                 <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:96px;overflow:auto;opacity:.85"></pre>
               </section>
             </div>
@@ -432,6 +529,10 @@
     <div id="serial-bottom-host" class="serial-host"></div>
   </div>
 </div>
+
+<datalist id="probe-chips"></datalist>
+<datalist id="jlink-devices"></datalist>
+<datalist id="flash-artifacts"></datalist>
 
 <!-- Single serial pane, re-parented into the right/bottom/tab host by the layout selector -->
 <section id="serial-pane">
@@ -503,11 +604,11 @@
   const send = (op, extra = {}) => window.embeddedUi.send(op, { ...extra });
 
   const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd",
-    "clean_cmd", "flash_cmd", "probe_rs_program", "jlink_device", "jlink_gdbserver", "probe_rs_chip",
-    "probe_rs_chip_yaml", "gdb_path"];
+    "clean_cmd", "flash_cmd", "flash_file", "flash_address", "probe_rs_program", "jlink_device", "jlink_gdbserver",
+    "probe_rs_chip", "probe_rs_chip_yaml", "gdb_path"];
   const NUM_FIELDS = ["debug_speed", "debug_port", "serial_command_gap_ms", "serial_idle_ms"];
-  const SELECT_FIELDS = ["debug_backend", "debug_protocol"];
-  const CHECK_FIELDS = ["debug_load", "debug_reset_halt", "debug_run_to_main"];
+  const SELECT_FIELDS = ["debug_backend", "debug_protocol", "flash_backend"];
+  const CHECK_FIELDS = ["debug_build_before_start", "debug_load", "debug_reset_halt", "debug_run_to_main", "flash_erase", "flash_reset", "flash_run"];
   const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);
   const BAUD_CHOICES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 2000000];
   const BUILD_LOG_CAP = 400000;
@@ -534,6 +635,10 @@
   let quickVisible = true;
   let lastElf = null;
   let lastElfMatches = [];
+  let lastArtifacts = [];
+  let deviceTargets = [];
+  let probeRsChips = [];
+  let deviceWarnings = [];
   let buildDiagnostics = [];
   let quickEditing = -1;
   let serialLines = [];
@@ -559,6 +664,8 @@
   let debugVariables = [];
   let debugRegisters = [];
   let debugBreakpoints = [];
+  let debugWatchResults = [];
+  let bpEditing = null;
   let debugConsoleText = "";
 
   // ---------- helpers --------------------------------------------------------
@@ -701,6 +808,115 @@
     }
   }
 
+  function syncFlashFields() {
+    const method = $("cfg-flash_backend").value;
+    $("flash-cmd-field").style.display = method === "command" ? "" : "none";
+  }
+
+  function targetSummary(t) {
+    const flash = t.flashStart && t.flashSize != null ? `Flash ${t.flashStart} ${fmtSize(t.flashSize)}` : "";
+    const ram = t.ramStart && t.ramSize != null ? `RAM ${t.ramStart} ${fmtSize(t.ramSize)}` : "";
+    return [t.name || "(unnamed)", t.core || "", flash, ram].filter(Boolean).join(" · ");
+  }
+
+  function fillTargetSelect(sel, placeholder) {
+    const previous = sel.value;
+    sel.textContent = "";
+    const custom = document.createElement("option");
+    custom.value = "";
+    custom.textContent = placeholder;
+    sel.appendChild(custom);
+    deviceTargets.forEach((target, index) => {
+      const option = document.createElement("option");
+      option.value = String(index);
+      option.textContent = targetSummary(target);
+      sel.appendChild(option);
+    });
+    if ([...sel.options].some((option) => option.value === previous)) sel.value = previous;
+    else sel.value = "";
+  }
+
+  function renderDeviceOptions() {
+    fillTargetSelect($("onb-target"), "Custom / manual layout");
+    fillTargetSelect($("cfg-target-select"), "Custom / manual");
+    const fillDatalist = (id, names) => {
+      const list = $(id);
+      list.textContent = "";
+      const seen = new Set();
+      for (const name of names) {
+        if (!name || seen.has(name)) continue;
+        seen.add(name);
+        const option = document.createElement("option");
+        option.value = name;
+        list.appendChild(option);
+      }
+    };
+    const targetNames = deviceTargets.map((target) => target.name || "").filter(Boolean);
+    fillDatalist("jlink-devices", targetNames);
+    fillDatalist("probe-chips", [...targetNames, ...probeRsChips]);
+    const warnings = deviceWarnings.filter(Boolean);
+    $("device-info").textContent = `${deviceTargets.length} target profile(s)` +
+      (probeRsChips.length ? `, ${probeRsChips.length} probe-rs chip(s)` : "") +
+      (warnings.length ? ` · ${warnings[0]}` : "");
+  }
+
+  function applyTargetToConfig() {
+    if (!cfg) return;
+    const index = parseInt($("cfg-target-select").value, 10);
+    const target = Number.isFinite(index) ? deviceTargets[index] : null;
+    if (!target) return;
+    cfg = collectConfig();
+    cfg.jlink_device = target.name || "";
+    cfg.probe_rs_chip = target.name || "";
+    if (target.yamlPath) cfg.probe_rs_chip_yaml = target.yamlPath;
+    else if (target.source === "builtin") cfg.probe_rs_chip_yaml = "";
+    saveConfig();
+    renderConfig();
+  }
+
+  function applyTargetToOnboard() {
+    const index = parseInt($("onb-target").value, 10);
+    const target = Number.isFinite(index) ? deviceTargets[index] : null;
+    if (!target) return;
+    if (target.core && [...$("onb-core").options].some((option) => option.value === target.core)) {
+      $("onb-core").value = target.core;
+    }
+    if (target.name) {
+      $("onb-device").value = target.name;
+      $("onb-chip").value = target.name;
+    }
+    const hex = (value) => "0x" + Number(value).toString(16).toUpperCase().padStart(8, "0");
+    if (target.flashStart) $("onb-flash-start").value = target.flashStart;
+    if (target.flashSize != null) $("onb-flash-size").value = hex(target.flashSize);
+    if (target.ramStart) $("onb-ram-start").value = target.ramStart;
+    if (target.ramSize != null) $("onb-ram-size").value = hex(target.ramSize);
+  }
+
+  function updateArtifacts(artifacts) {
+    lastArtifacts = Array.isArray(artifacts && artifacts.matches) ? artifacts.matches : [];
+    const select = $("cfg-flash_file_select");
+    const current = cfg ? (cfg.flash_file || "") : "";
+    select.textContent = "";
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = lastArtifacts.length ? "Auto / custom path below" : "Auto (no artifacts found yet)";
+    select.appendChild(auto);
+    const list = $("flash-artifacts");
+    list.textContent = "";
+    for (const item of lastArtifacts) {
+      const path = item.path || "";
+      if (!path) continue;
+      const option = document.createElement("option");
+      option.value = path;
+      option.textContent = path;
+      select.appendChild(option);
+      const entry = document.createElement("option");
+      entry.value = path;
+      list.appendChild(entry);
+    }
+    select.value = lastArtifacts.some((item) => item.path === current) ? current : "";
+  }
+
   function renderConfig() {
     if (!cfg) return;
     fillPresetSelect($("cfg-preset"), cfg.preset);
@@ -721,14 +937,20 @@
       if (el) el.checked = !!cfg[key];
     }
     syncDebugFields();
+    syncFlashFields();
     defaultUi();
-    $("detected-info").textContent = presets.length
+    const compileCommands = detected && Array.isArray(detected.compileCommands) ? detected.compileCommands : [];
+    let detectedInfo = presets.length
       ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
       : "未检测到 CMake 预设（使用普通 CMake 命令模板，可自行修改）";
+    if (compileCommands.length) detectedInfo += ` · compile_commands: ${compileCommands.slice(0, 2).join(", ")}`;
+    $("detected-info").textContent = detectedInfo;
     $("serial-position").value = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
     renderElfChoices(lastElfMatches);
+    updateArtifacts({ matches: lastArtifacts });
     syncSerialControls();
     syncToolbar();
+    renderWatch();
   }
 
   function collectConfig() {
@@ -837,9 +1059,18 @@
     renderStack();
     renderVariables();
     renderRegisters();
+    renderWatch();
     $("debug-console").textContent = debugConsoleText;
     const c = $("debug-console");
     c.scrollTop = c.scrollHeight;
+  }
+
+  function breakpointKey(bp) {
+    if (bp.metaKey) return bp.metaKey;
+    if (bp.location) return bp.location;
+    if (bp.func) return bp.func;
+    if (bp.file && bp.line != null) return `${bp.file}:${bp.line}`;
+    return "";
   }
 
   function renderBreakpoints() {
@@ -853,8 +1084,20 @@
       return;
     }
     for (const bp of debugBreakpoints) {
+      const key = breakpointKey(bp);
+      const enabled = bp.enabled !== false;
+      const condition = bp.condition || "";
+      const logMessage = bp.logMessage || bp.log_message || "";
       const row = document.createElement("div");
-      row.className = "dbg-row";
+      row.className = "dbg-row bp-row-main";
+      row.style.flexWrap = "wrap";
+      const enable = document.createElement("input");
+      enable.type = "checkbox";
+      enable.checked = enabled;
+      enable.title = "Enable / disable breakpoint";
+      enable.addEventListener("change", () => {
+        send("debug.break_update", { location: key, enabled: enable.checked });
+      });
       const text = document.createElement("span");
       text.className = "grow";
       const source = bp.fullname || bp.file;
@@ -862,8 +1105,16 @@
       const label = bp.pending
         ? `#? ${where || bp.func || "?"}  (pending)`
         : `#${bp.number != null && bp.number !== "" ? bp.number : "?"} ${bp.func || "?"}  ${where}`;
-      text.textContent = label;
+      text.textContent = label + (enabled ? "" : "  [disabled]");
       text.title = text.textContent;
+      const edit = document.createElement("button");
+      edit.className = "small";
+      edit.textContent = "✎";
+      edit.title = "Edit condition / log message";
+      edit.addEventListener("click", () => {
+        bpEditing = bpEditing === key ? null : key;
+        renderBreakpoints();
+      });
       const del = document.createElement("button");
       del.className = "small";
       del.textContent = "x";
@@ -872,9 +1123,56 @@
         number: Number(bp.number) > 0 ? Number(bp.number) : null,
         location: bp.location || "",
       }));
+      row.appendChild(enable);
       row.appendChild(text);
+      row.appendChild(edit);
       row.appendChild(del);
       list.appendChild(row);
+      if (condition || logMessage) {
+        const meta = document.createElement("div");
+        meta.className = "bp-meta";
+        const parts = [];
+        if (condition) parts.push(`if ${condition}`);
+        if (logMessage) parts.push(`log: ${logMessage}`);
+        meta.textContent = parts.join("  ·  ");
+        list.appendChild(meta);
+      }
+      if (bpEditing === key) {
+        const editor = document.createElement("div");
+        editor.className = "bp-edit";
+        const cond = document.createElement("input");
+        cond.type = "text";
+        cond.placeholder = "condition, e.g. count > 3 (empty = always)";
+        cond.value = condition;
+        const log = document.createElement("input");
+        log.type = "text";
+        log.placeholder = "log message (printed literally, then continue)";
+        log.value = logMessage;
+        const actions = document.createElement("div");
+        actions.className = "row";
+        const save = document.createElement("button");
+        save.className = "small primary";
+        save.textContent = "Save";
+        save.addEventListener("click", () => {
+          bpEditing = null;
+          send("debug.break_update", {
+            location: key,
+            condition: cond.value.trim(),
+            log_message: log.value.trim(),
+            enabled,
+          });
+        });
+        const cancel = document.createElement("button");
+        cancel.className = "small";
+        cancel.textContent = "Cancel";
+        cancel.addEventListener("click", () => { bpEditing = null; renderBreakpoints(); });
+        actions.appendChild(save);
+        actions.appendChild(cancel);
+        editor.appendChild(cond);
+        editor.appendChild(log);
+        editor.appendChild(actions);
+        list.appendChild(editor);
+      }
     }
   }
 
@@ -886,9 +1184,83 @@
     for (const frame of debugFrames) {
       const where = frame.file ? `${frame.file}${frame.line != null ? ":" + frame.line : ""}` : (frame.addr || "");
       const line = document.createElement("div");
+      line.className = "stack-row";
       line.textContent = `#${frame.level} ${frame.func || "??"}  ${where}`;
+      line.title = "Select this frame (refreshes variables and Watch)";
+      line.addEventListener("click", () => send("debug.select_frame", { level: frame.level }));
       list.appendChild(line);
     }
+  }
+
+  function renderWatch() {
+    const list = $("watch-list");
+    list.textContent = "";
+    const expressions = cfg && Array.isArray(cfg.debug_watch) ? cfg.debug_watch : [];
+    if (!expressions.length) {
+      list.textContent = "(no watch expressions)";
+      list.className = "tool-list muted";
+      return;
+    }
+    list.className = "tool-list";
+    const byExpression = new Map();
+    for (const item of debugWatchResults) {
+      if (item && item.expression) byExpression.set(item.expression, item);
+    }
+    for (const expression of expressions) {
+      const result = byExpression.get(expression) || {};
+      const row = document.createElement("div");
+      row.className = "watch-row" + (result.error ? " error" : "");
+      const text = document.createElement("span");
+      text.className = "grow";
+      let value;
+      if (result.error) value = `error: ${result.error}`;
+      else if (result.value !== undefined && result.value !== "") value = result.value;
+      else value = result.pending ? "…" : "(not evaluated)";
+      text.textContent = `${expression} = ${value}`;
+      text.title = text.textContent;
+      const remove = document.createElement("button");
+      remove.className = "small";
+      remove.textContent = "x";
+      remove.title = "Remove watch expression";
+      remove.addEventListener("click", () => send("debug.watch_remove", { expression }));
+      row.appendChild(text);
+      row.appendChild(remove);
+      list.appendChild(row);
+    }
+  }
+
+  function formatMemory(mem) {
+    const contents = String((mem && mem.contents) || "");
+    const begin = String((mem && (mem.begin || mem.address)) || "");
+    if (!contents || contents.length % 2 !== 0) return "(no data)";
+    const bytes = [];
+    for (let i = 0; i < contents.length; i += 2) {
+      const value = parseInt(contents.slice(i, i + 2), 16);
+      if (!Number.isFinite(value)) return "(invalid memory data)";
+      bytes.push(value);
+    }
+    const base = /^0x/i.test(begin) ? parseInt(begin, 16) : NaN;
+    const lines = [];
+    for (let offset = 0; offset < bytes.length; offset += 16) {
+      const chunk = bytes.slice(offset, offset + 16);
+      const address = Number.isFinite(base)
+        ? "0x" + (base + offset).toString(16).padStart(8, "0")
+        : "+0x" + offset.toString(16).padStart(4, "0");
+      const hex = chunk.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+      const ascii = chunk.map((b) => b >= 0x20 && b <= 0x7e ? String.fromCharCode(b) : ".").join("");
+      lines.push(`${address}  ${hex.padEnd(47, " ")}  ${ascii}`);
+    }
+    return lines.join("\n");
+  }
+
+  function formatDisassembly(instructions) {
+    if (!Array.isArray(instructions) || !instructions.length) return "(no instructions)";
+    return instructions.map((item) => {
+      const address = item.address || "?";
+      const func = item.func ? `${item.func}${item.offset ? "+" + item.offset : ""}` : "";
+      const source = item.source ? ` :${item.source}` : "";
+      return `${String(address).padEnd(12, " ")} ${String(item.instruction || "").padEnd(32, " ")} ${func}${source}`.trimEnd();
+    }).join("\n");
   }
 
   function renderVariables() {
@@ -1506,6 +1878,15 @@
       case "elf":
         updateElf(msg.elf);
         break;
+      case "artifacts":
+        updateArtifacts(msg.artifacts || {});
+        break;
+      case "devices":
+        deviceTargets = Array.isArray(msg.devices && msg.devices.targets) ? msg.devices.targets : [];
+        probeRsChips = Array.isArray(msg.devices && msg.devices.probeRsChips) ? msg.devices.probeRsChips : [];
+        deviceWarnings = Array.isArray(msg.devices && msg.devices.warnings) ? msg.devices.warnings : [];
+        renderDeviceOptions();
+        break;
       case "scaffold":
         if (msg.ok) {
           $("onboard").classList.add("hidden");
@@ -1567,9 +1948,11 @@
           const r = msg.result || {};
           const line = (name, t) => name + ": " + (t && t.available ? t.version : "not found (" + ((t && t.error) || "unavailable") + ")");
           toolchainOut = [line("arm-none-eabi-gcc", r.armGcc), line("cmake", r.cmake), line("ninja", r.ninja),
-            line("arm-none-eabi-gdb", r.gdb), line("probe-rs", r.probeRs), "",
+            line("arm-none-eabi-gdb", r.gdb), line("probe-rs", r.probeRs), line("JLinkGDBServer", r.jlinkGdbserver), "",
             r.ready ? "Core toolchain ready." : "Core toolchain incomplete (gcc/cmake/ninja).",
-            r.gdb && r.gdb.available ? "" : "arm-none-eabi-gdb not found on PATH (configure GDB program in Config)."].filter((v, i, a) => v !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
+            r.gdb && r.gdb.available ? "" : "arm-none-eabi-gdb not found on PATH (configure GDB program in Config).",
+            r.probeRs && r.probeRs.available ? "" : "probe-rs not found on PATH (configure probe-rs program in Config for probe-rs debugging/flashing).",
+            r.jlinkGdbserver && r.jlinkGdbserver.available ? "" : "JLinkGDBServer not found (configure J-Link GDB Server path in Config for J-Link debugging)."].filter((v, i, a) => v !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
         } else {
           toolchainOut = "Error: " + (msg.error || "toolchain detection failed");
         }
@@ -1607,13 +1990,18 @@
           debugVariables = [];
           debugRegisters = [];
           debugBreakpoints = [];
+          debugWatchResults = [];
+          bpEditing = null;
           debugConsoleText = "";
+          $("mem-output").textContent = "";
+          $("disasm-output").textContent = "";
         }
         renderDebug();
         break;
       case "debugStopped":
         debugStop = msg.stop || null;
         debugState = "stopped";
+        if (debugStop && debugStop.addr) $("disasm-start").value = debugStop.addr;
         renderDebug();
         activateTab("debug");
         break;
@@ -1633,6 +2021,16 @@
         debugBreakpoints = msg.breakpoints || [];
         renderBreakpoints();
         break;
+      case "debugWatch":
+        debugWatchResults = Array.isArray(msg.results) ? msg.results : [];
+        renderWatch();
+        break;
+      case "debugMemory":
+        $("mem-output").textContent = formatMemory(msg.memory || {});
+        break;
+      case "debugDisassembly":
+        $("disasm-output").textContent = formatDisassembly(msg.instructions || []);
+        break;
       case "debugConsole":
         appendDebugConsole(msg.text || "");
         break;
@@ -1647,6 +2045,7 @@
         debugVariables = msg.variables || [];
         debugRegisters = msg.registers || [];
         debugBreakpoints = msg.breakpoints || [];
+        debugWatchResults = Array.isArray(msg.watchResults) ? msg.watchResults : [];
         debugFrames = Array.isArray(debugFrames) ? debugFrames : [];
         debugVariables = Array.isArray(debugVariables) ? debugVariables : [];
         debugRegisters = Array.isArray(debugRegisters) ? debugRegisters : [];
@@ -1743,6 +2142,14 @@
     if (el) el.addEventListener("change", saveConfig);
   }
   $("cfg-debug_backend").addEventListener("change", syncDebugFields);
+  $("cfg-flash_backend").addEventListener("change", syncFlashFields);
+  $("cfg-flash_file_select").addEventListener("change", () => {
+    if (!cfg) return;
+    $("cfg-flash_file").value = $("cfg-flash_file_select").value || "";
+    saveConfig();
+  });
+  $("cfg-target-select").addEventListener("change", applyTargetToConfig);
+  $("onb-target").addEventListener("change", applyTargetToOnboard);
   $("cfg-elf_file").addEventListener("change", () => {
     saveConfig();
     if (lastElf) updateElf(lastElf);
@@ -1761,6 +2168,11 @@
   $("btn-perms").addEventListener("click", () => send("ui.openPermissions"));
   $("btn-reload").addEventListener("click", () => window.location.reload());
   $("btn-diag").addEventListener("click", () => send("ui.exportDiagnostics"));
+  $("btn-devices").addEventListener("click", () => {
+    $("btn-devices").disabled = true;
+    send("device.refresh");
+    setTimeout(() => { $("btn-devices").disabled = false; }, 3000);
+  });
 
   $("btn-configure").addEventListener("click", () => startJob("build.configure"));
   $("btn-menuconfig").addEventListener("click", () => startJob("build.menuconfig"));
@@ -1821,6 +2233,41 @@
   $("btn-bp-add").addEventListener("click", addBreakpointFromInput);
   $("bp-input").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addBreakpointFromInput(); } });
 
+  function addWatchFromInput() {
+    const input = $("watch-input");
+    const expression = input.value.trim();
+    if (!expression) return;
+    send("debug.watch_add", { expression });
+    input.value = "";
+  }
+  $("btn-watch-add").addEventListener("click", addWatchFromInput);
+  $("watch-input").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addWatchFromInput(); } });
+  $("btn-mem-read").addEventListener("click", () => {
+    const address = $("mem-address").value.trim();
+    if (!address) { toast("Enter a memory address", true); return; }
+    send("debug.read_memory", { address, length: $("mem-length").value.trim() || "64" });
+  });
+  for (const button of document.querySelectorAll("[data-mem]")) {
+    button.addEventListener("click", () => {
+      const kind = button.dataset.mem;
+      if (kind === "pc") {
+        if (debugStop && debugStop.addr) $("mem-address").value = debugStop.addr;
+        else toast("Stop the target first to use PC", true);
+      } else if (kind === "sp") {
+        const reg = debugRegisters.find((item) => String(item.number) === "13");
+        if (reg && reg.value) $("mem-address").value = reg.value;
+        else $("mem-address").value = "$sp";
+      } else {
+        $("mem-address").value = kind;
+      }
+    });
+  }
+  $("btn-disasm").addEventListener("click", () => {
+    const start = $("disasm-start").value.trim();
+    if (!start) { toast("Enter a start address", true); return; }
+    send("debug.disassemble", { start, length: $("disasm-length").value.trim() || "0x80" });
+  });
+
   // onboarding controls
   $("btn-onboard-generate").addEventListener("click", () => {
     $("onboard-form").classList.toggle("hidden");
@@ -1843,6 +2290,7 @@
       flashSize: $("onb-flash-size").value.trim(),
       ramStart: $("onb-ram-start").value.trim(),
       ramSize: $("onb-ram-size").value.trim(),
+      autoConfigure: $("onb-autoconfigure").checked,
     });
   });
   $("btn-onboard-use-elf").addEventListener("click", () => {

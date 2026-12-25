@@ -15,9 +15,12 @@ No debug adapter scripts or native `.openidea/run.toml` entries are required in 
 
 - Main toolbar: Build, Clean, Flash, Debug; debugging controls expand only during a session.
 - Plugin breakpoints: add in Debug tab or at cursor via editor right-click / `Ctrl+Alt+F8`; persisted per project and marked with a red `● BP` at line end.
-- Debug backends: **J-Link** (JLinkGDBServerCL) and **probe-rs** (`probe-rs gdb`), both driven by Agent's GDB/MI engine, with breakpoints, stepping, stack/variables/registers, Halt and reset-to-main.
+- Debug backends: **J-Link** (JLinkGDBServerCL) and **probe-rs** (`probe-rs gdb`), both driven by Agent's GDB/MI engine, with breakpoints (condition/log/disable), stepping, stack/variables/registers, Watch, memory, read-only disassembly, Run to Cursor, Halt and reset-to-main.
+- Flash: **J-Link Commander** and **probe-rs download** are executed directly by the Agent (ELF/HEX/BIN, load address, erase/reset/run); legacy projects can keep their custom flash command. Temporary J-Link scripts are removed automatically.
+- Target profiles: common Cortex-M targets, probe-rs chip list and optional chip YAML memory layout fill device/chip, flash/RAM fields for Config and the new-project guide; values stay editable.
 - Serial: ANSI colours, timestamps, pause/filter/save, quick commands, per-command ending, multi-line TX, configurable TX gap / RX-idle pacing.
-- New project: use an existing ELF or generate a minimal Cortex-M CMake project from the guide; existing files are never overwritten.
+- Build/diagnostics: clickable GCC/Clang problems, compile_commands location detection, ELF/HEX/BIN artifact list, optional Build-before-Debug.
+- New project: choose a target profile, generate a minimal Cortex-M CMake project (generic startup/linker, no debug scripts); existing files are never overwritten; Configure runs automatically after creation (can be turned off).
 - Config: auto-detects presets, ELF, toolchain, serial and debug hints; all values can be overridden.
 
 ## Permissions
@@ -30,7 +33,7 @@ The plugin requests five optional capabilities and no network capability:
 | `storage` | Low | Save workbench configuration per project. |
 | `process:openidea-embedded-agent` | **High** | Start the native Agent for project inspection, toolchain detection, jobs/flash, GDB servers and serial ports. Re-approve after replacing the Agent binary. |
 | `project.write` | Low (optional) | Write minimal Cortex-M project files only after you confirm the new-project prompt. Never overwrites existing files; writes no debug scripts. |
-| `editor.read` | Low (optional) | Read the current editor cursor line (and text for end-of-line marker placement) for "Embedded: Toggle Plugin Breakpoint at Cursor". Never edits source files. |
+| `editor.read` | Low (optional) | Read the current editor cursor file/line for "Embedded: Toggle Plugin Breakpoint at Cursor" and "Embedded: Run to Cursor" (`Ctrl+Alt+F8` / `Ctrl+Alt+F10`). Never edits source files. |
 
 If the Agent is denied or missing, the workbench shows a banner with **Permissions** and Agent download help.
 
@@ -39,6 +42,8 @@ If the Agent is denied or missing, the workbench shows a banner with **Permissio
 - Focused on Cortex-M, CMake + arm-none-eabi-gcc, J-Link and probe-rs.
 - Generated projects contain generic startup/linker code, not board-specific peripheral initialization.
 - Serial is 8N1 without flow control; the device must keep up with the configured TX pacing.
-- Breakpoints are saved per project. Add them in the Debug tab, or right-click in the editor / press `Ctrl+Alt+F8` (`Cmd+Alt+F8` on macOS) and run **Embedded: Toggle Plugin Breakpoint at Cursor**. Plugin breakpoints show a red end-of-line `● BP` marker. OpenIDEA editor-gutter breakpoints belong to the IDE's native DAP debugger and are not read or synced.
+- Breakpoints are saved per project with optional condition, literal log message and enable flag. Add them in the Debug tab, or right-click in the editor / press `Ctrl+Alt+F8` (`Cmd+Alt+F8` on macOS) and run **Embedded: Toggle Plugin Breakpoint at Cursor**. Plugin breakpoints show a red end-of-line `● BP` marker. OpenIDEA editor-gutter breakpoints belong to the IDE's native DAP debugger and are not read or synced.
+- Run to Cursor uses a temporary breakpoint from the editor cursor (`Ctrl+Alt+F10`, macOS `Meta+Alt+F10`) and requires a paused debug session.
+- Disassembly is read-only; SVD/peripheral register views and live watch are not in P0.
 - Keep the Embedded tool window docked; OpenIDEA 0.1.62 floating web views can lose messages.
 - Full documentation: repository [README.md](https://github.com/wjsxgd-wj/openidea-embedded).

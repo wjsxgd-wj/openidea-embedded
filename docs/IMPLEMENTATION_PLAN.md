@@ -360,3 +360,10 @@
 - 串口与调试并发流畅，无阻塞/无界内存/僵尸进程。
 - 发布产物签名、哈希、README 权限说明、干净环境验证完成。
 - 没有 `ide.commands` 依赖，没有硬编码项目名/芯片名。
+
+
+## 13. P0 产品化收尾记录（2026-12-25）
+
+- 在 `feat/p0-productization` 分支完成 WP2/WP3/WP4 剩余代码：Agent 原生 J-Link/probe-rs 烧录、设备/目标 YAML 数据、Watch/内存/反汇编、条件/日志/禁用断点、Run to Cursor、Build before Debug、compile_commands 检测、多产物列表。
+- 所有自动测试与 `scripts/verify.ps1` 已通过；真实探针/板卡/串口验收项保留在 `docs/VERIFICATION.md`，由用户执行。
+- 详细迭代项见 `docs/PRODUCTIZATION_PLAN.md` 与 `docs/VERIFICATION.md` 的 U32–U41。

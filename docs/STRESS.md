@@ -40,3 +40,16 @@
 - GDB/MI 日志：
 - 串口缓冲计数：
 - 结论/后续：
+
+
+## P0 产品化新增待用户压测项（2026-12-25）
+
+以下为代码完成后的硬件/交互验证补充，必须由用户在真实 J-Link、probe-rs、板卡和串口上执行并回填结果：
+
+- 新工程：空目录→选择目标→生成→自动 Configure→Build→J-Link/probe-rs Flash→Debug 到 main；确认工程内无调试脚本。
+- 条件/日志/禁用断点：暂停/运行中增删改，确认 `silent`/`printf`/`continue` 不误停；运行中同步后仍停在预期断点。
+- Run to Cursor：从其它函数暂停处运行到编辑器指定行；插入失败时目标保持暂停。
+- Watch / Memory / Disassembly：暂停、切帧、单步、继续后刷新正确；地址范围和长度上限提示生效。
+- Build before Debug：构建失败/取消不启动调试；成功后自动刷新 ELF 并进入 main。
+- 既有 SmartX/RTxx 工程：`flash_backend=command` 时仍使用原 `flash_cmd`（R03 回归）。
+- 串口 30–60 分钟浸泡、干净环境安装与 1 小时混合浸泡仍按原 T01–T12 记录。

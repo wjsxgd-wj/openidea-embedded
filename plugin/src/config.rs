@@ -3,9 +3,30 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub const ELF_PATTERN_WITH_PRESET: &str = "{build_dir}/{preset}/*.elf";
 pub const ELF_PATTERN_PLAIN: &str = "{build_dir}/*.elf";
+
+/// Optional per-breakpoint behavior. Kept in a map keyed by the saved location
+/// so existing `debug_breakpoints: Vec<String>` configs migrate without a
+/// format break.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BreakpointMeta {
+    /// GDB condition expression (`-break-insert -c`).
+    pub condition: String,
+    /// Literal log message; printed by `silent` + `printf` + `continue`.
+    pub log_message: String,
+    /// Disabled breakpoints are inserted with `-d` and still listed/marked.
+    pub enabled: bool,
+}
+
+impl Default for BreakpointMeta {
+    fn default() -> Self {
+        Self { condition: String::new(), log_message: String::new(), enabled: true }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -32,7 +53,23 @@ pub struct ProjectConfig {
     pub build_cmd: String,
     pub rebuild_cmd: String,
     pub clean_cmd: String,
+    /// Custom flash command used by the "command" method (legacy projects).
     pub flash_cmd: String,
+    /// Flash method: "command" | "auto" | "jlink" | "probe-rs".
+    /// "auto" follows `debug_backend`; default "command" keeps existing projects
+    /// on their configured script/target unchanged.
+    pub flash_backend: String,
+    /// Preferred flash artifact relative to the project; empty uses the Debug
+    /// ELF selection. Supports .elf, .hex and .bin.
+    pub flash_file: String,
+    /// Load address for .bin artifacts (for example 0x08000000).
+    pub flash_address: String,
+    /// Erase the whole chip before programming.
+    pub flash_erase: bool,
+    /// Reset the target after programming.
+    pub flash_reset: bool,
+    /// Run after programming (J-Link `g`, probe-rs reset/run).
+    pub flash_run: bool,
     /// Program used for "detect probe" (`<program> list`).
     pub probe_rs_program: String,
     pub serial_port: String,
@@ -64,6 +101,8 @@ pub struct ProjectConfig {
     /// GDB server port; 0 auto-picks a free loopback port (preferring 2331 J-Link, 1337 probe-rs).
     pub debug_port: u32,
     pub gdb_path: String,
+    /// Build before starting a debug session (Build → Refresh ELF → Debug).
+    pub debug_build_before_start: bool,
     /// Download the ELF before debugging.
     pub debug_load: bool,
     /// Reset and halt the core when the debugger attaches.
@@ -73,6 +112,10 @@ pub struct ProjectConfig {
     /// GDB breakpoint locations saved per project ("main", "src/main.c:75").
     /// Applied before the first continue, so breakpoints added before debugging work.
     pub debug_breakpoints: Vec<String>,
+    /// Conditions / log messages / enabled flags keyed by breakpoint location.
+    pub debug_breakpoint_meta: BTreeMap<String, BreakpointMeta>,
+    /// Watch expressions evaluated when the target is paused.
+    pub debug_watch: Vec<String>,
 }
 
 impl Default for ProjectConfig {
@@ -89,6 +132,12 @@ impl Default for ProjectConfig {
             rebuild_cmd: "cmake --build {build_dir} --clean-first".into(),
             clean_cmd: "cmake --build {build_dir} --target clean".into(),
             flash_cmd: "cmake --build {build_dir} --target flash".into(),
+            flash_backend: "command".into(),
+            flash_file: String::new(),
+            flash_address: String::new(),
+            flash_erase: false,
+            flash_reset: true,
+            flash_run: true,
             probe_rs_program: "probe-rs".into(),
             serial_port: String::new(),
             serial_baud: 115200,
@@ -107,10 +156,13 @@ impl Default for ProjectConfig {
             debug_speed: 8000,
             debug_port: 0,
             gdb_path: "arm-none-eabi-gdb".into(),
+            debug_build_before_start: false,
             debug_load: true,
             debug_reset_halt: true,
             debug_run_to_main: true,
             debug_breakpoints: Vec::new(),
+            debug_breakpoint_meta: BTreeMap::new(),
+            debug_watch: Vec::new(),
         }
     }
 }
@@ -157,6 +209,14 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     ] {
         *command = clean(std::mem::take(command), 1000);
     }
+    config.flash_backend = match config.flash_backend.trim().to_ascii_lowercase().as_str() {
+        "auto" => "auto".into(),
+        "jlink" => "jlink".into(),
+        "probe-rs" | "probers" => "probe-rs".into(),
+        _ => "command".into(),
+    };
+    config.flash_file = clean(config.flash_file, 500);
+    config.flash_address = clean(config.flash_address, 32);
     config.probe_rs_program = clean(config.probe_rs_program, 260);
     if config.probe_rs_program.is_empty() {
         config.probe_rs_program = "probe-rs".into();
@@ -218,6 +278,23 @@ config.serial_idle_ms = config.serial_idle_ms.min(5000);
         .filter(|s| !s.is_empty())
         .fold(Vec::new(), |mut acc, item| {
             if !acc.contains(&item) && acc.len() < 64 {
+                acc.push(item);
+            }
+            acc
+        });
+    let locations = config.debug_breakpoints.clone();
+    config.debug_breakpoint_meta.retain(|location, _| locations.contains(location));
+    for meta in config.debug_breakpoint_meta.values_mut() {
+        meta.condition = meta.condition.trim().chars().take(200).collect::<String>();
+        meta.log_message = meta.log_message.trim().chars().take(300).collect::<String>();
+    }
+    config.debug_watch = config
+        .debug_watch
+        .into_iter()
+        .map(|expr| expr.trim().chars().take(200).collect::<String>())
+        .filter(|expr| !expr.is_empty())
+        .fold(Vec::new(), |mut acc, item| {
+            if !acc.contains(&item) && acc.len() < 32 {
                 acc.push(item);
             }
             acc
@@ -396,6 +473,27 @@ pub fn build_command(template: &str, vars: &[(&str, &str)]) -> Result<(String, V
     Ok((program, words))
 }
 
+/// Build-directory wildcard used to list .elf/.hex/.bin artifacts next to the
+/// configured ELF pattern (for example `build/SS10/*.elf` -> `build/SS10/*`).
+pub fn artifact_pattern_of(config: &ProjectConfig) -> String {
+    let elf = elf_pattern_of(config);
+    match elf.rsplit_once('/') {
+        Some((directory, _)) if !directory.is_empty() => format!("{directory}/*"),
+        _ => "*".into(),
+    }
+}
+
+/// Returns the Agent-native flash backend selected by the configuration, or
+/// `None` when the custom flash command should be used.
+pub fn native_flash_tool(config: &ProjectConfig) -> Option<&'static str> {
+    match config.flash_backend.as_str() {
+        "jlink" => Some("jlink"),
+        "probe-rs" => Some("probe-rs"),
+        "auto" => Some(if config.debug_backend == "probe-rs" { "probe-rs" } else { "jlink" }),
+        _ => None,
+    }
+}
+
 /// Resolves the configured ELF pattern into a project-relative path pattern.
 pub fn elf_pattern_of(config: &ProjectConfig) -> String {
     substitute(
@@ -544,5 +642,85 @@ mod tests {
         config.preset = "SS10_V11".into();
         config.elf_pattern = ELF_PATTERN_WITH_PRESET.into();
         assert_eq!(elf_pattern_of(&config), "build/SS10_V11/*.elf");
+    }
+
+    #[test]
+    fn legacy_config_json_migrates_flash_defaults_without_losing_custom_command() {
+        let old = json!({
+            "preset": "SS10",
+            "flash_cmd": "python tools/flash_jlink.py",
+            "debug_backend": "jlink"
+        });
+        let config: ProjectConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(config.flash_backend, "command");
+        assert_eq!(config.flash_cmd, "python tools/flash_jlink.py");
+        assert!(config.debug_breakpoint_meta.is_empty());
+        assert!(config.debug_watch.is_empty());
+        assert_eq!(config.flash_file, "");
+        assert_eq!(config.flash_address, "");
+        assert!(!config.flash_erase);
+        assert!(config.flash_reset);
+        assert!(config.flash_run);
+        assert!(!config.debug_build_before_start);
+        assert!(native_flash_tool(&config).is_none());
+    }
+
+    #[test]
+    fn artifact_pattern_lists_the_elf_output_directory() {
+        let mut config = ProjectConfig::default();
+        config.preset = "Debug".into();
+        config.elf_pattern = "{build_dir}/Debug/*.elf".into();
+        assert_eq!(artifact_pattern_of(&config), "build/Debug/*");
+        config.elf_pattern = "app.elf".into();
+        assert_eq!(artifact_pattern_of(&config), "*");
+    }
+
+    #[test]
+    fn breakpoint_meta_and_watch_are_trimmed_and_bounded() {
+        let mut meta = BTreeMap::new();
+        meta.insert(
+            "main".into(),
+            BreakpointMeta { condition: " count > 3 ".into(), log_message: " hit ".into(), enabled: false },
+        );
+        meta.insert("stale".into(), BreakpointMeta::default());
+        let config = sanitize(ProjectConfig {
+            debug_breakpoints: vec!["main".into(), "src/a.c:1".into()],
+            debug_breakpoint_meta: meta,
+            debug_watch: vec![" count ".into(), "count".into(), " ".into(), "ptr->x".into()],
+            ..Default::default()
+        });
+        assert!(config.debug_breakpoint_meta.contains_key("main"));
+        assert!(!config.debug_breakpoint_meta.contains_key("stale"));
+        assert_eq!(config.debug_breakpoint_meta["main"].condition, "count > 3");
+        assert_eq!(config.debug_breakpoint_meta["main"].log_message, "hit");
+        assert!(!config.debug_breakpoint_meta["main"].enabled);
+        assert_eq!(config.debug_watch, vec!["count", "ptr->x"]);
+    }
+
+    #[test]
+    fn sanitize_clamps_flash_method_and_selects_native_tools() {
+        let config = sanitize(ProjectConfig {
+            flash_backend: "Probe-RS".into(),
+            flash_file: " build/Debug/app.hex ".into(),
+            flash_address: " 0x08000000 ".into(),
+            ..Default::default()
+        });
+        assert_eq!(config.flash_backend, "probe-rs");
+        assert_eq!(config.flash_file, "build/Debug/app.hex");
+        assert_eq!(config.flash_address, "0x08000000");
+        assert_eq!(native_flash_tool(&config), Some("probe-rs"));
+
+        let auto_jlink = sanitize(ProjectConfig { flash_backend: "auto".into(), ..Default::default() });
+        assert_eq!(native_flash_tool(&auto_jlink), Some("jlink"));
+        let auto_probe = sanitize(ProjectConfig {
+            flash_backend: "auto".into(),
+            debug_backend: "probe-rs".into(),
+            ..Default::default()
+        });
+        assert_eq!(native_flash_tool(&auto_probe), Some("probe-rs"));
+
+        let odd = sanitize(ProjectConfig { flash_backend: "shell".into(), ..Default::default() });
+        assert_eq!(odd.flash_backend, "command");
+        assert!(native_flash_tool(&odd).is_none());
     }
 }

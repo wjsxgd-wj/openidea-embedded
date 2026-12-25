@@ -6,9 +6,10 @@
 use crate::diag;
 use crate::jobs::{notify_line, Out};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -22,7 +23,15 @@ const TOKEN_VARIABLES: u32 = 2;
 const TOKEN_REGISTERS: u32 = 3;
 const TOKEN_BREAKPOINTS: u32 = 4;
 const TOKEN_TBREAK: u32 = 5;
+const TOKEN_MEMORY: u32 = 6;
+const TOKEN_DISASM: u32 = 7;
+const TOKEN_RUN_TO: u32 = 8;
 const TOKEN_SELECT: u32 = 0;
+const TOKEN_WATCH_BASE: u32 = 100;
+const MAX_WATCH_EXPRS: usize = 32;
+const MAX_MEMORY_BYTES: u64 = 1024;
+const MAX_DISASM_RANGE: u64 = 0x400;
+const LOG_BP_TOKEN_START: u32 = 1000;
 
 fn query_lines() -> [String; 4] {
     [
@@ -33,12 +42,26 @@ fn query_lines() -> [String; 4] {
     ]
 }
 
+#[derive(Clone, Debug, Default)]
+struct BreakpointSpec {
+    location: String,
+    condition: String,
+    log_message: String,
+    enabled: bool,
+}
+
+impl BreakpointSpec {
+    fn at(location: &str) -> Self {
+        Self { location: location.trim().to_string(), condition: String::new(), log_message: String::new(), enabled: true }
+    }
+}
+
 #[derive(Default)]
 struct PendingBpOps {
-    inserts: Vec<String>,
+    inserts: Vec<BreakpointSpec>,
     deletes: Vec<u64>,
     /// Replace all GDB breakpoints with this list after the next stop.
-    sync: Option<Vec<String>>,
+    sync: Option<Vec<BreakpointSpec>>,
     /// The stop was only our internal interrupt for a breakpoint edit; resume
     /// the target after applying the edit, without telling the UI it stopped.
     resume_after: bool,
@@ -61,8 +84,184 @@ struct ActiveDebug {
     /// Breakpoint writes requested while the target is running. GDB rejects
     /// break-insert/delete in that state, so queue them and flush after interrupt.
     pending_bp_ops: Arc<std::sync::Mutex<PendingBpOps>>,
+    /// Tokens of log breakpoints waiting for their `^done,bkpt=...` result with
+    /// the breakpoint number, mapped to the literal log message.
+    log_bps: Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    next_bp_token: Arc<AtomicU32>,
+    /// Set when `-exec-continue` must wait until log-breakpoint commands are
+    /// attached (otherwise the target could hit a log breakpoint before its
+    /// `silent`/`printf`/`continue` commands are installed).
+    deferred_continue: Arc<AtomicBool>,
+    watch_exprs: Arc<std::sync::Mutex<Vec<String>>>,
     #[allow(dead_code)]
     reader: JoinHandle<()>,
+}
+
+fn mi_string(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            '\t' => escaped.push_str("\\t"),
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('"');
+    escaped
+}
+
+fn parse_breakpoints(params: &Value) -> Vec<BreakpointSpec> {
+    params
+        .get("breakpoints")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::String(location) => {
+                        let location = location.trim();
+                        if location.is_empty() {
+                            None
+                        } else {
+                            Some(BreakpointSpec::at(location))
+                        }
+                    }
+                    Value::Object(map) => {
+                        let location = map.get("location").and_then(Value::as_str)?.trim();
+                        if location.is_empty() {
+                            return None;
+                        }
+                        Some(BreakpointSpec {
+                            location: location.to_string(),
+                            condition: map
+                                .get("condition")
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string(),
+                            log_message: map
+                                .get("log_message")
+                                .or_else(|| map.get("logMessage"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("")
+                                .trim()
+                                .to_string(),
+                            enabled: map.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+                        })
+                    }
+                    _ => None,
+                })
+                .take(64)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn parse_watch_exprs(params: &Value, key: &str) -> Vec<String> {
+    let mut expressions = Vec::new();
+    if let Some(items) = params.get(key).and_then(Value::as_array) {
+        for item in items {
+            if let Some(expression) = item.as_str().map(str::trim).filter(|value| !value.is_empty()) {
+                if !expressions.iter().any(|existing: &String| existing == expression) {
+                    expressions.push(expression.to_string());
+                    if expressions.len() >= MAX_WATCH_EXPRS {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    expressions
+}
+
+/// Builds a `-break-insert` MI command. Log breakpoints get a unique token so
+/// the response (`^done,bkpt={number=...}`) can attach `silent`/`printf`/
+/// `continue` commands via `-break-commands`.
+fn breakpoint_insert_command(
+    spec: &BreakpointSpec,
+    temporary: bool,
+    log_bps: &Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    counter: &Arc<AtomicU32>,
+) -> String {
+    let mut args = String::new();
+    if temporary {
+        args.push_str(" -t");
+    }
+    if !spec.enabled {
+        args.push_str(" -d");
+    }
+    if !spec.condition.trim().is_empty() {
+        args.push_str(&format!(" -c {}", mi_string(spec.condition.trim())));
+    }
+    args.push(' ');
+    args.push_str(&mi_string(&spec.location));
+    if !spec.log_message.trim().is_empty() {
+        let token = counter.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut map) = log_bps.lock() {
+            map.insert(token, spec.log_message.trim().to_string());
+        }
+        format!("{token}-break-insert{args}")
+    } else {
+        format!("-break-insert{args}")
+    }
+}
+
+fn printf_command(message: &str) -> String {
+    let mut content = String::new();
+    for ch in message.chars() {
+        match ch {
+            '\\' => content.push_str("\\\\"),
+            '"' => content.push_str("\\\""),
+            '\n' => content.push_str("\\n"),
+            '\r' => {}
+            '%' => content.push_str("%%"),
+            other => content.push(other),
+        }
+    }
+    content.push_str("\\n");
+    format!("printf \"{content}\"")
+}
+
+fn breakpoint_commands(number: &str, message: &str) -> String {
+    format!(
+        "-break-commands {number} \"silent\" {} \"continue\"",
+        mi_string(&printf_command(message))
+    )
+}
+
+fn parse_u64_value(value: Option<&Value>) -> Option<u64> {
+    match value {
+        Some(Value::Number(number)) => number.as_u64(),
+        Some(Value::String(text)) => {
+            let text = text.trim();
+            if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+                u64::from_str_radix(hex, 16).ok()
+            } else {
+                text.parse::<u64>().ok()
+            }
+        }
+        _ => None,
+    }
+}
+
+fn valid_memory_address(address: &str) -> bool {
+    !address.is_empty()
+        && address.len() <= 80
+        && address
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '$' | '_' | '.' | ':' | '+' | '-'))
+}
+
+fn watch_expression_at(watch_exprs: &Arc<std::sync::Mutex<Vec<String>>>, index: usize) -> String {
+    watch_exprs
+        .lock()
+        .ok()
+        .and_then(|list| list.get(index).cloned())
+        .unwrap_or_default()
 }
 
 fn reset_halt_command(backend: &str) -> String {
@@ -249,13 +448,33 @@ impl DebugManager {
         let running = Arc::new(AtomicBool::new(continue_after || run_to_main));
         let skip_queries = Arc::new(AtomicBool::new(continue_after || run_to_main));
         let pending_bp_ops = Arc::new(std::sync::Mutex::new(PendingBpOps::default()));
+        let log_bps: Arc<std::sync::Mutex<HashMap<u32, String>>> = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let next_bp_token = Arc::new(AtomicU32::new(LOG_BP_TOKEN_START));
+        let deferred_continue = Arc::new(AtomicBool::new(false));
+        let watch_exprs = Arc::new(std::sync::Mutex::new(parse_watch_exprs(params, "watch")));
         let out_reader = out.clone();
         let gdb_in_reader = gdb_in.clone();
         let running_reader = running.clone();
         let skip_reader = skip_queries.clone();
         let pending_reader = pending_bp_ops.clone();
+        let log_reader = log_bps.clone();
+        let token_reader = next_bp_token.clone();
+        let deferred_reader = deferred_continue.clone();
+        let watch_reader = watch_exprs.clone();
         let reader = tokio::spawn(async move {
-            read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader, skip_reader, pending_reader).await;
+            read_gdb_output(
+                stdout,
+                out_reader,
+                gdb_in_reader,
+                running_reader,
+                skip_reader,
+                pending_reader,
+                log_reader,
+                token_reader,
+                deferred_reader,
+                watch_reader,
+            )
+            .await;
         });
 
         // If JLinkGDBServerCL / probe-rs gdb exits unexpectedly (probe conflict,
@@ -319,24 +538,36 @@ impl DebugManager {
             commands.push(reset_halt_command(&backend));
             commands.push("-interpreter-exec console \"monitor halt\"".into());
         }
-        if let Some(list) = params.get("breakpoints").and_then(Value::as_array) {
-            for location in list {
-                if let Some(location) = location.as_str().map(str::trim).filter(|v| !v.is_empty()) {
-                    let escaped = location.replace('\\', "\\\\").replace('"', "\\\"");
-                    commands.push(format!("-break-insert \"{escaped}\""));
-                }
-            }
+        for spec in parse_breakpoints(params) {
+            commands.push(breakpoint_insert_command(&spec, false, &log_bps, &next_bp_token));
         }
+        let has_log_breakpoints = log_bps.lock().map(|map| !map.is_empty()).unwrap_or(false);
         if continue_after {
-            commands.push("-exec-continue".into());
+            if has_log_breakpoints {
+                deferred_continue.store(true, Ordering::SeqCst);
+            } else {
+                commands.push("-exec-continue".into());
+            }
         } else if run_to_main {
             // Stop at main like a native IDE run configuration: a temporary
             // breakpoint at main, then continue from the reset/attach halt.
             // The TOKEN_TBREAK error path interrupts the target if main is missing.
             commands.push(format!("{TOKEN_TBREAK}-break-insert -t main"));
-            commands.push("-exec-continue".into());
+            if has_log_breakpoints {
+                deferred_continue.store(true, Ordering::SeqCst);
+            } else {
+                commands.push("-exec-continue".into());
+            }
         } else {
             commands.extend(query_lines());
+            let initial_watch = watch_exprs.lock().map(|list| list.clone()).unwrap_or_default();
+            for (index, expression) in initial_watch.iter().take(MAX_WATCH_EXPRS).enumerate() {
+                commands.push(format!(
+                    "{}-data-evaluate-expression {}",
+                    TOKEN_WATCH_BASE + index as u32,
+                    mi_string(expression)
+                ));
+            }
         }
         for command in commands {
             write_mi(&gdb_in, &command).await;
@@ -360,6 +591,10 @@ impl DebugManager {
             running,
             skip_queries,
             pending_bp_ops,
+            log_bps,
+            next_bp_token,
+            deferred_continue,
+            watch_exprs,
             reader,
         });
         Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
@@ -380,9 +615,125 @@ impl DebugManager {
             session.running.store(true, Ordering::SeqCst);
             session.skip_queries.store(false, Ordering::SeqCst);
         }
-        write_mi(&session.gdb_in, command).await;
+        let log_pending = session.log_bps.lock().map(|map| !map.is_empty()).unwrap_or(false);
+        if command == "-exec-continue" && log_pending {
+            session.deferred_continue.store(true, Ordering::SeqCst);
+        } else {
+            write_mi(&session.gdb_in, command).await;
+        }
         let _ = out;
         Ok(json!({ "sent": true }))
+    }
+
+    /// Stores/replaces the Watch list and evaluates it when the target is
+    /// paused. While running, the list is remembered and evaluated at the next
+    /// stop (the reader refreshes it automatically on every stop).
+    pub async fn watch(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
+        let expressions = parse_watch_exprs(params, "expressions");
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        if let Ok(mut list) = session.watch_exprs.lock() {
+            *list = expressions.clone();
+        }
+        if session.running.load(Ordering::SeqCst) {
+            return Ok(json!({ "queued": true, "count": expressions.len() }));
+        }
+        write_watch_queries(&session.gdb_in, &session.watch_exprs).await;
+        Ok(json!({ "requested": true, "count": expressions.len() }))
+    }
+
+    /// Reads memory with `-data-read-memory-bytes` while paused.
+    pub async fn read_memory(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
+        let address = param_str(params, "address");
+        if !valid_memory_address(&address) {
+            return Err((-32602, "debug.read_memory needs a valid 'address' (e.g. 0x20000000)".into()));
+        }
+        let length = parse_u64_value(params.get("length")).unwrap_or(64).clamp(1, MAX_MEMORY_BYTES);
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        if session.running.load(Ordering::SeqCst) {
+            return Err((-32000, "Target is running; pause before reading memory.".into()));
+        }
+        write_mi(
+            &session.gdb_in,
+            &format!("{TOKEN_MEMORY}-data-read-memory-bytes {address} {length}"),
+        )
+        .await;
+        Ok(json!({ "requested": true, "address": address, "length": length }))
+    }
+
+    /// Disassembles an address range with `-data-disassemble ... -- 0`.
+    pub async fn disassemble(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
+        let start = parse_u64_value(params.get("start").or_else(|| params.get("address")))
+            .ok_or((-32602, "debug.disassemble needs 'start' (e.g. 0x08000000)".to_string()))?;
+        let end = match parse_u64_value(params.get("end")) {
+            Some(end) => end,
+            None => {
+                let length = parse_u64_value(params.get("length")).unwrap_or(0x80).max(2);
+                start.saturating_add(length)
+            }
+        };
+        if end <= start {
+            return Err((-32602, "debug.disassemble needs end > start".into()));
+        }
+        if end - start > MAX_DISASM_RANGE {
+            return Err((-32602, format!("debug.disassemble range is limited to 0x{MAX_DISASM_RANGE:X} bytes")));
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        if session.running.load(Ordering::SeqCst) {
+            return Err((-32000, "Target is running; pause before disassembling.".into()));
+        }
+        write_mi(
+            &session.gdb_in,
+            &format!(
+                "{TOKEN_DISASM}-data-disassemble -s 0x{start:X} -e 0x{end:X} -- 0"
+            ),
+        )
+        .await;
+        Ok(json!({ "requested": true, "start": format!("0x{start:08X}"), "end": format!("0x{end:08X}") }))
+    }
+
+    /// Run to Cursor: installs a temporary breakpoint and continues only after
+    /// the insertion succeeded (the reader sends `-exec-continue`).
+    pub async fn run_to(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
+        let location = param_str(params, "location");
+        if location.is_empty() {
+            return Err((-32602, "debug.run_to needs 'location' (file:line or function)".into()));
+        }
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        if session.running.load(Ordering::SeqCst) {
+            return Err((-32000, "Target is running; pause before Run to Cursor.".into()));
+        }
+        write_mi(
+            &session.gdb_in,
+            &format!("{TOKEN_RUN_TO}-break-insert -t {}", mi_string(&location)),
+        )
+        .await;
+        Ok(json!({ "requested": true, "location": location }))
+    }
+
+    /// Selects a stack frame and refreshes variables/watch for that frame.
+    pub async fn select_frame(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
+        let level = parse_u64_value(params.get("level"))
+            .ok_or((-32602, "debug.select_frame needs 'level'".to_string()))?;
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        if session.running.load(Ordering::SeqCst) {
+            return Err((-32000, "Target is running; pause before selecting a frame.".into()));
+        }
+        write_mi(&session.gdb_in, &format!("-stack-select-frame {level}")).await;
+        for line in query_lines() {
+            write_mi(&session.gdb_in, &line).await;
+        }
+        write_watch_queries(&session.gdb_in, &session.watch_exprs).await;
+        Ok(json!({ "selected": level }))
     }
 
     /// Resets and halts the target, then runs with a temporary breakpoint at
@@ -503,7 +854,18 @@ impl DebugManager {
         if location.is_empty() {
             return Err((-32602, "debug.break_insert needs 'location' (file:line or function)".into()));
         }
-        let escaped = location.replace('\\', "\\\\").replace('"', "\\\"");
+        let spec = BreakpointSpec {
+            location,
+            condition: param_str(params, "condition"),
+            log_message: params
+                .get("log_message")
+                .or_else(|| params.get("logMessage"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string(),
+            enabled: params.get("enabled").and_then(Value::as_bool).unwrap_or(true),
+        };
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
@@ -513,7 +875,7 @@ impl DebugManager {
                 .lock()
                 .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
                 .inserts
-                .push(escaped);
+                .push(spec);
             if let Ok(mut ops) = session.pending_bp_ops.lock() {
                 ops.resume_after = true;
             }
@@ -522,7 +884,8 @@ impl DebugManager {
             write_mi(&session.gdb_in, "-exec-interrupt").await;
             return Ok(json!({ "requested": true, "queued": true }));
         }
-        write_mi(&session.gdb_in, &format!("-break-insert \"{escaped}\"")).await;
+        let command = breakpoint_insert_command(&spec, false, &session.log_bps, &session.next_bp_token);
+        write_mi(&session.gdb_in, &command).await;
         write_mi(&session.gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
         let _ = out;
         Ok(json!({ "requested": true }))
@@ -555,37 +918,28 @@ impl DebugManager {
     /// Replace all GDB breakpoints with the plugin's saved list. Used after
     /// every add/remove so the Debug list, editor marker and GDB stay identical.
     pub async fn sync_breakpoints(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
-        let locations: Vec<String> = params
-            .get("breakpoints")
-            .and_then(Value::as_array)
-            .map(|list| {
-                list.iter()
-                    .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()))
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
+        let specs = parse_breakpoints(params);
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
-        diag::log(format!("break_sync count={} running={}", locations.len(), session.running.load(Ordering::SeqCst)));
+        diag::log(format!("break_sync count={} running={}", specs.len(), session.running.load(Ordering::SeqCst)));
         if session.running.load(Ordering::SeqCst) {
             session
                 .pending_bp_ops
                 .lock()
                 .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
-                .sync = Some(locations);
+                .sync = Some(specs);
             if let Ok(mut ops) = session.pending_bp_ops.lock() {
                 ops.resume_after = true;
             }
             write_mi(&session.gdb_in, "-exec-interrupt").await;
             return Ok(json!({ "requested": true, "queued": true }));
         }
-        apply_breakpoint_sync(&session.gdb_in, &locations).await;
+        apply_breakpoint_sync(&session.gdb_in, &specs, &session.log_bps, &session.next_bp_token).await;
         for query in query_lines() {
             write_mi(&session.gdb_in, &query).await;
         }
-        Ok(json!({ "requested": true, "synced": locations.len() }))
+        Ok(json!({ "requested": true, "synced": specs.len() }))
     }
 
     pub async fn stop(&mut self, out: &Out) -> Result<Value, (i32, String)> {
@@ -612,18 +966,24 @@ impl DebugManager {
     }
 }
 
-async fn apply_breakpoint_sync(gdb_in: &Arc<AsyncMutex<ChildStdin>>, locations: &[String]) {
+async fn apply_breakpoint_sync(
+    gdb_in: &Arc<AsyncMutex<ChildStdin>>,
+    specs: &[BreakpointSpec],
+    log_bps: &Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    counter: &Arc<AtomicU32>,
+) {
     // confirm off is set at startup, so deleting all breakpoints cannot prompt.
     write_mi(gdb_in, "-interpreter-exec console \"delete breakpoints\"").await;
-    for location in locations {
-        let escaped = location.replace('\\', "\\\\").replace('"', "\\\"");
-        write_mi(gdb_in, &format!("-break-insert \"{escaped}\"")).await;
+    for spec in specs {
+        write_mi(gdb_in, &breakpoint_insert_command(spec, false, log_bps, counter)).await;
     }
 }
 
 async fn apply_pending_bp_ops(
     gdb_in: &Arc<AsyncMutex<ChildStdin>>,
     pending: &Arc<std::sync::Mutex<PendingBpOps>>,
+    log_bps: &Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    counter: &Arc<AtomicU32>,
 ) -> bool {
     let ops = pending
         .lock()
@@ -637,11 +997,11 @@ async fn apply_pending_bp_ops(
             )
         })
         .unwrap_or_default();
-    if let Some(locations) = ops.2 {
-        apply_breakpoint_sync(gdb_in, &locations).await;
+    if let Some(specs) = ops.2 {
+        apply_breakpoint_sync(gdb_in, &specs, log_bps, counter).await;
     } else {
-        for location in ops.0 {
-            write_mi(gdb_in, &format!("-break-insert \"{location}\"")).await;
+        for spec in ops.0 {
+            write_mi(gdb_in, &breakpoint_insert_command(&spec, false, log_bps, counter)).await;
         }
         for number in ops.1 {
             write_mi(gdb_in, &format!("-break-delete {number}")).await;
@@ -663,6 +1023,13 @@ fn non_empty(value: String, fallback: &str) -> String {
 /// actionable and safe to query.
 fn should_skip_intermediate_stop(skip_queries: bool, reason: &str) -> bool {
     skip_queries && reason != "breakpoint-hit" && reason != "exited-normally" && reason != "exited"
+}
+
+/// GDB on Windows often prints a harmless CP1252 conversion warning for one
+/// source-file name. It is noise for the Debug Console and confused users.
+fn is_encoding_warning(text: &str) -> bool {
+    (text.contains("could not convert") && text.contains("host encoding"))
+        || text.contains("from host encoding (CP1252)")
 }
 
 /// probe-rs prints its GDB stub startup line once it is listening. Used instead
@@ -746,11 +1113,42 @@ fn tail_of(log: &Arc<std::sync::Mutex<String>>) -> String {
     if trimmed.len() <= 600 { trimmed.to_string() } else { format!("…{}", &trimmed[trimmed.len() - 600..]) }
 }
 
+async fn write_watch_queries(
+    gdb_in: &Arc<AsyncMutex<ChildStdin>>,
+    watch_exprs: &Arc<std::sync::Mutex<Vec<String>>>,
+) {
+    let expressions = watch_exprs.lock().map(|list| list.clone()).unwrap_or_default();
+    for (index, expression) in expressions.iter().take(MAX_WATCH_EXPRS).enumerate() {
+        write_mi(
+            gdb_in,
+            &format!(
+                "{}-data-evaluate-expression {}",
+                TOKEN_WATCH_BASE + index as u32,
+                mi_string(expression)
+            ),
+        )
+        .await;
+    }
+}
+
 async fn write_mi(gdb_in: &Arc<AsyncMutex<ChildStdin>>, command: &str) {
     diag::log(format!("MI> {command}"));
     let mut stdin = gdb_in.lock().await;
     let _ = stdin.write_all(format!("{command}\n").as_bytes()).await;
     let _ = stdin.flush().await;
+}
+
+async fn resume_if_logs_ready(
+    gdb_in: &Arc<AsyncMutex<ChildStdin>>,
+    log_bps: &Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    deferred_continue: &Arc<AtomicBool>,
+    running: &Arc<AtomicBool>,
+) {
+    let logs_ready = log_bps.lock().map(|map| map.is_empty()).unwrap_or(true);
+    if logs_ready && deferred_continue.swap(false, Ordering::SeqCst) {
+        running.store(true, Ordering::SeqCst);
+        write_mi(gdb_in, "-exec-continue").await;
+    }
 }
 
 async fn read_gdb_output(
@@ -760,6 +1158,10 @@ async fn read_gdb_output(
     running: Arc<AtomicBool>,
     skip_queries: Arc<AtomicBool>,
     pending_bp_ops: Arc<std::sync::Mutex<PendingBpOps>>,
+    log_bps: Arc<std::sync::Mutex<HashMap<u32, String>>>,
+    next_bp_token: Arc<AtomicU32>,
+    deferred_continue: Arc<AtomicBool>,
+    watch_exprs: Arc<std::sync::Mutex<Vec<String>>>,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     let mut last_result: Option<MiRecord> = None;
@@ -768,7 +1170,7 @@ async fn read_gdb_output(
         let Some(record) = parse_mi_line(&line) else { continue };
         match record.kind {
             '~' | '&' | '@' => {
-                if !record.text.is_empty() {
+                if !record.text.is_empty() && !is_encoding_warning(&record.text) {
                     out.send_low(notify_line("debug.console", json!({ "text": record.text })));
                 }
             }
@@ -779,12 +1181,23 @@ async fn read_gdb_output(
                     let exited = reason == "exited-normally" || reason == "exited";
                     // Breakpoint edits while running interrupt internally; apply
                     // them and resume without surfacing a spurious stop at PM/idle.
-                    let resume_after = apply_pending_bp_ops(&gdb_in, &pending_bp_ops).await;
+                    let resume_after = apply_pending_bp_ops(
+                        &gdb_in,
+                        &pending_bp_ops,
+                        &log_bps,
+                        &next_bp_token,
+                    )
+                    .await;
                     if resume_after && !exited {
                         skip_queries.store(false, Ordering::SeqCst);
                         running.store(true, Ordering::SeqCst);
                         write_mi(&gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
-                        write_mi(&gdb_in, "-exec-continue").await;
+                        let logs_pending = log_bps.lock().map(|map| !map.is_empty()).unwrap_or(false);
+                        if logs_pending {
+                            deferred_continue.store(true, Ordering::SeqCst);
+                        } else {
+                            write_mi(&gdb_in, "-exec-continue").await;
+                        }
                         continue;
                     }
                     // Startup reset/attach and Main-reset can emit an intermediate
@@ -801,6 +1214,7 @@ async fn read_gdb_output(
                         "func": frame["func"].as_str().unwrap_or(""),
                         "file": frame["file"].as_str().unwrap_or(""),
                         "fullname": frame["fullname"].as_str().unwrap_or(""),
+                        "addr": frame["addr"].as_str().unwrap_or(""),
                         "line": frame["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
                         "threadId": record.fields["thread-id"].as_str().unwrap_or(""),
                     });
@@ -810,6 +1224,7 @@ async fn read_gdb_output(
                         for query in query_lines() {
                             write_mi(&gdb_in, &query).await;
                         }
+                        write_watch_queries(&gdb_in, &watch_exprs).await;
                     }
                 } else if record.class == "running" {
                     running.store(true, Ordering::SeqCst);
@@ -822,7 +1237,31 @@ async fn read_gdb_output(
                     running.store(true, Ordering::SeqCst);
                     let _ = out.send(notify_line("debug.state", json!({ "state": "running" })));
                 } else if record.class == "error" {
-                    let _ = out.send(notify_line("debug.error", json!({ "msg": record.fields["msg"].as_str().unwrap_or("GDB error") })));
+                    let message = record.fields["msg"].as_str().unwrap_or("GDB error").to_string();
+                    if let Some(token) = record.token {
+                        let was_log = log_bps
+                            .lock()
+                            .map(|mut map| map.remove(&token).is_some())
+                            .unwrap_or(false);
+                        if was_log {
+                            resume_if_logs_ready(&gdb_in, &log_bps, &deferred_continue, &running).await;
+                        }
+                        if token >= TOKEN_WATCH_BASE && token < TOKEN_WATCH_BASE + MAX_WATCH_EXPRS as u32 {
+                            let expression = watch_expression_at(&watch_exprs, (token - TOKEN_WATCH_BASE) as usize);
+                            let _ = out.send(notify_line(
+                                "debug.watch",
+                                json!({ "expression": expression, "error": message }),
+                            ));
+                            last_result = Some(record);
+                            continue;
+                        }
+                    }
+                    let error_message = if record.token == Some(TOKEN_RUN_TO) {
+                        format!("Run to Cursor failed: {message}")
+                    } else {
+                        message
+                    };
+                    let _ = out.send(notify_line("debug.error", json!({ "msg": error_message })));
                     if record.token == Some(TOKEN_TBREAK) {
                         let _ = out.send(notify_line("debug.console", json!({
                             "text": "run-to-main: no 'main' symbol; interrupting target. Add a breakpoint or disable Stop at main in Config.\n",
@@ -830,6 +1269,18 @@ async fn read_gdb_output(
                         write_mi(&gdb_in, "-exec-interrupt").await;
                     }
                 } else if record.class == "done" {
+                    if let Some(token) = record.token {
+                        let log_message = log_bps
+                            .lock()
+                            .ok()
+                            .and_then(|mut map| map.remove(&token));
+                        if let Some(message) = log_message {
+                            if let Some(number) = record.fields["bkpt"]["number"].as_str() {
+                                write_mi(&gdb_in, &breakpoint_commands(number, &message)).await;
+                            }
+                            resume_if_logs_ready(&gdb_in, &log_bps, &deferred_continue, &running).await;
+                        }
+                    }
                     match record.token {
                         Some(TOKEN_STACK) => {
                             let frames = map_stack(&record.fields);
@@ -846,6 +1297,39 @@ async fn read_gdb_output(
                         Some(TOKEN_BREAKPOINTS) => {
                             let breakpoints = map_breakpoints(&record.fields);
                             let _ = out.send(notify_line("debug.breakpoints", json!({ "breakpoints": breakpoints })));
+                        }
+                        Some(TOKEN_MEMORY) => {
+                            let _ = out.send(notify_line("debug.memory", map_memory(&record.fields)));
+                        }
+                        Some(TOKEN_DISASM) => {
+                            let instructions = map_disassembly(&record.fields);
+                            let _ = out.send(notify_line(
+                                "debug.disassembly",
+                                json!({ "instructions": instructions }),
+                            ));
+                        }
+                        Some(TOKEN_RUN_TO) => {
+                            // The temporary breakpoint was inserted successfully;
+                            // now it is safe to continue to the cursor location.
+                            running.store(true, Ordering::SeqCst);
+                            skip_queries.store(false, Ordering::SeqCst);
+                            let logs_pending = log_bps.lock().map(|map| !map.is_empty()).unwrap_or(false);
+                            if logs_pending {
+                                deferred_continue.store(true, Ordering::SeqCst);
+                            } else {
+                                write_mi(&gdb_in, "-exec-continue").await;
+                            }
+                        }
+                        Some(token)
+                            if token >= TOKEN_WATCH_BASE
+                                && token < TOKEN_WATCH_BASE + MAX_WATCH_EXPRS as u32 =>
+                        {
+                            let expression = watch_expression_at(&watch_exprs, (token - TOKEN_WATCH_BASE) as usize);
+                            let value = record.fields["value"].as_str().unwrap_or("").to_string();
+                            let _ = out.send(notify_line(
+                                "debug.watch",
+                                json!({ "expression": expression, "value": value }),
+                            ));
                         }
                         _ => {}
                     }
@@ -919,10 +1403,47 @@ fn map_breakpoints(fields: &Value) -> Vec<Value> {
                 "fullname": bkpt["fullname"].as_str().or_else(|| bkpt["file"].as_str()).unwrap_or(""),
                 "line": bkpt["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
                 "addr": bkpt["addr"].as_str().unwrap_or(""),
+                "condition": bkpt["cond"].as_str().unwrap_or(""),
                 "location": match (bkpt["file"].as_str(), bkpt["line"].as_str()) {
                     (Some(file), Some(line)) => format!("{file}:{line}"),
                     _ => bkpt["func"].as_str().unwrap_or("").to_string(),
                 },
+            }))
+        })
+        .collect()
+}
+
+fn map_memory(fields: &Value) -> Value {
+    let entry = fields["memory"].as_array().and_then(|items| items.first());
+    let contents = entry.and_then(|item| item["contents"].as_str()).unwrap_or("").to_string();
+    let begin = entry.and_then(|item| item["begin"].as_str()).unwrap_or("").to_string();
+    let byte_count = if contents.len() % 2 == 0 && contents.chars().all(|ch| ch.is_ascii_hexdigit()) {
+        contents.len() / 2
+    } else {
+        0
+    };
+    json!({ "begin": begin, "contents": contents, "length": byte_count })
+}
+
+fn map_disassembly(fields: &Value) -> Vec<Value> {
+    let list = fields["asm_insns"].as_array().cloned().unwrap_or_default();
+    list.iter()
+        .filter_map(|item| {
+            let address = item["address"].as_str().or_else(|| item["addr"].as_str())?;
+            let func = item["func-name"]
+                .as_str()
+                .or_else(|| item["func"].as_str())
+                .unwrap_or("")
+                .to_string();
+            let offset = item["offset"].as_str().unwrap_or("").to_string();
+            let instruction = item["instruction"].as_str().unwrap_or("").to_string();
+            let source = item["line"].as_str().unwrap_or("").to_string();
+            Some(json!({
+                "address": address,
+                "func": func,
+                "offset": offset,
+                "instruction": instruction,
+                "source": source,
             }))
         })
         .collect()
@@ -1143,6 +1664,14 @@ mod tests {
     }
 
     #[test]
+    fn suppresses_host_encoding_console_warning() {
+        assert!(is_encoding_warning(
+            "warning: could not convert 'applications/system/main.c' from host encoding (CP1252)\n"
+        ));
+        assert!(!is_encoding_warning("Breakpoint 1 at 0x08000100: file src/main.c, line 42.\n"));
+    }
+
+    #[test]
     fn probe_rs_readiness_uses_server_log_without_tcp_probe() {
         assert!(probe_rs_server_ready(
             "Firing up GDB stub for Armv7em cores at [127.0.0.1:2331]",
@@ -1197,6 +1726,69 @@ mod tests {
         assert_eq!(bps[0]["func"], "main");
         assert_eq!(bps[0]["line"], 42);
         assert_eq!(bps[0]["enabled"], true);
+    }
+
+    #[test]
+    fn parses_memory_and_disassembly_results() {
+        let memory = parse_mi_line(
+            r#"6^done,memory=[{begin="0x20000000",offset="0x00000000",end="0x20000004",contents="010203ff"}]"#,
+        )
+        .unwrap();
+        let memory = map_memory(&memory.fields);
+        assert_eq!(memory["begin"], "0x20000000");
+        assert_eq!(memory["contents"], "010203ff");
+        assert_eq!(memory["length"], 4);
+
+        let disassembly = parse_mi_line(
+            r#"7^done,asm_insns=[{address="0x08000000",func-name="Reset_Handler",offset="0x0",instruction="ldr r0, [pc, #8]"},{address="0x08000002",func-name="Reset_Handler",offset="0x2",instruction="bx lr"}]"#,
+        )
+        .unwrap();
+        let instructions = map_disassembly(&disassembly.fields);
+        assert_eq!(instructions.len(), 2);
+        assert_eq!(instructions[0]["func"], "Reset_Handler");
+        assert_eq!(instructions[0]["instruction"], "ldr r0, [pc, #8]");
+        assert_eq!(instructions[1]["address"], "0x08000002");
+        assert_eq!(instructions[1]["offset"], "0x2");
+    }
+
+    #[test]
+    fn breakpoint_specs_build_condition_disabled_and_log_commands() {
+        let specs = parse_breakpoints(&json!({
+            "breakpoints": [
+                {"location": "main", "condition": " count > 3 ", "log_message": "hit %d", "enabled": false},
+                "src/a.c:12"
+            ]
+        }));
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].condition, "count > 3");
+        assert_eq!(specs[0].log_message, "hit %d");
+        assert!(!specs[0].enabled);
+        assert!(specs[1].enabled);
+
+        let log_bps = Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let counter = Arc::new(AtomicU32::new(LOG_BP_TOKEN_START));
+        let command = breakpoint_insert_command(&specs[0], false, &log_bps, &counter);
+        assert_eq!(command, "1000-break-insert -d -c \"count > 3\" \"main\"");
+        assert_eq!(log_bps.lock().unwrap().get(&1000).map(String::as_str), Some("hit %d"));
+        let normal = breakpoint_insert_command(&specs[1], false, &log_bps, &counter);
+        assert_eq!(normal, "-break-insert \"src/a.c:12\"");
+
+        let commands = breakpoint_commands("7", "hit %d");
+        assert!(commands.starts_with("-break-commands 7 \"silent\" "));
+        assert!(commands.contains("printf \\\"hit %%d\\\\n\\\""));
+        assert!(commands.ends_with(" \"continue\""));
+    }
+
+    #[test]
+    fn watch_lists_are_trimmed_deduplicated_and_bounded() {
+        let mut items: Vec<Value> = vec![json!(" count "), json!("count"), json!("")];
+        for index in 0..40 {
+            items.push(json!(format!("x{index}")));
+        }
+        let expressions = parse_watch_exprs(&json!({"expressions": items}), "expressions");
+        assert_eq!(expressions.len(), MAX_WATCH_EXPRS);
+        assert_eq!(expressions[0], "count");
+        assert_eq!(expressions[1], "x0");
     }
 
     #[test]

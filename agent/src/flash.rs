@@ -1,0 +1,384 @@
+//! Agent-native flash command construction for J-Link Commander and probe-rs.
+//!
+//! The plugin only passes configuration; this module validates the artifact and
+//! builds the backend process. It never talks to hardware itself: the regular
+//! JobManager starts the process, streams output and handles cancel.
+
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+fn string(params: &Value, key: &str) -> String {
+    params.get(key).and_then(Value::as_str).map(str::trim).unwrap_or("").to_string()
+}
+
+fn parse_address(value: &str) -> Option<u64> {
+    let text = value.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        text.parse::<u64>().ok()
+    }
+}
+
+fn format_kind(file: &Path) -> Result<&'static str, String> {
+    match file.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("elf") => Ok("elf"),
+        Some("hex") => Ok("hex"),
+        Some("bin") => Ok("bin"),
+        _ => Err("Flash supports .elf, .hex and .bin artifacts only".to_string()),
+    }
+}
+
+fn jlink_commander(params: &Value, gdbserver: &str) -> String {
+    let explicit = string(params, "jlink_commander");
+    if !explicit.is_empty() {
+        return explicit;
+    }
+    if let Ok(env) = std::env::var("JLINK") {
+        if !env.trim().is_empty() && Path::new(env.trim()).is_file() {
+            return env.trim().to_string();
+        }
+    }
+    let sibling = if gdbserver.is_empty() {
+        None
+    } else {
+        Path::new(gdbserver).parent().map(|dir| {
+            let name = if cfg!(windows) { "JLink.exe" } else { "JLinkExe" };
+            dir.join(name)
+        })
+    };
+    if let Some(path) = sibling.filter(|p| p.is_file()) {
+        return path.to_string_lossy().into_owned();
+    }
+    if cfg!(windows) { "JLink.exe".into() } else { "JLinkExe".into() }
+}
+
+fn jlink_script(
+    file: &Path,
+    format: &str,
+    address: Option<u64>,
+    protocol: &str,
+    speed: u64,
+    device: &str,
+    reset: bool,
+    run: bool,
+    erase: bool,
+) -> String {
+    let mut lines = vec![
+        format!("si {protocol}"),
+        format!("speed {speed}"),
+        format!("device {device}"),
+        "connect".to_string(),
+        "r".to_string(),
+        "h".to_string(),
+    ];
+    if erase {
+        lines.push("erase".to_string());
+    }
+    let path = file.to_string_lossy().replace('\\', "/");
+    if format == "bin" {
+        let addr = address.unwrap_or(0x0800_0000);
+        lines.push(format!("loadbin \"{path}\" 0x{addr:X}"));
+    } else {
+        lines.push(format!("loadfile \"{path}\""));
+    }
+    if reset {
+        lines.push("r".to_string());
+    }
+    if run {
+        lines.push("g".to_string());
+    }
+    lines.push("exit".to_string());
+    lines.join("\n") + "\n"
+}
+
+/// Returns params for `JobManager::start`: program/args/kind/label/cleanup.
+pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
+    let tool = string(params, "tool").to_ascii_lowercase();
+    let tool = if tool == "jlink" || tool == "probe-rs" {
+        tool
+    } else {
+        return Err((-32602, "flash.start needs tool 'jlink' or 'probe-rs'".into()));
+    };
+    let file_text = string(params, "file");
+    if file_text.is_empty() {
+        return Err((-32602, "flash.start needs 'file'".into()));
+    }
+    let file = PathBuf::from(&file_text);
+    if !file.is_file() {
+        return Err((-32000, format!("flash artifact not found: {file_text}")));
+    }
+    let format = format_kind(&file).map_err(|message| (-32602, message))?;
+    let address = match params.get("address") {
+        Some(Value::Number(n)) => n.as_u64(),
+        Some(Value::String(s)) => parse_address(s),
+        _ => None,
+    };
+    if format == "bin" && address.is_none() {
+        return Err((-32602, "Flashing a .bin needs an address (e.g. 0x08000000)".into()));
+    }
+    let protocol_raw = string(params, "protocol").to_ascii_lowercase();
+    let protocol = if protocol_raw == "jtag" { "jtag" } else { "swd" };
+    let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).clamp(100, 50_000);
+    // `reset_run` is kept for compatibility with older callers; the plugin now
+    // sends independent reset and run options.
+    let legacy_reset_run = params.get("reset_run").and_then(Value::as_bool).unwrap_or(true);
+    let reset = params.get("reset").and_then(Value::as_bool).unwrap_or(legacy_reset_run);
+    let run = params.get("run").and_then(Value::as_bool).unwrap_or(legacy_reset_run);
+    let erase = params.get("erase").and_then(Value::as_bool).unwrap_or(false);
+
+    if tool == "probe-rs" {
+        let program = {
+            let value = string(params, "probe_rs");
+            if value.is_empty() { "probe-rs".to_string() } else { value }
+        };
+        let chip = string(params, "chip");
+        let chip_yaml = string(params, "chip_yaml");
+        let mut args: Vec<String> = vec!["download".into()];
+        if !chip.is_empty() {
+            args.push("--chip".into());
+            args.push(chip);
+        }
+        if !chip_yaml.is_empty() {
+            args.push("--chip-description-path".into());
+            args.push(chip_yaml);
+        }
+        args.extend([
+            "--protocol".into(),
+            protocol.into(),
+            "--speed".into(),
+            speed.to_string(),
+            "--non-interactive".into(),
+            "--verify".into(),
+        ]);
+        if format == "bin" {
+            args.push("--binary-format".into());
+            args.push("bin".into());
+            args.push("--base-address".into());
+            args.push(format!("0x{:X}", address.unwrap_or(0)));
+        }
+        // ELF and HEX are auto-detected by probe-rs from the file itself.
+        if erase {
+            args.push("--chip-erase".into());
+        }
+        if reset || run {
+            args.push("--reset".into());
+        }
+        args.push(file_text.clone());
+        return Ok(json!({
+            "kind": "flash",
+            "label": format!("Flash ({tool})"),
+            "program": program,
+            "args": args,
+            "cleanup": [],
+        }));
+    }
+
+    let device = string(params, "device");
+    if device.is_empty() {
+        return Err((-32602, "J-Link flash needs 'device' (e.g. STM32F407VG)".into()));
+    }
+    let protocol_upper = if protocol == "jtag" { "JTAG" } else { "SWD" };
+    let program = jlink_commander(params, &string(params, "jlink_gdbserver"));
+    let script = jlink_script(
+        &file,
+        format,
+        address,
+        protocol_upper,
+        speed,
+        &device,
+        reset,
+        run,
+        erase,
+    );
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let script_path = std::env::temp_dir()
+        .join(format!("openidea-embedded-flash-{}-{stamp}.jlink", std::process::id()));
+    std::fs::write(&script_path, script)
+        .map_err(|error| (-32000, format!("cannot write J-Link flash script: {error}")))?;
+    let script_text = script_path.to_string_lossy().into_owned();
+    let args = vec![
+        "-device".to_string(),
+        device,
+        "-if".to_string(),
+        protocol_upper.to_string(),
+        "-speed".to_string(),
+        speed.to_string(),
+        "-autoconnect".to_string(),
+        "1".to_string(),
+        "-ExitOnError".to_string(),
+        "1".to_string(),
+        "-CommanderScript".to_string(),
+        script_text.clone(),
+    ];
+    Ok(json!({
+        "kind": "flash",
+        "label": format!("Flash ({tool})"),
+        "program": program,
+        "args": args,
+        "cleanup": [script_text],
+    }))
+}
+
+/// Removes temporary files listed in a built flash command (used when
+/// `JobManager::start` fails before taking ownership of them).
+pub fn cleanup_files(built: &Value) {
+    if let Some(list) = built.get("cleanup").and_then(Value::as_array) {
+        for item in list {
+            if let Some(path) = item.as_str() {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_file(name: &str, content: &[u8]) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("openidea-flash-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+
+    fn args_of(built: &Value) -> Vec<String> {
+        built["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn probe_rs_elf_builds_download_command() {
+        let file = temp_file("app.elf", b"ELF");
+        let built = build_command(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "HC32F460KETA",
+            "protocol": "swd",
+            "speed": 4000,
+            "reset": true,
+            "run": true,
+            "erase": false
+        }))
+        .unwrap();
+        assert_eq!(built["program"], "probe-rs");
+        let args = args_of(&built);
+        assert_eq!(args[0], "download");
+        assert!(args.contains(&"--chip".to_string()));
+        assert!(args.contains(&"HC32F460KETA".to_string()));
+        assert!(args.contains(&"--verify".to_string()));
+        assert!(args.contains(&"--reset".to_string()));
+        assert!(!args.contains(&"--binary-format".to_string()));
+        assert!(!args.contains(&"--chip-erase".to_string()));
+        assert_eq!(args.last().unwrap(), &file.to_string_lossy());
+    }
+
+    #[test]
+    fn probe_rs_hex_is_passed_without_binary_format_and_honors_options() {
+        let file = temp_file("app.hex", b":00000001FF");
+        let built = build_command(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "X",
+            "erase": true,
+            "reset": false,
+            "run": false
+        }))
+        .unwrap();
+        let args = args_of(&built);
+        assert!(!args.contains(&"--binary-format".to_string()));
+        assert!(!args.contains(&"--reset".to_string()));
+        assert!(args.contains(&"--chip-erase".to_string()));
+    }
+
+    #[test]
+    fn probe_rs_bin_requires_and_uses_base_address() {
+        let file = temp_file("app.bin", b"BIN");
+        let missing = build_command(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
+        assert!(missing.is_err());
+        let built = build_command(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "X",
+            "address": "0x08000000",
+            "erase": true,
+            "reset": true
+        }))
+        .unwrap();
+        let args = args_of(&built);
+        assert!(args.contains(&"bin".to_string()));
+        assert!(args.contains(&"0x8000000".to_string()));
+        assert!(args.contains(&"--chip-erase".to_string()));
+        assert!(args.contains(&"--reset".to_string()));
+    }
+
+    #[test]
+    fn rejects_unknown_artifact_formats() {
+        let file = temp_file("app.txt", b"TXT");
+        let result = build_command(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn jlink_elf_builds_script_and_cleanup() {
+        let file = temp_file("app_jlink.elf", b"ELF");
+        let gdbserver = temp_file("JLinkGDBServerCL.exe", b"");
+        let commander = file.parent().unwrap().join("JLink.exe");
+        std::fs::write(&commander, b"").unwrap();
+        let built = build_command(&json!({
+            "tool": "jlink",
+            "file": file.to_string_lossy(),
+            "device": "HC32F460xE",
+            "jlink_gdbserver": gdbserver.to_string_lossy(),
+            "protocol": "swd",
+            "speed": 4000,
+            "reset": true,
+            "run": true
+        }))
+        .unwrap();
+        assert!(built["program"].as_str().unwrap().ends_with("JLink.exe"));
+        let args = args_of(&built);
+        assert!(args.contains(&"HC32F460xE".to_string()));
+        assert!(args.contains(&"SWD".to_string()));
+        let cleanup = built["cleanup"].as_array().unwrap();
+        assert_eq!(cleanup.len(), 1);
+        let script_path = PathBuf::from(cleanup[0].as_str().unwrap());
+        let script = std::fs::read_to_string(&script_path).unwrap();
+        assert!(script.contains("connect"));
+        assert!(script.contains("loadfile"));
+        assert!(script.contains("g\n"));
+        assert!(script.contains("exit"));
+        let _ = std::fs::remove_file(script_path);
+    }
+
+    #[test]
+    fn jlink_bin_script_uses_loadbin_and_address_and_can_skip_reset_run() {
+        let file = temp_file("app_jlink.bin", b"BIN");
+        let built = build_command(&json!({
+            "tool": "jlink",
+            "file": file.to_string_lossy(),
+            "device": "X",
+            "address": 0x08000000u64,
+            "jlink_commander": "JLink.exe",
+            "erase": true,
+            "reset": false,
+            "run": false
+        }))
+        .unwrap();
+        let cleanup = built["cleanup"][0].as_str().unwrap();
+        let script = std::fs::read_to_string(cleanup).unwrap();
+        assert!(script.contains("loadbin"));
+        assert!(script.contains("0x8000000"));
+        assert!(script.contains("erase"));
+        assert!(!script.lines().any(|line| line == "g"));
+        let lines: Vec<&str> = script.lines().collect();
+        let load_index = lines.iter().position(|line| line.starts_with("loadbin")).unwrap();
+        assert!(!lines[load_index + 1..].iter().any(|line| *line == "r"));
+        let _ = std::fs::remove_file(cleanup);
+    }
+}

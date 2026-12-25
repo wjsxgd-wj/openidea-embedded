@@ -15,9 +15,12 @@
 
 - 主工具栏：Build、Clean、Flash、Debug；调试控件只在调试会话中展开。
 - 插件断点：Debug 页添加，或在编辑器右键 / `Ctrl+Alt+F8` 在光标处切换；按工程保存，行尾显示红色 `● BP`。
-- 调试后端：**J-Link**（JLinkGDBServerCL）与 **probe-rs**（`probe-rs gdb`），共用 Agent 的 GDB/MI 引擎，支持断点、单步、调用栈/变量/寄存器、Halt 和复位回到 main。
+- 调试后端：**J-Link**（JLinkGDBServerCL）与 **probe-rs**（`probe-rs gdb`），均由 Agent 的 GDB/MI 引擎驱动，支持断点（条件/日志/禁用）、单步、调用栈/变量/寄存器、Watch、内存查看、只读反汇编、Run to Cursor、Halt 和复位回 main。
+- 烧录：**J-Link Commander** 与 **probe-rs download** 由 Agent 直接执行（支持 ELF/HEX/BIN、加载地址、擦除/复位/运行）；已有工程可保留自定义 Flash 命令；J-Link 临时脚本自动清理。
+- 目标配置：内置常用 Cortex-M 目标、probe-rs chip list 与可选 chip YAML 内存布局，可在 Config 与新工程向导中填充内核/设备/芯片/Flash/RAM，仍可手动覆盖。
 - 串口：ANSI 颜色、时间戳、暂停/过滤/保存、快捷命令、每条结束符、多行 TX、可配置 TX 间隔和 RX 静默等待。
-- 新工程：支持已有 ELF，或按引导生成最小 Cortex-M CMake 工程；不覆盖已有文件。
+- 构建/诊断：可点击的 GCC/Clang 问题、compile_commands.json 位置提示、ELF/HEX/BIN 多产物选择、可选 Debug 前自动 Build。
+- 新工程：选择目标配置后可生成最小 Cortex-M CMake 工程（通用启动/链接脚本，不写调试脚本）；不覆盖已有文件；生成后自动 Configure（可关闭）。
 - 配置：自动检测预设、ELF、工具链、串口和调试提示，均可手工覆盖。
 
 ## 权限
@@ -30,7 +33,7 @@
 | `storage` | 低 | 按工程保存工作台配置。 |
 | `process:openidea-embedded-agent` | **高** | 启动原生 Agent：工程检测、工具链检测、构建/烧录任务、GDB Server 和串口。替换 Agent 后需重新授权。 |
 | `project.write` | 低（可选） | 仅在确认新工程引导后生成最小 Cortex-M 工程文件；不覆盖已有文件，不写调试脚本。 |
-| `editor.read` | 低（可选） | 读取当前编辑器光标行（以及用于行尾标记定位的文本），供“在光标处切换插件断点”命令使用；不修改源码。 |
+| `editor.read` | 低（可选） | 读取当前编辑器光标所在文件和行，用于“在光标处切换插件断点”和“Run to Cursor”（`Ctrl+Alt+F8` / `Ctrl+Alt+F10`）；不修改源文件。 |
 
 Agent 未授权或缺失时，工作台会显示提示条，可打开权限设置或查看 Agent 下载说明。
 
@@ -39,6 +42,8 @@ Agent 未授权或缺失时，工作台会显示提示条，可打开权限设�
 - 当前聚焦 Cortex-M、CMake + arm-none-eabi-gcc、J-Link 与 probe-rs。
 - 生成的最小工程只含通用启动/链接代码，不包含板级外设初始化。
 - 串口为 8N1、无流控；设备侧需要能跟上配置的发送节流。
-- 断点按工程保存：可在 Debug 页添加，或在编辑器右键 / 按 `Ctrl+Alt+F8`（macOS 为 `Cmd+Alt+F8`）执行 **Embedded: Toggle Plugin Breakpoint at Cursor**。插件断点会在行尾显示红色 `● BP` 标记；OpenIDEA 编辑器行号处的原生断点属于 IDE 自带 DAP 调试器，不会读取或同步。
+- 断点按工程保存，可设置条件、字面日志消息和启用/禁用；可在 Debug 页添加，或在编辑器右键 / `Ctrl+Alt+F8`（macOS 为 `Cmd+Alt+F8`）执行 **Embedded: Toggle Plugin Breakpoint at Cursor**。插件断点在行尾显示红色 `● BP` 标记；OpenIDEA 编辑器行号栏断点属于 IDE 原生 DAP 调试器，不读取也不同步。
+- Run to Cursor 从编辑器光标位置设置临时断点（`Ctrl+Alt+F10`，macOS 为 `Meta+Alt+F10`），需要调试会话处于暂停状态。
+- 反汇编为只读展示；SVD/外设寄存器视图和 Live Watch 不在 P0 范围。
 - OpenIDEA 0.1.62 中悬浮工具窗口的插件 web 视图可能丢消息，请保持停靠。
 - 完整文档见仓库 [README.zh-CN.md](https://github.com/wjsxgd-wj/openidea-embedded)。
