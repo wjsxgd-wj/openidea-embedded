@@ -281,3 +281,16 @@
   - Agent `simple()`：目标已 running 时拒绝任何 `-exec-continue/-exec-next/-exec-step/-exec-finish`，返回明确错误，不写 GDB MI。
 - 自动：新增 `debug_step_is_ignored_while_target_runs` 单测；Agent 单测/verify 全过。
 - 手动：主工具栏运行中点 Step Over 应只弹提示、不退出调试；暂停后 Step Over/Into/Out 正常；J-Link 原正确行为回归。
+
+
+## 其余调试按钮状态守卫（U31）
+
+- 排查结果：除 Step 外，Reset、Main、Refresh/Break List 等也依赖目标暂停；运行中通过主工具栏/页内按钮误触可能发出非法 GDB 命令。Pause 在暂停状态误点同样无意义。
+- 插件守卫（`debug_command`）：
+  - Step Over/Into/Out、Reset、Main、Refresh、Break List 仅在 `halted/stopped` 发送，否则提示并忽略；
+  - Continue 仅在 `halted/stopped` 发送；running/starting 忽略；无暂停会话时提示先 Debug；
+  - Halt 仅在 running 发送；starting 提示会话仍在启动；其它状态忽略；
+  - Stop 运行或暂停均可，保持原样。
+- Agent 第二层守卫：`halt()` 对已暂停目标返回 already_stopped；`reset()` / `to_main()` / `queries()` 在 running 时拒绝；`simple()` 已拦截运行中 exec 命令。
+- UI 层：页内 Reset 与 Call Stack Refresh 仅在暂停时启用；主工具栏 Reset 仅在 `debug_stopped` 显示；Stop 仍在 debug_active 显示。
+- 自动：新增 `paused_only_debug_commands_are_guarded_while_running` 单测；J-Link 原正确路径未改，作为回归基线。

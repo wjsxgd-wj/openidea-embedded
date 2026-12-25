@@ -1445,20 +1445,42 @@ impl SessionState {
     }
 
     fn debug_command(&mut self, method: &str, params: Value, label: &str) {
-        let needs_paused = matches!(method, "debug.step_over" | "debug.step_into" | "debug.step_out");
-        if needs_paused && !matches!(self.debug_state.as_str(), "halted" | "stopped") {
-            host::log(
-                LogLevel::Info,
-                &format!("openidea-embedded: ignored {method} while debug_state={}", self.debug_state),
-            );
+        let state = self.debug_state.as_str();
+        let needs_paused = matches!(
+            method,
+            "debug.step_over"
+                | "debug.step_into"
+                | "debug.step_out"
+                | "debug.reset"
+                | "debug.to_main"
+                | "debug.refresh"
+                | "debug.break_list"
+        );
+        if needs_paused && !matches!(state, "halted" | "stopped") {
+            host::log(LogLevel::Info, &format!("openidea-embedded: ignored {method} while debug_state={state}"));
             post(&json!({
                 "type": "notice",
-                "message": "Target is running. Pause first, then use Step Over / Into / Out.",
+                "message": "Target is not paused. Pause first, then use Step / Reset / Main / Refresh.",
             }));
             return;
         }
-        if matches!(method, "debug.continue") && self.debug_state == "running" {
-            return;
+        if method == "debug.continue" {
+            if state == "running" || state == "starting" {
+                return;
+            }
+            if !matches!(state, "halted" | "stopped") {
+                post(&json!({ "type": "notice", "message": "No paused debug session. Start Debug first." }));
+                return;
+            }
+        }
+        if method == "debug.halt" {
+            if !matches!(state, "running" | "starting") {
+                return;
+            }
+            if state == "starting" {
+                post(&json!({ "type": "notice", "message": "Debug session is still starting." }));
+                return;
+            }
         }
         if let Err(error) = self.agent_request(method, params, Pending::DebugCommand) {
             post_error(label, &error);
@@ -2575,6 +2597,31 @@ mod tests {
         let messages = view_messages(&host);
         assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("Pause first")));
         assert!(!messages.iter().any(|m| m["type"] == "error" && m["message"].as_str().unwrap_or("").contains("Agent")));
+    }
+
+    #[test]
+    fn paused_only_debug_commands_are_guarded_while_running() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig::default());
+        session.debug_state = "running".into();
+        for method in [
+            "debug.step_over",
+            "debug.step_into",
+            "debug.step_out",
+            "debug.reset",
+            "debug.to_main",
+            "debug.refresh",
+            "debug.break_list",
+        ] {
+            session.debug_command(method, json!({}), method);
+        }
+        let messages = view_messages(&host);
+        let notices = messages
+            .iter()
+            .filter(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("not paused"))
+            .count();
+        assert_eq!(notices, 7, "all paused-only commands must be ignored while running");
+        assert!(!messages.iter().any(|m| m["type"] == "error"), "no agent error should be raised for ignored commands");
     }
 
     #[test]

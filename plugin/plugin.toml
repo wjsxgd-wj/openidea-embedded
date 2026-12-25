@@ -98,7 +98,7 @@ id = "embedded.debug.reset"
 title = "Embedded: Reset"
 category = "Embedded"
 icon = "icons/reset.svg"
-when = "plugin.wjsxgd.embedded.debug_active"
+when = "plugin.wjsxgd.embedded.debug_stopped"
 
 [[contributes.commands]]
 id = "embedded.debug.stop"
@@ -156,7 +156,7 @@ when = "plugin.wjsxgd.embedded.debug_stopped"
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "embedded.debug.reset"
-when = "plugin.wjsxgd.embedded.debug_active"
+when = "plugin.wjsxgd.embedded.debug_stopped"
 
 [[contributes.menus]]
 menu = "mainToolbar"

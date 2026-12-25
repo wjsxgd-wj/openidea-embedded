@@ -393,6 +393,9 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        if session.running.load(Ordering::SeqCst) {
+            return Err((-32000, "Target is running; pause before Main.".into()));
+        }
         session.skip_queries.store(true, Ordering::SeqCst);
         write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
         if session.backend == "jlink" {
@@ -412,6 +415,9 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        if !session.running.load(Ordering::SeqCst) {
+            return Ok(json!({ "sent": false, "already_stopped": true }));
+        }
         session.running.store(true, Ordering::SeqCst);
         write_mi(&session.gdb_in, "-exec-interrupt").await;
         let gdb_in = session.gdb_in.clone();
@@ -455,8 +461,11 @@ impl DebugManager {
     }
 
     pub async fn queries(&mut self, out: &Out) -> Result<Value, (i32, String)> {
-        if self.session.is_none() {
+        let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
+        };
+        if session.running.load(Ordering::SeqCst) {
+            return Err((-32000, "Target is running; pause before refreshing.".into()));
         }
         if let Some(session) = self.session.as_ref() {
             for line in query_lines() {
@@ -472,6 +481,9 @@ impl DebugManager {
             return Err((-32001, "No debug session is running".into()));
         }
         if let Some(session) = self.session.as_ref() {
+            if session.running.load(Ordering::SeqCst) {
+                return Err((-32000, "Target is running; pause before Reset.".into()));
+            }
             write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
             if session.backend == "jlink" {
                 write_mi(&session.gdb_in, "-interpreter-exec console \"monitor halt\"").await;

@@ -328,7 +328,7 @@
                 <div id="bp-list" class="list"></div>
               </div>
               <div class="dbg-box">
-                <header>Call Stack <button id="btn-dbg-refresh" class="small">刷新</button></header>
+                <header>Call Stack <button id="btn-dbg-refresh" class="small" disabled>刷新</button></header>
                 <div id="stack-list" class="list"></div>
               </div>
               <div class="dbg-box">
@@ -829,8 +829,9 @@
     $("btn-debug-continue").disabled = !stopped;
     for (const id of ["btn-debug-over", "btn-debug-into", "btn-debug-out"]) $(id).disabled = !stopped;
     $("btn-debug-halt").disabled = state !== "running";
-    $("btn-debug-reset").disabled = !active;
+    $("btn-debug-reset").disabled = !stopped;
     $("btn-debug-main").disabled = !stopped;
+    $("btn-dbg-refresh").disabled = !stopped;
     $("btn-debug-stop").disabled = !active;
     renderBreakpoints();
     renderStack();
