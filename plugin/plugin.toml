@@ -63,24 +63,49 @@ id = "embedded.debug"
 title = "Embedded: Debug / Continue"
 category = "Embedded"
 icon = "icons/debug.svg"
+when = "!plugin.wjsxgd.embedded.debug_running"
 
 [[contributes.commands]]
 id = "embedded.debug.halt"
-title = "Embedded: Halt"
+title = "Embedded: Pause"
 category = "Embedded"
 icon = "icons/halt.svg"
+when = "plugin.wjsxgd.embedded.debug_running"
+
+[[contributes.commands]]
+id = "embedded.debug.step-over"
+title = "Embedded: Step Over"
+category = "Embedded"
+icon = "icons/step-over.svg"
+when = "plugin.wjsxgd.embedded.debug_stopped"
+
+[[contributes.commands]]
+id = "embedded.debug.step-into"
+title = "Embedded: Step Into"
+category = "Embedded"
+icon = "icons/step-into.svg"
+when = "plugin.wjsxgd.embedded.debug_stopped"
+
+[[contributes.commands]]
+id = "embedded.debug.step-out"
+title = "Embedded: Step Out"
+category = "Embedded"
+icon = "icons/step-out.svg"
+when = "plugin.wjsxgd.embedded.debug_stopped"
 
 [[contributes.commands]]
 id = "embedded.debug.reset"
 title = "Embedded: Reset"
 category = "Embedded"
 icon = "icons/reset.svg"
+when = "plugin.wjsxgd.embedded.debug_active"
 
 [[contributes.commands]]
 id = "embedded.debug.stop"
 title = "Embedded: Stop Debugging"
 category = "Embedded"
 icon = "icons/stop.svg"
+when = "plugin.wjsxgd.embedded.debug_active"
 
 [[contributes.menus]]
 menu = "editor.context"
@@ -106,18 +131,37 @@ command = "embedded.flash"
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "embedded.debug"
+when = "!plugin.wjsxgd.embedded.debug_running"
 
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "embedded.debug.halt"
+when = "plugin.wjsxgd.embedded.debug_running"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug.step-over"
+when = "plugin.wjsxgd.embedded.debug_stopped"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug.step-into"
+when = "plugin.wjsxgd.embedded.debug_stopped"
+
+[[contributes.menus]]
+menu = "mainToolbar"
+command = "embedded.debug.step-out"
+when = "plugin.wjsxgd.embedded.debug_stopped"
 
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "embedded.debug.reset"
+when = "plugin.wjsxgd.embedded.debug_active"
 
 [[contributes.menus]]
 menu = "mainToolbar"
 command = "embedded.debug.stop"
+when = "plugin.wjsxgd.embedded.debug_active"
 
 [[contributes.views]]
 id = "embedded.workbench"

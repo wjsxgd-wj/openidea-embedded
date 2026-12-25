@@ -41,6 +41,7 @@
   button.small { padding: 1px 6px; font-size: 11px; }
   button.icon { padding: 1px 7px; font-size: 14px; line-height: 1.35; }
   .dbg-btn { padding: 3px 7px; }
+  #topbar .dbg-btn[hidden] { display: none !important; }
   /* Keep the toolbar quiet until debugging is actually active; only Debug is always shown. */
   #topbar .dbg-btn:not(#btn-debug) { display: none; }
   body.debug-open #topbar .dbg-btn:not(#btn-debug) { display: inline-flex; }
@@ -229,9 +230,9 @@
   <button id="btn-flash" title="Program the target with the configured flash command"><svg class="ico"><use href="#i-flash"/></svg>Flash</button>
   <button id="btn-build-flash" title="Build, then program the target if the build succeeded"><svg class="ico"><use href="#i-buildflash"/></svg>Build + Flash</button>
   <span class="vsep group" aria-hidden="true"></span>
-  <button id="btn-debug" class="primary dbg-btn" title="Start a debug session (flash/attach + halt)"><svg class="ico"><use href="#i-debug"/></svg>Debug</button>
-  <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled><svg class="ico"><use href="#i-continue"/></svg>Continue</button>
-  <button id="btn-debug-halt" class="dbg-btn" title="Halt" disabled><svg class="ico"><use href="#i-halt"/></svg>Halt</button>
+  <button id="btn-debug" class="primary dbg-btn" title="Debug / Continue / Pause"><svg class="ico"><use id="btn-debug-icon" href="#i-debug"/></svg><span id="btn-debug-label">Debug</span></button>
+  <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled hidden><svg class="ico"><use href="#i-continue"/></svg>Continue</button>
+  <button id="btn-debug-halt" class="dbg-btn" title="Pause" disabled hidden><svg class="ico"><use href="#i-halt"/></svg>Pause</button>
   <button id="btn-debug-over" class="dbg-btn" title="Step Over" disabled><svg class="ico"><use href="#i-stepover"/></svg>Step Over</button>
   <button id="btn-debug-into" class="dbg-btn" title="Step Into" disabled><svg class="ico"><use href="#i-stepinto"/></svg>Step Into</button>
   <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled><svg class="ico"><use href="#i-stepout"/></svg>Step Out</button>
@@ -817,7 +818,14 @@
     const stopped = DEBUG_STOPPED.has(state);
     const active = DEBUG_ACTIVE.has(state);
     document.body.classList.toggle("debug-open", active);
-    $("btn-debug").disabled = state === "starting" || state === "running";
+    const primaryBusy = state === "starting";
+    $("btn-debug").disabled = primaryBusy;
+    const primaryLabel = state === "running" ? "Pause" : (stopped ? "Continue" : "Debug");
+    $("btn-debug-label").textContent = primaryLabel;
+    $("btn-debug-icon").setAttribute("href", state === "running" ? "#i-halt" : (stopped ? "#i-continue" : "#i-debug"));
+    $("btn-debug").title = state === "running"
+      ? "Pause / Halt target"
+      : (stopped ? "Continue full speed" : "Start a debug session");
     $("btn-debug-continue").disabled = !stopped;
     for (const id of ["btn-debug-over", "btn-debug-into", "btn-debug-out"]) $(id).disabled = !stopped;
     $("btn-debug-halt").disabled = state !== "running";
@@ -1770,6 +1778,16 @@
 
   // debugger buttons
   $("btn-debug").addEventListener("click", () => {
+    const state = debugState || "idle";
+    if (state === "running") {
+      $("btn-debug-halt").click();
+      return;
+    }
+    if (DEBUG_STOPPED.has(state)) {
+      send("debug.continue");
+      return;
+    }
+    if (state === "starting") return;
     activateTab("debug");
     send("debug.start");
   });

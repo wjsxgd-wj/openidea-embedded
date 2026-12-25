@@ -85,6 +85,10 @@ Check "Manifest + package files" {
         $ref = $m.Groups[1].Value
         if ($commandIds -notcontains $ref) { throw "menu/keymap references undeclared command '$ref'" }
     }
+    foreach ($m in [regex]::Matches($manifest, '(?m)^\s*icon\s*=\s*"(icons/[^"]+)"')) {
+        $iconPath = Join-Path $pluginDir $m.Groups[1].Value
+        if (-not (Test-Path $iconPath)) { throw "command icon missing: $($m.Groups[1].Value)" }
+    }
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
     }

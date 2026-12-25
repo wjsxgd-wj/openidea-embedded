@@ -619,6 +619,7 @@ impl SessionState {
             self.serial_session = None;
             self.chain_flash_after_build = false;
             self.debug_state = "exited".into();
+            self.update_debug_context();
             for job in self.jobs.values_mut() {
                 job.running = false;
             }
@@ -685,6 +686,7 @@ impl SessionState {
                         self.debug_startup_stop = false;
                     }
                     self.debug_state = state.clone();
+                    self.update_debug_context();
                     post(&json!({ "type": "debugState", "state": state, "sessionId": params.get("sessionId") }));
                     if state == "running" || state == "starting" {
                         self.arm_poll();
@@ -709,6 +711,7 @@ impl SessionState {
                     }
                     self.debug_startup_stop = false;
                     self.debug_state = "stopped".into();
+                    self.update_debug_context();
                     self.debug_stop = params.clone();
                     // Reveal the stop position in the editor, like a native debugger.
                     let fullname = params["fullname"].as_str().unwrap_or("").trim();
@@ -888,6 +891,7 @@ impl SessionState {
             Pending::CancelJob => post_error("job.cancel", message),
             Pending::DebugStart => {
                 self.debug_state = "idle".into();
+                self.update_debug_context();
                 self.debug_startup_stop = false;
                 host::log(LogLevel::Warn, &format!("openidea-embedded: debug.start failed: {message}"));
                 post(&json!({ "type": "debugState", "state": "idle" }));
@@ -1190,6 +1194,7 @@ impl SessionState {
     }
 
     fn wb_init(&mut self) {
+        self.update_debug_context();
         if self.config_loaded {
             self.send_wb_snapshot();
         }
@@ -1418,6 +1423,7 @@ impl SessionState {
             params["jlink_gdbserver"] = json!(config.jlink_gdbserver);
         }
         self.debug_state = "starting".into();
+        self.update_debug_context();
         self.debug_stop = Value::Null;
         self.debug_startup_stop = true;
         host::log(
@@ -1432,6 +1438,7 @@ impl SessionState {
         self.post_saved_breakpoints();
         if let Err(error) = self.agent_request("debug.start", params, Pending::DebugStart) {
             self.debug_state = "idle".into();
+            self.update_debug_context();
             post(&json!({ "type": "debugState", "state": "idle" }));
             post_error("debug.start", &error);
         }
@@ -1488,10 +1495,19 @@ impl SessionState {
             if let Err(error) = self.request_inspect() {
                 post_error("project.inspect", &error);
             }
-            post(&json!({ "type": "notice", "message": "正在加载工程配置，请稍候再点 Debug…" }));
+            post(&json!({ "type": "notice", "message": "Project configuration is still loading; try Debug again in a moment." }));
             return;
         }
-        self.start_debug();
+        match self.debug_state.as_str() {
+            "halted" | "stopped" => {
+                self.debug_command("debug.continue", json!({}), "debug.continue");
+            }
+            "running" => {
+                self.debug_command("debug.halt", json!({}), "debug.halt");
+            }
+            "starting" => {}
+            _ => self.start_debug(),
+        }
     }
 
     // ----- serial operations -----------------------------------------------------------
@@ -1590,6 +1606,14 @@ impl SessionState {
         ) {
             post_error("serial.send", &error);
         }
+    }
+
+    fn update_debug_context(&self) {
+        let running = matches!(self.debug_state.as_str(), "starting" | "running");
+        let stopped = matches!(self.debug_state.as_str(), "halted" | "stopped");
+        let _ = host::set_context("debug_running", running);
+        let _ = host::set_context("debug_stopped", stopped);
+        let _ = host::set_context("debug_active", running || stopped);
     }
 
     fn debug_session_active(&self) -> bool {
@@ -2291,6 +2315,18 @@ impl Plugin for EmbeddedPlugin {
             }
             "embedded.debug.halt" => {
                 self.command_action(ctx, |session| session.debug_command("debug.halt", json!({}), "debug.halt"));
+                Ok(None)
+            }
+            "embedded.debug.step-over" => {
+                self.command_action(ctx, |session| session.debug_command("debug.step_over", json!({}), "debug.step_over"));
+                Ok(None)
+            }
+            "embedded.debug.step-into" => {
+                self.command_action(ctx, |session| session.debug_command("debug.step_into", json!({}), "debug.step_into"));
+                Ok(None)
+            }
+            "embedded.debug.step-out" => {
+                self.command_action(ctx, |session| session.debug_command("debug.step_out", json!({}), "debug.step_out"));
                 Ok(None)
             }
             "embedded.debug.reset" => {

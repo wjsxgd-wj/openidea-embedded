@@ -257,3 +257,15 @@
 - 修复：`op_config_save` 把 `debug_breakpoints` 视为插件管理字段，保存 Config 时始终保留插件当前列表，忽略页面传来的旧字段；切换后端只更新其它配置，不再复活已删除断点。
 - 自动：新增 `config_save_never_overwrites_plugin_managed_breakpoints` 单测（preset/backend 更新生效、breakpoints 保持当前值）。
 - 手动复测：J-Link 加断点 → 删除 → Config 切换 probe-rs → Debug；probe-rs 不应再出现已删除断点；再切回 J-Link 同样一致。需要更新插件与 Agent 后验证。
+
+
+## 主工具栏调试按钮状态机与 Step 按钮（U29）
+
+- 需求：进入调试后主按钮复用为 Continue（全速），运行中复用为 Pause/Halt；进入调试后显示 Step Over/Into/Out，而不是同时摆三个固定按钮。
+- 实现：
+  - 插件上下文键 `debug_running` / `debug_stopped` / `debug_active` 随 debug.state/debug.stopped/exited/failure 更新，并在 wb_init 初始化；
+  - 主工具栏 `embedded.debug` 在非运行时显示（未调试=Debug，暂停=Continue），`embedded.debug.halt` 仅在运行时显示（Pause），Step Over/Into/Out 仅在暂停时显示，Reset/Stop 仅在调试激活时显示；
+  - 页内工具条 `Debug` 按钮同步复用：idle→Debug、stopped→Continue、running→Pause，原 Continue/Halt 按钮隐藏，Step 按钮保留；
+  - `embedded.debug` 命令逻辑自适应：stopped/halted→debug.continue，running→debug.halt，其余→start_debug。
+- 验收：更新插件后手动检查主工具栏与页内按钮：未调试只有 Debug；开始调试后出现 Pause/Step/Reset/Stop；停下后 Debug 变 Continue 并显示 Step；点击 Continue 后回到 Pause；Step 仅在暂停可用；Stop 后恢复只有 Debug。
+- 自动：`check_workbench.py`、manifest 命令/图标检查、插件单测。
