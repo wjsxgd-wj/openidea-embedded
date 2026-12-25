@@ -269,3 +269,15 @@
   - `embedded.debug` 命令逻辑自适应：stopped/halted→debug.continue，running→debug.halt，其余→start_debug。
 - 验收：更新插件后手动检查主工具栏与页内按钮：未调试只有 Debug；开始调试后出现 Pause/Step/Reset/Stop；停下后 Debug 变 Continue 并显示 Step；点击 Continue 后回到 Pause；Step 仅在暂停可用；Stop 后恢复只有 Debug。
 - 自动：`check_workbench.py`、manifest 命令/图标检查、插件单测。
+
+
+## 主工具栏 Step Over 导致退出调试（U30）
+
+- 现象：页内 Step Over 正常；IDE 主工具栏上的 Step Over 可能让调试退出。
+- 原因：主工具栏按钮显隐依赖插件上下文；如果上下文更新/主工具栏刷新有延迟，运行中仍可能点到 Step，向 GDB 发送 `-exec-next`（运行中非法），叠加 probe-rs 会话错误后表现为退出；页内按钮运行中为 disabled，不会发出命令。
+- 修复（两层守卫）：
+  - 插件 `debug_command`：`debug.step_over/into/out` 仅在 `halted/stopped` 时发送，否则忽略并提示 “Target is running. Pause first...”；
+  - `debug.continue` 在已 `running` 时忽略；
+  - Agent `simple()`：目标已 running 时拒绝任何 `-exec-continue/-exec-next/-exec-step/-exec-finish`，返回明确错误，不写 GDB MI。
+- 自动：新增 `debug_step_is_ignored_while_target_runs` 单测；Agent 单测/verify 全过。
+- 手动：主工具栏运行中点 Step Over 应只弹提示、不退出调试；暂停后 Step Over/Into/Out 正常；J-Link 原正确行为回归。

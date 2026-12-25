@@ -1445,6 +1445,21 @@ impl SessionState {
     }
 
     fn debug_command(&mut self, method: &str, params: Value, label: &str) {
+        let needs_paused = matches!(method, "debug.step_over" | "debug.step_into" | "debug.step_out");
+        if needs_paused && !matches!(self.debug_state.as_str(), "halted" | "stopped") {
+            host::log(
+                LogLevel::Info,
+                &format!("openidea-embedded: ignored {method} while debug_state={}", self.debug_state),
+            );
+            post(&json!({
+                "type": "notice",
+                "message": "Target is running. Pause first, then use Step Over / Into / Out.",
+            }));
+            return;
+        }
+        if matches!(method, "debug.continue") && self.debug_state == "running" {
+            return;
+        }
         if let Err(error) = self.agent_request(method, params, Pending::DebugCommand) {
             post_error(label, &error);
         }
@@ -2549,6 +2564,17 @@ mod tests {
         assert_eq!(config.preset, "new");
         assert_eq!(config.debug_backend, "probe-rs");
         assert_eq!(config.debug_breakpoints, saved, "stale UI config must not resurrect deleted breakpoints");
+    }
+
+    #[test]
+    fn debug_step_is_ignored_while_target_runs() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig::default());
+        session.debug_state = "running".into();
+        session.debug_command("debug.step_over", json!({}), "debug.step_over");
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("Pause first")));
+        assert!(!messages.iter().any(|m| m["type"] == "error" && m["message"].as_str().unwrap_or("").contains("Agent")));
     }
 
     #[test]

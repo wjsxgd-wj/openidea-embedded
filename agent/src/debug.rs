@@ -370,7 +370,13 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
-        if command.starts_with("-exec-") && !command.starts_with("-exec-interrupt") {
+        let exec = command.starts_with("-exec-") && !command.starts_with("-exec-interrupt");
+        if exec && session.running.load(Ordering::SeqCst) {
+            // A main-toolbar button can race the UI state. Never send step/continue
+            // to GDB while the target is already running; reject cleanly instead.
+            return Err((-32000, "Target is already running; pause before stepping or continuing.".into()));
+        }
+        if exec {
             session.running.store(true, Ordering::SeqCst);
             session.skip_queries.store(false, Ordering::SeqCst);
         }
