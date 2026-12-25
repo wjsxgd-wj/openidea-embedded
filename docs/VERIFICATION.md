@@ -243,8 +243,8 @@
 
 ## 运行中添加断点误停在 PM/idle（U27）
 
-- 现象：在 `main.c:89` 下断点，暂停位置却显示 `pm.c:276 _pm_device_check_idle`；只在 probe-rs 使用中观察到。
+- 现象：在 `main.c:89` 下断点，暂停位置却显示 `pm.c:276 _pm_device_check_idle`；仅在 probe-rs 使用中观察到，**J-Link 经用户确认行为正确，作为已知正常基线，不修改 J-Link 后端逻辑**。
 - 诊断包证据：`main.c:89` 断点位置正确；运行中 `debug.break_sync` 触发 `MI> -exec-interrupt` → `*stopped SIGINT _pm_device_check_idle` → `delete breakpoints` → `-break-insert applications/system/main.c:89` → 查询，但之后**没有 `-exec-continue`**，目标停在内部中断处。
 - 根因：运行中添加断点需要先中断 GDB 才能执行 break-insert，原逻辑插入后忘记恢复运行；恰好中断时 CPU 在 idle 的 PM 函数里。
-- 修复：待处理断点操作带 `resume_after`；内部中断停稳后应用同步、发 `-break-list`、自动 `-exec-continue`，不向 UI 上报中间 stop；真正命中 main.c:89 断点才停下。该逻辑与后端无关，J-Link/probe-rs 共用。
-- 验证：待用户更新 Agent 后复测：运行中加/删 main.c:89 断点，UI 保持 running，随后停在 main.c:89；暂停状态下加/删断点仍保持暂停。
+- 修复：待处理断点操作带 `resume_after`；内部中断停稳后应用同步、发 `-break-list`、自动 `-exec-continue`，不向 UI 上报中间 stop；真正命中 main.c:89 断点才停下。改动只在公共断点同步路径，不涉及 J-Link 后端的启动/复位/Halt/Main/Server 参数。
+- 验证：用户更新 Agent 后分别复测 probe-rs（修复目标）与 J-Link（回归基线）：运行中加/删 main.c:89 断点，UI 保持 running，随后停在 main.c:89；暂停状态下加/删断点仍保持暂停；J-Link 原有正确行为不得回归。
