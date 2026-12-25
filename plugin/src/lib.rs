@@ -1252,7 +1252,13 @@ impl SessionState {
             post_error("config.save", "Invalid configuration");
             return;
         };
-        let config = sanitize(parsed);
+        let mut config = sanitize(parsed);
+        // Breakpoints are plugin-managed (persisted by Debug actions). The page's
+        // cfg snapshot may predate the latest breakpoint add/remove, so never let
+        // a Config save (e.g. switching debug backend) overwrite this list.
+        if let Some(existing) = &self.config {
+            config.debug_breakpoints = existing.debug_breakpoints.clone();
+        }
         let preset_changed = self.config.as_ref().map(|c| c.preset != config.preset).unwrap_or(true);
         let pattern_changed = self
             .config
@@ -2483,6 +2489,30 @@ mod tests {
 
     fn session_with_config(config: ProjectConfig) -> SessionState {
         SessionState { project_root: "/project".into(), config: Some(config), config_loaded: true, ..Default::default() }
+    }
+
+    #[test]
+    fn config_save_never_overwrites_plugin_managed_breakpoints() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let saved = vec!["applications/system/main.c:89".to_string()];
+        let mut session = session_with_config(ProjectConfig {
+            preset: "old".into(),
+            debug_breakpoints: saved.clone(),
+            ..Default::default()
+        });
+        let payload = json!({
+            "op": "config.save",
+            "config": {
+                "preset": "new",
+                "debug_backend": "probe-rs",
+                "debug_breakpoints": [],
+            }
+        });
+        session.handle_workbench(&payload.to_string(), &host.invocation());
+        let config = session.config.expect("config");
+        assert_eq!(config.preset, "new");
+        assert_eq!(config.debug_backend, "probe-rs");
+        assert_eq!(config.debug_breakpoints, saved, "stale UI config must not resurrect deleted breakpoints");
     }
 
     #[test]

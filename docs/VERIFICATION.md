@@ -248,3 +248,12 @@
 - 根因：运行中添加断点需要先中断 GDB 才能执行 break-insert，原逻辑插入后忘记恢复运行；恰好中断时 CPU 在 idle 的 PM 函数里。
 - 修复：待处理断点操作带 `resume_after`；内部中断停稳后应用同步、发 `-break-list`、自动 `-exec-continue`，不向 UI 上报中间 stop；真正命中 main.c:89 断点才停下。改动只在公共断点同步路径，不涉及 J-Link 后端的启动/复位/Halt/Main/Server 参数。
 - 验证：用户更新 Agent 后分别复测 probe-rs（修复目标）与 J-Link（回归基线）：运行中加/删 main.c:89 断点，UI 保持 running，随后停在 main.c:89；暂停状态下加/删断点仍保持暂停；J-Link 原有正确行为不得回归。
+
+
+## 删除断点后切换后端又出现（U28）
+
+- 现象：J-Link 下添加断点后删除，切到 probe-rs 后已删除断点仍存在。
+- 根因：断点增删更新了插件侧 `config.debug_breakpoints`，但没有把最新 config 推回页面；页面 `cfg` 仍保存旧断点列表。切换后端触发 `config.save` 时，旧列表覆盖回插件配置，probe-rs 启动时又按旧列表下发了断点。
+- 修复：`op_config_save` 把 `debug_breakpoints` 视为插件管理字段，保存 Config 时始终保留插件当前列表，忽略页面传来的旧字段；切换后端只更新其它配置，不再复活已删除断点。
+- 自动：新增 `config_save_never_overwrites_plugin_managed_breakpoints` 单测（preset/backend 更新生效、breakpoints 保持当前值）。
+- 手动复测：J-Link 加断点 → 删除 → Config 切换 probe-rs → Debug；probe-rs 不应再出现已删除断点；再切回 J-Link 同样一致。需要更新插件与 Agent 后验证。
