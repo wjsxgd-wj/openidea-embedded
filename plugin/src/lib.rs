@@ -8,7 +8,7 @@ use openidea_plugin::{
     StyledDecoration, views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::Instant;
 
 /// Must match the `process:<program>` capability in plugin.toml. The user pins
@@ -733,6 +733,7 @@ impl SessionState {
                 "debug.breakpoints" => {
                     self.debug_breakpoints = params["breakpoints"].clone();
                     post(&json!({ "type": "debugBreakpoints", "breakpoints": params["breakpoints"] }));
+                    self.refresh_breakpoint_decorations();
                 }
                 "debug.console" => {
                     let text = params["text"].as_str().unwrap_or("");
@@ -743,6 +744,13 @@ impl SessionState {
                     let msg = params["msg"].as_str().unwrap_or("Debugger error");
                     host::log(LogLevel::Warn, &format!("openidea-embedded: debug.error {msg}"));
                     post(&json!({ "type": "debugError", "msg": msg }));
+                    let lower = msg.to_ascii_lowercase();
+                    if lower.contains("bulk write timed out") || lower.contains("usb transport") {
+                        post(&json!({
+                            "type": "notice",
+                            "message": "probe-rs USB transport timed out. Check the USB cable/port (avoid hubs), try a lower SWD speed (e.g. 1000-4000 kHz), keep target power stable, and avoid halting the MCU in deep sleep/low-power mode.",
+                        }));
+                    }
                 }
                 _ => {}
             }
@@ -1628,9 +1636,60 @@ impl SessionState {
     /// an end-of-line marker managed separately from the native DAP breakpoint dot.
     fn refresh_breakpoint_decorations(&mut self) {
         let mut desired: BTreeMap<String, Vec<StyledDecoration>> = BTreeMap::new();
-        let locations = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
+        let mut seen: BTreeSet<(String, u32)> = BTreeSet::new();
         let root = self.project_root.replace('\\', "/");
         let root = root.trim_end_matches('/');
+        let mut add_marker = |absolute: String, line: u32, column: u32, hover: String| {
+            if line == 0 || !seen.insert((absolute.clone(), line)) {
+                return;
+            }
+            let at = Position::new(line - 1, column);
+            desired.entry(absolute).or_default().push(StyledDecoration {
+                range: Range::new(at, at),
+                style: "muted".into(),
+                hover: Some(hover),
+                after: Some("  ● BP".into()),
+                markdown_hover: None,
+                colors: Some(DecorationColors { foreground: Some("#e51400".into()), background: None }),
+            });
+        };
+        // Resolved GDB breakpoints (including function-name input like `emb_wait`)
+        // carry fullname/line; mark those positions too.
+        if let Some(list) = self.debug_breakpoints.as_array() {
+            for bp in list {
+                if bp["pending"].as_bool() == Some(true) {
+                    continue;
+                }
+                let (Some(source), Some(line)) = (
+                    bp["fullname"].as_str().or_else(|| bp["file"].as_str()).filter(|v| !v.is_empty()),
+                    bp["line"].as_u64(),
+                ) else {
+                    continue;
+                };
+                if line == 0 || line > u32::MAX as u64 {
+                    continue;
+                }
+                let file_norm = source.replace('\\', "/");
+                let absolute = if file_norm.starts_with('/') || file_norm.as_bytes().get(1) == Some(&b':') {
+                    file_norm.clone()
+                } else {
+                    format!("{root}/{}", file_norm.trim_start_matches('/'))
+                };
+                let relative = file_norm.strip_prefix(&format!("{root}/")).unwrap_or(file_norm.as_str()).to_string();
+                let column = host::project_of(&absolute)
+                    .and_then(|project| project.read_file(&relative).ok())
+                    .and_then(|text| text.lines().nth((line - 1) as usize).map(|l| l.chars().count() as u32))
+                    .unwrap_or(0);
+                let func = bp["func"].as_str().unwrap_or("");
+                add_marker(
+                    absolute,
+                    line as u32,
+                    column,
+                    format!("OpenIDEA Embedded breakpoint{} (plugin debugger)", if func.is_empty() { String::new() } else { format!(": {func}") }),
+                );
+            }
+        }
+        let locations = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
         for location in locations {
             let Some((file, line_text)) = location.rsplit_once(':') else { continue };
             let Ok(line) = line_text.parse::<u32>() else { continue };
@@ -1652,15 +1711,12 @@ impl SessionState {
                 .and_then(|project| project.read_file(&relative).ok())
                 .and_then(|text| text.lines().nth((line - 1) as usize).map(|l| l.chars().count() as u32))
                 .unwrap_or(0);
-            let at = Position::new(line - 1, column);
-            desired.entry(absolute).or_default().push(StyledDecoration {
-                range: Range::new(at, at),
-                style: "muted".into(),
-                hover: Some("OpenIDEA Embedded breakpoint (plugin debugger)".into()),
-                after: Some("  ● BP".into()),
-                markdown_hover: None,
-                colors: Some(DecorationColors { foreground: Some("#e51400".into()), background: None }),
-            });
+            add_marker(
+                absolute,
+                line,
+                column,
+                "OpenIDEA Embedded breakpoint (plugin debugger)".into(),
+            );
         }
         let previous = std::mem::take(&mut self.decorated_breakpoint_files);
         for path in &previous {

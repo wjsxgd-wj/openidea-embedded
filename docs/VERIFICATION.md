@@ -221,3 +221,12 @@
 - 现象：`contributes.commands[5]: invalid command id "embedded.debug.toggleBreakpoint"`，清单含大写 `B`，插件无法加载。
 - 修复：命令 id 改为 `embedded.debug.toggle-breakpoint`，菜单/快捷键/代码/文档同步更新。
 - 门禁：`scripts/verify.ps1` 的 Manifest 检查新增命令 id 正则校验（`^[a-z0-9][a-z0-9._-]{0,63}$`）以及菜单/快捷键引用必须指向已声明命令，避免再次出现同类问题。
+
+
+## 断点列表/行尾标记与 probe-rs USB 超时（U21–U23）
+
+| ID | 问题 | 处理 | 验证 |
+|---|---|---|---|
+| U21 | 断点列表未显示文件名+行号 | 列表渲染优先用 `fullname:line`；pending 项显示 `#? location (pending)`；GDB 返回后显示 `#编号 func fullname:line` | 手动：输入 `emb_wait` 后 Debug 列表显示解析出的文件行号 |
+| U22 | 函数名输入的断点在对应代码行没有 `● BP` 标记 | GDB 断点列表通知到达时刷新 decorations；解析出的函数断点按 `fullname/line` 在行尾加红色 `● BP`，与 file:line 项去重；Agent break-list 输出补充 `fullname` | 手动：输入 `emb_wait` 启动调试后 system_sm.c 对应行应出现 `● BP` |
+| U23 | probe-rs 暂停在 `_pm_change_sleep_mode` 后报 `bulk write timed out` / USB transport / 清理硬件断点失败 | 属 probe-rs↔探针 USB 通信超时，不是断点逻辑；插件在 debug.error 中识别该错误并提示：检查 USB 线/端口（避开 hub）、降低 SWD 速度（1000–4000 kHz）、保持目标供电、避免在深度睡眠/低功耗切换时暂停。Agent 已记录 Server stderr 并结束会话 | 硬件复测：降速/换端口/避开睡眠切换点后长会话稳定；CPU `emb_wait` 转换警告是 GDB CP1252 字体编码提示，不影响断点 |

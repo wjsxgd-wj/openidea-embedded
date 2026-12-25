@@ -864,6 +864,7 @@ fn map_breakpoints(fields: &Value) -> Vec<Value> {
                 "enabled": bkpt["enabled"].as_str().unwrap_or("n") == "y",
                 "func": bkpt["func"].as_str().unwrap_or(""),
                 "file": bkpt["file"].as_str().unwrap_or(""),
+                "fullname": bkpt["fullname"].as_str().or_else(|| bkpt["file"].as_str()).unwrap_or(""),
                 "line": bkpt["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
                 "addr": bkpt["addr"].as_str().unwrap_or(""),
                 "location": match (bkpt["file"].as_str(), bkpt["line"].as_str()) {

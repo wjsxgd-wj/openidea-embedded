@@ -834,9 +834,12 @@
       row.className = "dbg-row";
       const text = document.createElement("span");
       text.className = "grow";
-      const where = bp.file ? `${bp.file}${bp.line != null ? ":" + bp.line : ""}` : (bp.location || bp.addr || "");
-      const num = bp.number != null && bp.number !== "" ? `#${bp.number}` : "#?";
-      text.textContent = `${num} ${bp.func || "?"}  ${where}${bp.pending ? "  (pending)" : ""}`;
+      const source = bp.fullname || bp.file;
+      const where = source ? `${source}${bp.line != null ? ":" + bp.line : ""}` : (bp.location || bp.addr || "");
+      const label = bp.pending
+        ? `#? ${where || bp.func || "?"}  (pending)`
+        : `#${bp.number != null && bp.number !== "" ? bp.number : "?"} ${bp.func || "?"}  ${where}`;
+      text.textContent = label;
       text.title = text.textContent;
       const del = document.createElement("button");
       del.className = "small";
