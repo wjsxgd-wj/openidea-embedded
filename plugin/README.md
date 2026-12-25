@@ -37,5 +37,6 @@ If the Agent is denied or missing, the workbench shows a banner with **Permissio
 - Focused on Cortex-M, CMake + arm-none-eabi-gcc, J-Link and probe-rs.
 - Generated projects contain generic startup/linker code, not board-specific peripheral initialization.
 - Serial is 8N1 without flow control; the device must keep up with the configured TX pacing.
+- Breakpoints are managed in the Debug tab and saved per project. OpenIDEA editor-gutter breakpoints belong to the IDE's native DAP debugger and are not read or synced by this plugin debugger.
 - Keep the Embedded tool window docked; OpenIDEA 0.1.62 floating web views can lose messages.
 - Full documentation: repository [README.md](https://github.com/wjsxgd-wj/openidea-embedded).

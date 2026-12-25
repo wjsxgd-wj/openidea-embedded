@@ -32,6 +32,12 @@ fn query_lines() -> [String; 4] {
     ]
 }
 
+#[derive(Default)]
+struct PendingBpOps {
+    inserts: Vec<String>,
+    deletes: Vec<u64>,
+}
+
 struct ActiveDebug {
     #[allow(dead_code)]
     id: u64,
@@ -46,6 +52,9 @@ struct ActiveDebug {
     /// queued command sequence. Skip their queries/events so GDB does not get
     /// "Selected thread is running" errors when the queued continue resumes.
     skip_queries: Arc<AtomicBool>,
+    /// Breakpoint writes requested while the target is running. GDB rejects
+    /// break-insert/delete in that state, so queue them and flush after interrupt.
+    pending_bp_ops: Arc<std::sync::Mutex<PendingBpOps>>,
     #[allow(dead_code)]
     reader: JoinHandle<()>,
 }
@@ -232,12 +241,14 @@ impl DebugManager {
         let session_id = self.next_id;
         let running = Arc::new(AtomicBool::new(continue_after || run_to_main));
         let skip_queries = Arc::new(AtomicBool::new(continue_after || run_to_main));
+        let pending_bp_ops = Arc::new(std::sync::Mutex::new(PendingBpOps::default()));
         let out_reader = out.clone();
         let gdb_in_reader = gdb_in.clone();
         let running_reader = running.clone();
         let skip_reader = skip_queries.clone();
+        let pending_reader = pending_bp_ops.clone();
         let reader = tokio::spawn(async move {
-            read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader, skip_reader).await;
+            read_gdb_output(stdout, out_reader, gdb_in_reader, running_reader, skip_reader, pending_reader).await;
         });
 
         // If JLinkGDBServerCL / probe-rs gdb exits unexpectedly (probe conflict,
@@ -300,6 +311,14 @@ impl DebugManager {
             commands.push(reset_halt_command(&backend));
             commands.push("-interpreter-exec console \"monitor halt\"".into());
         }
+        if let Some(list) = params.get("breakpoints").and_then(Value::as_array) {
+            for location in list {
+                if let Some(location) = location.as_str().map(str::trim).filter(|v| !v.is_empty()) {
+                    let escaped = location.replace('\\', "\\\\").replace('"', "\\\"");
+                    commands.push(format!("-break-insert \"{escaped}\""));
+                }
+            }
+        }
         if continue_after {
             commands.push("-exec-continue".into());
         } else if run_to_main {
@@ -332,6 +351,7 @@ impl DebugManager {
             gdb_in,
             running,
             skip_queries,
+            pending_bp_ops,
             reader,
         });
         Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
@@ -461,6 +481,18 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        if session.running.load(Ordering::SeqCst) {
+            session
+                .pending_bp_ops
+                .lock()
+                .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
+                .inserts
+                .push(escaped);
+            // GDB refuses break-insert while the target runs; interrupt, then
+            // the reader flushes queued breakpoints before querying on the stop.
+            write_mi(&session.gdb_in, "-exec-interrupt").await;
+            return Ok(json!({ "requested": true, "queued": true }));
+        }
         write_mi(&session.gdb_in, &format!("-break-insert \"{escaped}\"")).await;
         write_mi(&session.gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
         let _ = out;
@@ -472,6 +504,16 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        if session.running.load(Ordering::SeqCst) {
+            session
+                .pending_bp_ops
+                .lock()
+                .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
+                .deletes
+                .push(number);
+            write_mi(&session.gdb_in, "-exec-interrupt").await;
+            return Ok(json!({ "requested": true, "queued": true }));
+        }
         write_mi(&session.gdb_in, &format!("-break-delete {number}")).await;
         write_mi(&session.gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
         let _ = out;
@@ -609,6 +651,7 @@ async fn read_gdb_output(
     gdb_in: Arc<AsyncMutex<ChildStdin>>,
     running: Arc<AtomicBool>,
     skip_queries: Arc<AtomicBool>,
+    pending_bp_ops: Arc<std::sync::Mutex<PendingBpOps>>,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     let mut last_result: Option<MiRecord> = None;
@@ -645,6 +688,16 @@ async fn read_gdb_output(
                     let _ = out.send(notify_line("debug.state", json!({ "state": if exited { "exited" } else { "stopped" } })));
                     let _ = out.send(notify_line("debug.stopped", stop));
                     if !exited {
+                        let (inserts, deletes) = pending_bp_ops
+                            .lock()
+                            .map(|mut ops| (std::mem::take(&mut ops.inserts), std::mem::take(&mut ops.deletes)))
+                            .unwrap_or_default();
+                        for location in inserts {
+                            write_mi(&gdb_in, &format!("-break-insert \"{location}\"")).await;
+                        }
+                        for number in deletes {
+                            write_mi(&gdb_in, &format!("-break-delete {number}")).await;
+                        }
                         for query in query_lines() {
                             write_mi(&gdb_in, &query).await;
                         }
@@ -755,6 +808,10 @@ fn map_breakpoints(fields: &Value) -> Vec<Value> {
                 "file": bkpt["file"].as_str().unwrap_or(""),
                 "line": bkpt["line"].as_str().and_then(|v| v.parse::<u32>().ok()),
                 "addr": bkpt["addr"].as_str().unwrap_or(""),
+                "location": match (bkpt["file"].as_str(), bkpt["line"].as_str()) {
+                    (Some(file), Some(line)) => format!("{file}:{line}"),
+                    _ => bkpt["func"].as_str().unwrap_or("").to_string(),
+                },
             }))
         })
         .collect()

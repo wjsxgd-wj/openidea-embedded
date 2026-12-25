@@ -834,14 +834,18 @@
       row.className = "dbg-row";
       const text = document.createElement("span");
       text.className = "grow";
-      const where = bp.file ? `${bp.file}${bp.line != null ? ":" + bp.line : ""}` : (bp.addr || "");
-      text.textContent = `#${bp.number} ${bp.func || "?"}  ${where}`;
+      const where = bp.file ? `${bp.file}${bp.line != null ? ":" + bp.line : ""}` : (bp.location || bp.addr || "");
+      const num = bp.number != null && bp.number !== "" ? `#${bp.number}` : "#?";
+      text.textContent = `${num} ${bp.func || "?"}  ${where}${bp.pending ? "  (pending)" : ""}`;
       text.title = text.textContent;
       const del = document.createElement("button");
       del.className = "small";
-      del.textContent = "✕";
-      del.title = "删除断点";
-      del.addEventListener("click", () => send("debug.break_remove", { number: Number(bp.number) }));
+      del.textContent = "x";
+      del.title = "Remove breakpoint";
+      del.addEventListener("click", () => send("debug.break_remove", {
+        number: Number(bp.number) > 0 ? Number(bp.number) : null,
+        location: bp.location || "",
+      }));
       row.appendChild(text);
       row.appendChild(del);
       list.appendChild(row);

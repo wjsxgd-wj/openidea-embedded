@@ -188,3 +188,12 @@
 | U11 | 增加“打开全部权限”和“重新加载”按钮 | 本次新增 Config 中 `Permissions`（打开插件权限页，由用户授权所有 optional 能力）和 `Reload`（重新加载 Embedded 页面）；插件 API 不能代替用户自动授权 | `check_workbench.py`；手动点击按钮 |
 | U12 | 每次必须记录并先验证已提问题，避免重复 | 本次在 `verify.ps1` 增加文档/清单存在性检查；后续每次改动先对照本文件，再跑 verify | `pwsh -File scripts/verify.ps1` |
 | U13 | `update-local.ps1 -Build` 后 verify 报 Agent 哈希不一致 | 本次修复 update-local：重建并复制 Agent 时同步更新 `release-out/SHA256SUMS.txt` 的 Windows Agent 行 | `pwsh -File scripts/update-local.ps1 -Build` 后 `verify.ps1` 通过 |
+
+
+## 断点反馈（真实测试）
+
+| ID | 问题 | 修复 / 状态 | 验证 |
+|---|---|---|---|
+| U14 | 调试前/停止后添加的断点不可见且不起作用 | 本次修复：`debug_breakpoints` 按工程保存；`debug.start` 在首次 continue 前把断点下发给 GDB；UI 在启动期间显示 pending；删除同步保存 | 配置单测 `debug_breakpoints_are_trimmed_deduplicated_and_bounded`；手动：添加→停止→重启调试仍存在并命中 |
+| U15 | 调试运行中添加断点 GDB 拒绝（Cannot execute while target is running） | 本次修复：Agent 队列化 break-insert/delete，先 `-exec-interrupt`，stop 后先落盘断点再查询；目标停在断点/中断处 | Agent 代码检查 + 用户复测两后端 |
+| U16 | 编辑器行号点击的原生断点不生效/不可见 | 属 OpenIDEA 原生 DAP 断点存储，当前插件 API 无法读取；插件断点只能在 Debug 页添加/管理。已写入插件说明与限制 | 需用户确认采用插件 Debug 页断点方式；若要同步需 IDE 原生 API 支持 |

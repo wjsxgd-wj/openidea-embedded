@@ -1147,17 +1147,10 @@ impl SessionState {
                 if location.is_empty() {
                     post_error("debug.break_add", "Enter a location such as src/main.c:42 or main");
                 } else {
-                    self.debug_command("debug.break_insert", json!({ "location": location }), "debug.break_add");
+                    self.op_debug_add_breakpoint(location);
                 }
             }
-            "debug.break_remove" => {
-                let number = message.get("number").cloned().unwrap_or(Value::Null);
-                if number.is_null() {
-                    post_error("debug.break_remove", "Missing breakpoint number");
-                } else {
-                    self.debug_command("debug.break_delete", json!({ "number": number }), "debug.break_remove");
-                }
-            }
+            "debug.break_remove" => self.op_debug_remove_breakpoint(&message),
             other => post_error(other, &format!("Unsupported operation: {other}")),
         }
     }
@@ -1368,6 +1361,7 @@ impl SessionState {
             "reset_halt": config.debug_reset_halt,
             "run_to_main": config.debug_run_to_main,
             "continue": false,
+            "breakpoints": config.debug_breakpoints,
         });
         if config.debug_port != 0 {
             params["port"] = json!(config.debug_port);
@@ -1392,6 +1386,7 @@ impl SessionState {
         );
         post(&json!({ "type": "activateTab", "tab": "debug" }));
         post(&json!({ "type": "debugState", "state": "starting" }));
+        self.post_saved_breakpoints();
         if let Err(error) = self.agent_request("debug.start", params, Pending::DebugStart) {
             self.debug_state = "idle".into();
             post(&json!({ "type": "debugState", "state": "idle" }));
@@ -1423,15 +1418,10 @@ impl SessionState {
                 let location =
                     message.get("location").and_then(Value::as_str).unwrap_or("").trim().to_string();
                 if !location.is_empty() {
-                    self.debug_command("debug.break_insert", json!({ "location": location }), "debug.break_add");
+                    self.op_debug_add_breakpoint(location);
                 }
             }
-            "debug.break_remove" => {
-                let number = message.get("number").cloned().unwrap_or(Value::Null);
-                if !number.is_null() {
-                    self.debug_command("debug.break_delete", json!({ "number": number }), "debug.break_remove");
-                }
-            }
+            "debug.break_remove" => self.op_debug_remove_breakpoint(message),
             "probe.refresh" => {
                 if let Err(error) = self.request_probe() {
                     post_error("probe.refresh", &error);
@@ -1557,6 +1547,115 @@ impl SessionState {
         ) {
             post_error("serial.send", &error);
         }
+    }
+
+    fn debug_session_active(&self) -> bool {
+        matches!(self.debug_state.as_str(), "starting" | "running" | "halted" | "stopped")
+    }
+
+    fn pending_breakpoints_value(&self) -> Value {
+        let locations = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
+        Value::Array(
+            locations
+                .into_iter()
+                .map(|location| {
+                    let (file, line, func) = if let Some((f, l)) = location.rsplit_once(':') {
+                        if let Ok(n) = l.parse::<u32>() {
+                            (f.to_string(), Some(n), String::new())
+                        } else {
+                            (String::new(), None, location.clone())
+                        }
+                    } else {
+                        (String::new(), None, location.clone())
+                    };
+                    json!({
+                        "number": "",
+                        "func": func,
+                        "file": file,
+                        "line": line,
+                        "addr": location,
+                        "location": location,
+                        "pending": true,
+                    })
+                })
+                .collect(),
+        )
+    }
+
+    fn post_saved_breakpoints(&mut self) {
+        let list = self.pending_breakpoints_value();
+        self.debug_breakpoints = list.clone();
+        post(&json!({ "type": "debugBreakpoints", "breakpoints": list }));
+    }
+
+    fn op_debug_add_breakpoint(&mut self, location: String) {
+        let mut config = self.config.clone().unwrap_or_default();
+        if !config.debug_breakpoints.iter().any(|existing| existing == &location) {
+            config.debug_breakpoints.push(location.clone());
+            config.debug_breakpoints.truncate(64);
+            let config = sanitize(config);
+            self.config = Some(config);
+            self.save_config();
+        }
+        self.post_saved_breakpoints();
+        if self.debug_session_active() {
+            if let Err(error) = self.agent_request(
+                "debug.break_insert",
+                json!({ "location": location }),
+                Pending::DebugCommand,
+            ) {
+                post_error("debug.break_add", &error);
+            }
+        }
+    }
+
+    fn op_debug_remove_breakpoint(&mut self, message: &Value) {
+        let number = message.get("number").and_then(Value::as_u64).filter(|n| *n > 0);
+        let mut target_location = message.get("location").and_then(Value::as_str).unwrap_or("").to_string();
+        if target_location.is_empty() {
+            if let Some(n) = number {
+                if let Some(list) = self.debug_breakpoints.as_array() {
+                    if let Some(bp) = list.iter().find(|bp| bp["number"].as_str() == Some(n.to_string().as_str())) {
+                        target_location = bp["location"]
+                            .as_str()
+                            .filter(|s| !s.is_empty())
+                            .or_else(|| bp["func"].as_str().filter(|s| !s.is_empty()))
+                            .or_else(|| bp["addr"].as_str())
+                            .unwrap_or("")
+                            .to_string();
+                    }
+                }
+            }
+        }
+        let mut config = self.config.clone().unwrap_or_default();
+        let before = config.debug_breakpoints.len();
+        if let Some(pos) = config.debug_breakpoints.iter().position(|loc| {
+            loc == &target_location
+                || (!target_location.is_empty()
+                    && (loc.ends_with(&target_location) || target_location.ends_with(loc.as_str())))
+        }) {
+            config.debug_breakpoints.remove(pos);
+        } else if number.is_some() && target_location.is_empty() {
+            config.debug_breakpoints.clear();
+        }
+        if config.debug_breakpoints.len() != before {
+            let config = sanitize(config);
+            self.config = Some(config);
+            self.save_config();
+        }
+        if self.debug_session_active() {
+            if let Some(n) = number {
+                if let Err(error) = self.agent_request(
+                    "debug.break_delete",
+                    json!({ "number": n }),
+                    Pending::DebugCommand,
+                ) {
+                    post_error("debug.break_remove", &error);
+                }
+                return;
+            }
+        }
+        self.post_saved_breakpoints();
     }
 
     fn request_serial_read(&mut self) -> Result<(), String> {

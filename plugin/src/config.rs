@@ -68,6 +68,9 @@ pub struct ProjectConfig {
     pub debug_reset_halt: bool,
     /// After attaching/loading, set a temporary breakpoint at main and continue.
     pub debug_run_to_main: bool,
+    /// GDB breakpoint locations saved per project ("main", "src/main.c:75").
+    /// Applied before the first continue, so breakpoints added before debugging work.
+    pub debug_breakpoints: Vec<String>,
 }
 
 impl Default for ProjectConfig {
@@ -104,6 +107,7 @@ impl Default for ProjectConfig {
             debug_load: true,
             debug_reset_halt: true,
             debug_run_to_main: true,
+            debug_breakpoints: Vec::new(),
         }
     }
 }
@@ -203,6 +207,17 @@ config.serial_idle_ms = config.serial_idle_ms.min(5000);
     if config.gdb_path.is_empty() {
         config.gdb_path = "arm-none-eabi-gdb".into();
     }
+    config.debug_breakpoints = config
+        .debug_breakpoints
+        .into_iter()
+        .map(|s| s.trim().chars().take(200).collect::<String>())
+        .filter(|s| !s.is_empty())
+        .fold(Vec::new(), |mut acc, item| {
+            if !acc.contains(&item) && acc.len() < 64 {
+                acc.push(item);
+            }
+            acc
+        });
     config
 }
 
@@ -459,6 +474,21 @@ mod tests {
         assert_eq!(config.serial_line_ending, "\n");
         let config = sanitize(ProjectConfig { serial_baud: 99_000_000, ..Default::default() });
         assert_eq!(config.serial_baud, 4_000_000);
+    }
+
+    #[test]
+    fn debug_breakpoints_are_trimmed_deduplicated_and_bounded() {
+        let config = sanitize(ProjectConfig {
+            debug_breakpoints: vec![
+                " main ".into(),
+                "main".into(),
+                "".into(),
+                "src/main.c:75".into(),
+                "src/main.c:75".into(),
+            ],
+            ..Default::default()
+        });
+        assert_eq!(config.debug_breakpoints, vec!["main", "src/main.c:75"]);
     }
 
     #[test]

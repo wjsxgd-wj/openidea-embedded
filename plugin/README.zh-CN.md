@@ -37,5 +37,6 @@ Agent 未授权或缺失时，工作台会显示提示条，可打开权限设�
 - 当前聚焦 Cortex-M、CMake + arm-none-eabi-gcc、J-Link 与 probe-rs。
 - 生成的最小工程只含通用启动/链接代码，不包含板级外设初始化。
 - 串口为 8N1、无流控；设备侧需要能跟上配置的发送节流。
+- 断点在插件 Debug 页管理并按工程保存。OpenIDEA 编辑器行号处的原生断点属于 IDE 自带 DAP 调试器，本插件调试器不会读取或同步它们。
 - OpenIDEA 0.1.62 中悬浮工具窗口的插件 web 视图可能丢消息，请保持停靠。
 - 完整文档见仓库 [README.zh-CN.md](https://github.com/wjsxgd-wj/openidea-embedded)。
