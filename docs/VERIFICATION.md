@@ -294,3 +294,14 @@
 - Agent 第二层守卫：`halt()` 对已暂停目标返回 already_stopped；`reset()` / `to_main()` / `queries()` 在 running 时拒绝；`simple()` 已拦截运行中 exec 命令。
 - UI 层：页内 Reset 与 Call Stack Refresh 仅在暂停时启用；主工具栏 Reset 仅在 `debug_stopped` 显示；Stop 仍在 debug_active 显示。
 - 自动：新增 `paused_only_debug_commands_are_guarded_while_running` 单测；J-Link 原正确路径未改，作为回归基线。
+
+
+## 发布候选确认（2026-12-25）
+
+- 用户确认：**J-Link 与 probe-rs 两条调试链路均正常**（主流程、断点、主工具栏状态按钮与守卫、断点同步等）。
+- 已据此生成 0.1.0 发布候选：
+  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（273,381 字节，SHA-256 `8ec70c14705282a2443ea7cd94105d3367513d8c964f716b8afdbd7655ed1512`）
+  - Windows Agent：4,621,941 字节，SHA-256 `9bd213421faf08e3a45f8f5a1221d7fc22c4256780c3b80b8dfbbefcc6cc5dec`
+  - Linux Agent：2,816,096 字节，SHA-256 `0385f90c4c6281bff6c67f80e2af1ad066a7e9d89da70a7831f8e5704900fb87`
+  - `release-out/SHA256SUMS.txt` 已更新；插件包通过 `openidea-plugin check`。
+- 尚未由用户逐项确认的硬件项：串口发送间隔压测、新工程生成后的真实 Flash/Debug 全流程、Flash J-Link 目标连接（此前 VTref/目标 attach 失败）、长时间浸泡；发布说明中不得宣称这些项已验证。
