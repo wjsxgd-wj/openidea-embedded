@@ -205,3 +205,12 @@
 |---|---|---|---|
 | U17 | 编辑器右键/快捷键在光标处添加插件断点 | 新增命令 `embedded.debug.toggleBreakpoint`（编辑器右键菜单 + `Ctrl+Alt+F8` / macOS `Cmd+Alt+F8`）；新增 optional `editor.read` 权限读取光标行；使用项目相对路径 `file:line` 保存并切换 | `check_workbench.py` / manifest 校验；手动：编辑器右键或快捷键，Debug 列表出现该断点 |
 | U18 | 添加后有指示（红点或其它） | OpenIDEA 装饰 API 不能画行号栏 gutter 红点；使用 `set_styled_decorations` 在对应行行尾显示红色 `● BP`（hover 提示 Embedded breakpoint），文件关闭/断点删除时清除；原生行号红点仍属原生 DAP，不混用 | 手动：添加后查看行尾标记；删除断点后标记消失；再次打开文件仍显示 |
+
+
+## 断点增删同步（U19）
+
+- 单一数据源：`ProjectConfig.debug_breakpoints` 保存工程断点列表；编辑器右键/快捷键、Debug 页输入框、删除按钮全部读写同一列表。
+- 增/删后：插件立即刷新 Debug 页 pending 列表和行尾 `● BP` 标记，并在调试会话存在时发送 `debug.break_sync` 完整列表。
+- Agent：目标运行时先中断；停稳后 `delete breakpoints` 清空 GDB 断点并按列表重新 `break-insert`，再刷新 break-list；目标已停时立即重建。
+- 这样不再依赖“GDB 编号匹配”删除旧断点，增删后编辑器标记、Debug 列表、GDB 实际断点保持一致。
+- 仍需硬件复测：运行中增/删、暂停时增/删、停止后重开调试、Main 复位后命中。

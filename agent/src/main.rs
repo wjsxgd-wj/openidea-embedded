@@ -305,6 +305,7 @@ async fn handle_debug(
         "debug.refresh" | "debug.break_list" => debug.queries(out).await,
         "debug.break_insert" => debug.insert_breakpoint(&request.params, out).await,
         "debug.break_delete" => debug.delete_breakpoint(&request.params, out).await,
+        "debug.break_sync" => debug.sync_breakpoints(&request.params, out).await,
         _ => Err((-32601, format!("Method not found: {}", request.method))),
     }
 }

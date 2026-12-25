@@ -1609,59 +1609,17 @@ impl SessionState {
         }
         let mut config = self.config.clone().unwrap_or_default();
         let existing = config.debug_breakpoints.iter().position(|item| item == &location);
-        let mut remove_number = None;
-        if existing.is_some() {
-            if let Some(list) = self.debug_breakpoints.as_array() {
-                remove_number = list.iter().find_map(|bp| {
-                    let bp_location = bp["location"].as_str().unwrap_or("");
-                    let func = bp["func"].as_str().unwrap_or("");
-                    let matched = bp_location == location
-                        || (!func.is_empty() && func == location)
-                        || (!bp_location.is_empty()
-                            && (bp_location.ends_with(&location) || location.ends_with(bp_location)));
-                    if matched {
-                        bp["number"].as_str().and_then(|value| value.parse::<u64>().ok())
-                    } else {
-                        None
-                    }
-                });
-            }
-        }
         if let Some(pos) = existing {
             config.debug_breakpoints.remove(pos);
         } else {
-            config.debug_breakpoints.push(location.clone());
+            config.debug_breakpoints.push(location);
             config.debug_breakpoints.truncate(64);
         }
         let config = sanitize(config);
         self.config = Some(config);
         self.save_config();
-        let active = self.debug_session_active();
-        if existing.is_some() {
-            if active && remove_number.is_some() {
-                if let Err(error) = self.agent_request(
-                    "debug.break_delete",
-                    json!({ "number": remove_number }),
-                    Pending::DebugCommand,
-                ) {
-                    post_error("debug.break_remove", &error);
-                }
-            }
-            if !active || remove_number.is_none() {
-                self.post_saved_breakpoints();
-            }
-        } else {
-            self.post_saved_breakpoints();
-            if active {
-                if let Err(error) = self.agent_request(
-                    "debug.break_insert",
-                    json!({ "location": location }),
-                    Pending::DebugCommand,
-                ) {
-                    post_error("debug.break_add", &error);
-                }
-            }
-        }
+        self.post_saved_breakpoints();
+        self.sync_debug_breakpoints_to_agent();
         self.refresh_breakpoint_decorations();
     }
 
@@ -1718,42 +1676,51 @@ impl SessionState {
         self.decorated_breakpoint_files = desired.into_keys().collect();
     }
 
+    fn sync_debug_breakpoints_to_agent(&mut self) {
+        if !self.debug_session_active() {
+            return;
+        }
+        let breakpoints = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
+        if let Err(error) = self.agent_request(
+            "debug.break_sync",
+            json!({ "breakpoints": breakpoints }),
+            Pending::DebugCommand,
+        ) {
+            post_error("debug.breakpoints", &error);
+        }
+    }
+
     fn op_debug_add_breakpoint(&mut self, location: String) {
         let mut config = self.config.clone().unwrap_or_default();
         if !config.debug_breakpoints.iter().any(|existing| existing == &location) {
-            config.debug_breakpoints.push(location.clone());
+            config.debug_breakpoints.push(location);
             config.debug_breakpoints.truncate(64);
             let config = sanitize(config);
             self.config = Some(config);
             self.save_config();
         }
         self.post_saved_breakpoints();
-        if self.debug_session_active() {
-            if let Err(error) = self.agent_request(
-                "debug.break_insert",
-                json!({ "location": location }),
-                Pending::DebugCommand,
-            ) {
-                post_error("debug.break_add", &error);
-            }
-        }
+        self.sync_debug_breakpoints_to_agent();
         self.refresh_breakpoint_decorations();
     }
 
     fn op_debug_remove_breakpoint(&mut self, message: &Value) {
         let number = message.get("number").and_then(Value::as_u64).filter(|n| *n > 0);
-        let mut target_location = message.get("location").and_then(Value::as_str).unwrap_or("").to_string();
-        if target_location.is_empty() {
-            if let Some(n) = number {
-                if let Some(list) = self.debug_breakpoints.as_array() {
-                    if let Some(bp) = list.iter().find(|bp| bp["number"].as_str() == Some(n.to_string().as_str())) {
-                        target_location = bp["location"]
-                            .as_str()
-                            .filter(|s| !s.is_empty())
-                            .or_else(|| bp["func"].as_str().filter(|s| !s.is_empty()))
-                            .or_else(|| bp["addr"].as_str())
-                            .unwrap_or("")
-                            .to_string();
+        let explicit_location = message.get("location").and_then(Value::as_str).unwrap_or("");
+        let mut candidates: Vec<String> = Vec::new();
+        if !explicit_location.is_empty() {
+            candidates.push(explicit_location.to_string());
+        }
+        if let Some(n) = number {
+            if let Some(list) = self.debug_breakpoints.as_array() {
+                if let Some(bp) = list.iter().find(|bp| bp["number"].as_str() == Some(n.to_string().as_str())) {
+                    for key in ["location", "func", "addr"] {
+                        if let Some(value) = bp[key].as_str().filter(|v| !v.is_empty()) {
+                            candidates.push(value.to_string());
+                        }
+                    }
+                    if let (Some(file), Some(line)) = (bp["file"].as_str(), bp["line"].as_u64()) {
+                        candidates.push(format!("{file}:{line}"));
                     }
                 }
             }
@@ -1761,14 +1728,15 @@ impl SessionState {
         let mut config = self.config.clone().unwrap_or_default();
         let before = config.debug_breakpoints.len();
         if let Some(pos) = config.debug_breakpoints.iter().position(|loc| {
-            loc == &target_location
-                || (!target_location.is_empty()
-                    && (loc.ends_with(&target_location) || target_location.ends_with(loc.as_str())))
+            candidates.iter().any(|candidate| {
+                loc == candidate
+                    || loc.ends_with(candidate)
+                    || candidate.ends_with(loc.as_str())
+            })
         }) {
             config.debug_breakpoints.remove(pos);
         } else if let Some(n) = number {
-            // Last-resort fallback when GDB resolved a breakpoint without a
-            // usable location: remove the matching ordinal, never every breakpoint.
+            // Last-resort fallback: remove the matching ordinal, never all breakpoints.
             let index = n.saturating_sub(1) as usize;
             if index < config.debug_breakpoints.len() {
                 config.debug_breakpoints.remove(index);
@@ -1779,20 +1747,8 @@ impl SessionState {
             self.config = Some(config);
             self.save_config();
         }
-        if self.debug_session_active() {
-            if let Some(n) = number {
-                if let Err(error) = self.agent_request(
-                    "debug.break_delete",
-                    json!({ "number": n }),
-                    Pending::DebugCommand,
-                ) {
-                    post_error("debug.break_remove", &error);
-                }
-                self.refresh_breakpoint_decorations();
-                return;
-            }
-        }
         self.post_saved_breakpoints();
+        self.sync_debug_breakpoints_to_agent();
         self.refresh_breakpoint_decorations();
     }
 

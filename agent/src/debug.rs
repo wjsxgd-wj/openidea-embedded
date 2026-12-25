@@ -36,6 +36,8 @@ fn query_lines() -> [String; 4] {
 struct PendingBpOps {
     inserts: Vec<String>,
     deletes: Vec<u64>,
+    /// Replace all GDB breakpoints with this list after the next stop.
+    sync: Option<Vec<String>>,
 }
 
 struct ActiveDebug {
@@ -293,6 +295,7 @@ impl DebugManager {
         // can be left queued while the target runs (SEGGER's stop-mode behaviour).
         let mut commands: Vec<String> = vec![
             "-gdb-set mi-async on".into(),
+            "-gdb-set confirm off".into(),
             format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}"),
         ];
         if backend == "jlink" && reset_halt {
@@ -520,6 +523,38 @@ impl DebugManager {
         Ok(json!({ "requested": true }))
     }
 
+    /// Replace all GDB breakpoints with the plugin's saved list. Used after
+    /// every add/remove so the Debug list, editor marker and GDB stay identical.
+    pub async fn sync_breakpoints(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
+        let locations: Vec<String> = params
+            .get("breakpoints")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(session) = self.session.as_ref() else {
+            return Err((-32001, "No debug session is running".into()));
+        };
+        if session.running.load(Ordering::SeqCst) {
+            session
+                .pending_bp_ops
+                .lock()
+                .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
+                .sync = Some(locations);
+            write_mi(&session.gdb_in, "-exec-interrupt").await;
+            return Ok(json!({ "requested": true, "queued": true }));
+        }
+        apply_breakpoint_sync(&session.gdb_in, &locations).await;
+        for query in query_lines() {
+            write_mi(&session.gdb_in, &query).await;
+        }
+        Ok(json!({ "requested": true, "synced": locations.len() }))
+    }
+
     pub async fn stop(&mut self, out: &Out) -> Result<Value, (i32, String)> {
         self.stop_internal(out, true).await;
         Ok(json!({ "stopped": true }))
@@ -540,6 +575,38 @@ impl DebugManager {
             if notify {
                 let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));
             }
+        }
+    }
+}
+
+async fn apply_breakpoint_sync(gdb_in: &Arc<AsyncMutex<ChildStdin>>, locations: &[String]) {
+    // confirm off is set at startup, so deleting all breakpoints cannot prompt.
+    write_mi(gdb_in, "-interpreter-exec console \"delete breakpoints\"").await;
+    for location in locations {
+        let escaped = location.replace('\\', "\\\\").replace('"', "\\\"");
+        write_mi(gdb_in, &format!("-break-insert \"{escaped}\"")).await;
+    }
+}
+
+async fn apply_pending_bp_ops(gdb_in: &Arc<AsyncMutex<ChildStdin>>, pending: &Arc<std::sync::Mutex<PendingBpOps>>) {
+    let ops = pending
+        .lock()
+        .map(|mut ops| {
+            (
+                std::mem::take(&mut ops.inserts),
+                std::mem::take(&mut ops.deletes),
+                ops.sync.take(),
+            )
+        })
+        .unwrap_or_default();
+    if let Some(locations) = ops.2 {
+        apply_breakpoint_sync(gdb_in, &locations).await;
+    } else {
+        for location in ops.0 {
+            write_mi(gdb_in, &format!("-break-insert \"{location}\"")).await;
+        }
+        for number in ops.1 {
+            write_mi(gdb_in, &format!("-break-delete {number}")).await;
         }
     }
 }
@@ -688,16 +755,7 @@ async fn read_gdb_output(
                     let _ = out.send(notify_line("debug.state", json!({ "state": if exited { "exited" } else { "stopped" } })));
                     let _ = out.send(notify_line("debug.stopped", stop));
                     if !exited {
-                        let (inserts, deletes) = pending_bp_ops
-                            .lock()
-                            .map(|mut ops| (std::mem::take(&mut ops.inserts), std::mem::take(&mut ops.deletes)))
-                            .unwrap_or_default();
-                        for location in inserts {
-                            write_mi(&gdb_in, &format!("-break-insert \"{location}\"")).await;
-                        }
-                        for number in deletes {
-                            write_mi(&gdb_in, &format!("-break-delete {number}")).await;
-                        }
+                        apply_pending_bp_ops(&gdb_in, &pending_bp_ops).await;
                         for query in query_lines() {
                             write_mi(&gdb_in, &query).await;
                         }
