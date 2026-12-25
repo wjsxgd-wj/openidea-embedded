@@ -24,6 +24,8 @@ pub struct ProjectConfig {
     pub default_preset: String,
     pub build_dir: String,
     pub elf_pattern: String,
+    /// Preferred artifact from the detected matches; empty means the first match.
+    pub elf_file: String,
     pub configure_cmd: String,
     /// Optional Kconfig task (e.g. RT-Thread `menuconfig`). Empty hides the button.
     pub menuconfig_cmd: String,
@@ -80,6 +82,7 @@ impl Default for ProjectConfig {
             default_preset: String::new(),
             build_dir: "build".into(),
             elf_pattern: ELF_PATTERN_PLAIN.into(),
+            elf_file: String::new(),
             configure_cmd: "cmake -S . -B {build_dir}".into(),
             menuconfig_cmd: String::new(),
             build_cmd: "cmake --build {build_dir}".into(),
@@ -139,6 +142,7 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     config.preset = clean(config.preset, 128);
     config.default_preset = clean(config.default_preset, 128);
     config.build_dir = clean(config.build_dir, 260);
+    config.elf_file = clean(config.elf_file, 500);
     if config.build_dir.is_empty() {
         config.build_dir = "build".into();
     }

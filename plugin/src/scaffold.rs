@@ -93,6 +93,7 @@ project({name} C ASM)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_ASM_COMPILER ${{CMAKE_C_COMPILER}})
 
 set(MCU_FLAGS -mcpu={core} -mthumb -ffunction-sections -fdata-sections)
@@ -130,6 +131,7 @@ set_target_properties({name} PROPERTIES
       "binaryDir": "${sourceDir}/build/Debug",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/arm-gcc.cmake"
       }
     }

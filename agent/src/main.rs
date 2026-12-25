@@ -1,4 +1,5 @@
 mod debug;
+mod diag;
 mod inspect;
 mod jobs;
 mod probe;
@@ -62,6 +63,12 @@ fn send_result(out: &Out, id: Value, result: Result<Value, (i32, String)>) {
 }
 
 async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    diag::log(format!(
+        "agent start version={} platform={} arch={}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    ));
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
@@ -180,6 +187,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     // stdin closed: stop jobs, debug sessions and serial ports, then let the
     // writer drain. Each subsystem cleans only its own process tree/handles.
+    diag::log("agent stdin closed; cleaning up");
     app.jobs.cancel_all();
     let (debug_ack_tx, debug_ack_rx) = oneshot::channel();
     if app.debug_tx.send(DebugCommand::Shutdown(debug_ack_tx)).is_ok() {
@@ -265,6 +273,11 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
             "platform": std::env::consts::OS,
             "architecture": std::env::consts::ARCH
         })),
+        "diagnostics.snapshot" => Ok(json!({
+            "agentVersion": env!("CARGO_PKG_VERSION"),
+            "protocolVersion": PROTOCOL_VERSION,
+            "lines": diag::snapshot(),
+        })),
         "project.inspect" => {
             let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             Ok(inspect::project_inspect(&root))
@@ -329,11 +342,15 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
     let gcc = probe("arm-none-eabi-gcc", &["--version"]).await;
     let cmake = probe(if cfg!(windows) { "cmake.exe" } else { "cmake" }, &["--version"]).await;
     let ninja = probe(if cfg!(windows) { "ninja.exe" } else { "ninja" }, &["--version"]).await;
+    let gdb = probe("arm-none-eabi-gdb", &["--version"]).await;
+    let probe_rs = probe("probe-rs", &["--version"]).await;
 
     Ok(json!({
         "armGcc": gcc,
         "cmake": cmake,
         "ninja": ninja,
+        "gdb": gdb,
+        "probeRs": probe_rs,
         "ready": gcc["available"] == true && cmake["available"] == true && ninja["available"] == true
     }))
 }

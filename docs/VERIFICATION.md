@@ -230,3 +230,12 @@
 | U21 | 断点列表未显示文件名+行号 | 列表渲染优先用 `fullname:line`；pending 项显示 `#? location (pending)`；GDB 返回后显示 `#编号 func fullname:line` | 手动：输入 `emb_wait` 后 Debug 列表显示解析出的文件行号 |
 | U22 | 函数名输入的断点在对应代码行没有 `● BP` 标记 | GDB 断点列表通知到达时刷新 decorations；解析出的函数断点按 `fullname/line` 在行尾加红色 `● BP`，与 file:line 项去重；Agent break-list 输出补充 `fullname` | 手动：输入 `emb_wait` 启动调试后 system_sm.c 对应行应出现 `● BP` |
 | U23 | probe-rs 暂停在 `_pm_change_sleep_mode` 后报 `bulk write timed out` / USB transport / 清理硬件断点失败 | 属 probe-rs↔探针 USB 通信超时，不是断点逻辑；插件在 debug.error 中识别该错误并提示：检查 USB 线/端口（避开 hub）、降低 SWD 速度（1000–4000 kHz）、保持目标供电、避免在深度睡眠/低功耗切换时暂停。Agent 已记录 Server stderr 并结束会话 | 硬件复测：降速/换端口/避开睡眠切换点后长会话稳定；CPU `emb_wait` 转换警告是 GDB CP1252 字体编码提示，不影响断点 |
+
+
+## 产品化 Sprint 1（U24–U26）
+
+| ID | 需求 | 实现 | 验证 |
+|---|---|---|---|
+| U24 | 版本检查与一键诊断包 | `toolchain.detect` 增加 GDB/probe-rs 版本；Agent `diagnostics.snapshot` 环形日志（900 行）；Config → Diagnostics 导出文件并在编辑器打开 | 自动：Agent diag 环形缓冲单测、verify smoke；手动：点击 Diagnostics 生成文件并包含 gdb/mi/server/config 摘要 |
+| U25 | 构建错误可点击 + compile_commands + 多产物 | 解析 GCC/Clang 错误到 Output 顶部 Problems 条并点击打开 `file:line:col`；生成工程开启 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`；Config 增加 Preferred ELF artifact 下拉，`debug_elf` 使用所选产物 | 自动：诊断解析 Windows/相对路径单测；生成工程 configure/build 单测；手动：制造编译错误点击跳转、切换多 ELF |
+| U26 | 每次需验证的问题记录 | `verify.ps1` 文档检查纳入 `PRODUCTIZATION_PLAN.md` 与新 U 项；所有后续修复先对照 `VERIFICATION.md` | `pwsh -File scripts/verify.ps1` |

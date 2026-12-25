@@ -100,6 +100,14 @@
   .tabpane { position: absolute; inset: 0; display: none; min-height: 0; min-width: 0; }
   .tabpane.active { display: flex; flex-direction: column; }
   #tab-output { overflow: auto; padding: 8px 10px; }
+#build-problems { margin-bottom: 6px; border: 1px solid var(--openidea-border, #8885); border-radius: 4px; overflow: hidden; }
+#build-problems.hidden { display: none; }
+.build-problem { padding: 2px 7px; cursor: pointer; font: 12px/1.45 ui-monospace, Consolas, monospace; border-bottom: 1px solid var(--openidea-border, #8883); }
+.build-problem:last-child { border-bottom: none; }
+.build-problem:hover { background: var(--openidea-bg-hover, #8882); }
+.build-problem.error { color: #e5534b; }
+.build-problem.warning { color: #d29922; }
+.build-problem.note { opacity: .75; }
   #tab-output.active { display: block; }
   #tab-debug { padding: 6px; gap: 6px; overflow: hidden; }
   #debug-grid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -308,7 +316,7 @@
           </select>
         </div>
         <div id="main-body">
-          <div id="tab-output" class="tabpane active"><pre id="build-log" class="log"></pre></div>
+          <div id="tab-output" class="tabpane active"><div id="build-problems" class="hidden"></div><pre id="build-log" class="log"></pre></div>
           <div id="tab-debug" class="tabpane">
             <div id="debug-grid">
               <div class="dbg-box">
@@ -353,6 +361,7 @@
                 <div class="section">Build</div>
                 <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
                 <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>, <code>*</code>)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
+                <label class="field"><span>Preferred ELF artifact</span><select id="cfg-elf_file" class="wide"><option value="">Auto (first match)</option></select></label>
                 <label class="field"><span>Configure</span><input id="cfg-configure_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>menuconfig（留空则隐藏按钮）</span><input id="cfg-menuconfig_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Build</span><input id="cfg-build_cmd" class="wide mono" type="text" spellcheck="false"></label>
@@ -407,7 +416,7 @@
 
               <section class="cfg-group">
                 <div class="section">Probe / Toolchain</div>
-                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button></div>
+                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
                 <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:96px;overflow:auto;opacity:.85"></pre>
               </section>
             </div>
@@ -522,6 +531,9 @@
   let activeTab = "output";
   let quickCommands = [];
   let quickVisible = true;
+  let lastElf = null;
+  let lastElfMatches = [];
+  let buildDiagnostics = [];
   let quickEditing = -1;
   let serialLines = [];
   let serialSeq = 0;
@@ -713,6 +725,7 @@
       ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
       : "未检测到 CMake 预设（使用普通 CMake 命令模板，可自行修改）";
     $("serial-position").value = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
+    renderElfChoices(lastElfMatches);
     syncSerialControls();
     syncToolbar();
   }
@@ -721,6 +734,7 @@
     const next = { ...(cfg || {}) };
     next.preset = $("cfg-preset").value;
     for (const key of TEXT_FIELDS) next[key] = $("cfg-" + key).value.trim();
+    next.elf_file = $("cfg-elf_file").value || "";
     for (const key of NUM_FIELDS) {
       const n = parseInt($("cfg-" + key).value, 10);
       next[key] = Number.isFinite(n) ? n : 0;
@@ -1366,9 +1380,49 @@
   }
 
   // ---------- status strip --------------------------------------------------------
+  function renderBuildProblems() {
+    const box = $("build-problems");
+    if (!box) return;
+    box.textContent = "";
+    box.classList.toggle("hidden", !buildDiagnostics.length);
+    for (const item of buildDiagnostics) {
+      const row = document.createElement("div");
+      row.className = "build-problem " + (item.severity || "error");
+      const where = `${item.display || item.file || ""}:${item.line || 1}${item.column ? ":" + item.column : ""}`;
+      row.textContent = `${where}  ${item.severity || "error"}: ${item.message || ""}`;
+      row.title = "Open " + where;
+      row.addEventListener("click", () => send("ui.openLocation", {
+        file: item.file, line: item.line || 1, column: item.column || 1,
+      }));
+      box.appendChild(row);
+    }
+  }
+
+  function renderElfChoices(matches) {
+    const sel = $("cfg-elf_file");
+    if (!sel) return;
+    lastElfMatches = Array.isArray(matches) ? matches : [];
+    const current = (cfg && cfg.elf_file) || "";
+    sel.textContent = "";
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "Auto (first match)";
+    sel.appendChild(auto);
+    for (const m of lastElfMatches) {
+      const opt = document.createElement("option");
+      opt.value = m.path || "";
+      opt.textContent = m.path || "";
+      sel.appendChild(opt);
+    }
+    sel.value = lastElfMatches.some((m) => m.path === current) ? current : "";
+  }
+
   function updateElf(elf) {
     const el = $("elf-info");
     const matches = (elf && elf.matches) || [];
+    lastElf = elf;
+    lastElfMatches = matches;
+    renderElfChoices(matches);
     el.title = "";
     if (elf && elf.error) {
       el.textContent = "error: " + elf.error;
@@ -1380,7 +1434,7 @@
       el.className = "mono muted";
       return;
     }
-    const m = matches[0];
+    const m = (cfg && cfg.elf_file && matches.find((item) => item.path === cfg.elf_file)) || matches[0];
     const when = m.modifiedMs ? new Date(m.modifiedMs).toLocaleString() : "";
     el.textContent = `${m.path} · ${fmtSize(m.size)}${when ? " · " + when : ""}${matches.length > 1 ? ` (+${matches.length - 1} more)` : ""}`;
     el.title = el.textContent;
@@ -1459,9 +1513,18 @@
         break;
       case "starting":
         busy = true;
+        buildDiagnostics = [];
+        renderBuildProblems();
         setJobStatus(`${msg.label || msg.kind} starting…`, "muted");
         appendBuildLog(`\n── ${msg.label || msg.kind} ──\n`);
         updateJobButtons();
+        break;
+      case "diagnostic":
+        if (msg.item) {
+          buildDiagnostics.push(msg.item);
+          if (buildDiagnostics.length > 200) buildDiagnostics.splice(0, buildDiagnostics.length - 200);
+          renderBuildProblems();
+        }
         break;
       case "job":
         if (msg.status === "running") {
@@ -1494,7 +1557,10 @@
         if (msg.ok) {
           const r = msg.result || {};
           const line = (name, t) => name + ": " + (t && t.available ? t.version : "not found (" + ((t && t.error) || "unavailable") + ")");
-          toolchainOut = [line("arm-none-eabi-gcc", r.armGcc), line("cmake", r.cmake), line("ninja", r.ninja), "", r.ready ? "Toolchain ready." : "Toolchain incomplete."].join("\n");
+          toolchainOut = [line("arm-none-eabi-gcc", r.armGcc), line("cmake", r.cmake), line("ninja", r.ninja),
+            line("arm-none-eabi-gdb", r.gdb), line("probe-rs", r.probeRs), "",
+            r.ready ? "Core toolchain ready." : "Core toolchain incomplete (gcc/cmake/ninja).",
+            r.gdb && r.gdb.available ? "" : "arm-none-eabi-gdb not found on PATH (configure GDB program in Config)."].filter((v, i, a) => v !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
         } else {
           toolchainOut = "Error: " + (msg.error || "toolchain detection failed");
         }
@@ -1668,6 +1734,10 @@
     if (el) el.addEventListener("change", saveConfig);
   }
   $("cfg-debug_backend").addEventListener("change", syncDebugFields);
+  $("cfg-elf_file").addEventListener("change", () => {
+    saveConfig();
+    if (lastElf) updateElf(lastElf);
+  });
 
   $("btn-toolchain").addEventListener("click", () => {
     toolchainOut = "检测中…";
@@ -1681,6 +1751,7 @@
   });
   $("btn-perms").addEventListener("click", () => send("ui.openPermissions"));
   $("btn-reload").addEventListener("click", () => window.location.reload());
+  $("btn-diag").addEventListener("click", () => send("ui.exportDiagnostics"));
 
   $("btn-configure").addEventListener("click", () => startJob("build.configure"));
   $("btn-menuconfig").addEventListener("click", () => startJob("build.menuconfig"));

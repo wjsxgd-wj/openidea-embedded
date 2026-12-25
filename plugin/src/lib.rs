@@ -213,6 +213,7 @@ enum Pending {
     CancelJob,
     DebugStart,
     DebugCommand,
+    Diagnostics,
 }
 
 struct AgentSession {
@@ -260,6 +261,10 @@ struct SessionState {
     pending_breakpoint_toggle: Option<String>,
     /// Files that currently carry our end-of-line breakpoint decorations.
     decorated_breakpoint_files: Vec<String>,
+    /// Line buffer for GCC/CMake diagnostic parsing across job.output chunks.
+    build_diag_pending: String,
+    /// Last toolchain detection result for the diagnostics export.
+    toolchain: Option<Value>,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
     /// Tail of a possibly incomplete ANSI sequence for the plain-text Output tab.
@@ -641,6 +646,7 @@ impl SessionState {
                 }
                 "job.output" => {
                     let text = params["text"].as_str().unwrap_or("");
+                    self.feed_build_diagnostics(text, params["jobId"].as_u64().unwrap_or(0));
                     if !self.target_attach_warned
                         && (text.contains("Could not connect to the target device")
                             || text.contains("Failed to attach to CPU"))
@@ -814,6 +820,7 @@ impl SessionState {
             Pending::SerialWrite => {}
             Pending::StartJob { kind, label, chain_flash } => {
                 self.target_attach_warned = false;
+                self.build_diag_pending.clear();
                 if let Some(job_id) = result["jobId"].as_u64() {
                     self.jobs.insert(job_id, JobState { kind: kind.clone(), label: label.clone(), running: true });
                     self.active_job = Some(job_id);
@@ -840,6 +847,7 @@ impl SessionState {
                 post(&json!({ "type": "debugSession", "active": true, "result": result }));
             }
             Pending::DebugCommand => {}
+            Pending::Diagnostics => self.export_diagnostics(result),
         }
     }
 
@@ -886,6 +894,7 @@ impl SessionState {
                 post_error("debug.start", message);
             }
             Pending::DebugCommand => post_error("debug", message),
+            Pending::Diagnostics => post_error("ui.exportDiagnostics", message),
         }
     }
 
@@ -1073,6 +1082,7 @@ impl SessionState {
             }
             "toolchain.detect" => match call_agent("toolchain.detect", ctx) {
                 Ok(result) => {
+                    self.toolchain = Some(result.clone());
                     post(&json!({ "type": "toolchain", "ok": true, "result": result }));
                 }
                 Err(error) => post(&json!({ "type": "toolchain", "ok": false, "error": error })),
@@ -1086,6 +1096,14 @@ impl SessionState {
                         "ui.openPermissions",
                         &format!("Cannot open the permission page ({error}). Open Settings > Plugins > OpenIDEA Embedded > Permissions manually."),
                     );
+                }
+            }
+            "ui.openLocation" => self.op_open_location(&message),
+            "ui.exportDiagnostics" => {
+                if let Err(error) = self.agent_request("diagnostics.snapshot", json!({}), Pending::Diagnostics) {
+                    post_error("ui.exportDiagnostics", &error);
+                } else {
+                    post(&json!({ "type": "notice", "message": "Collecting diagnostics..." }));
                 }
             }
             "ui.openUrl" => {
@@ -1337,6 +1355,9 @@ impl SessionState {
     // ----- debugger --------------------------------------------------------------------
 
     fn debug_elf(&self, config: &ProjectConfig) -> Result<String, String> {
+        if !config.elf_file.trim().is_empty() {
+            return Ok(config.elf_file.trim().to_string());
+        }
         if let Some(path) = self
             .elf
             .as_ref()
@@ -2008,6 +2029,91 @@ impl SessionState {
         }
     }
 
+    fn feed_build_diagnostics(&mut self, text: &str, job_id: u64) {
+        self.build_diag_pending.push_str(text);
+        if self.build_diag_pending.len() > 32 * 1024 {
+            let cut = self.build_diag_pending.len() - 16 * 1024;
+            let cut = (cut..self.build_diag_pending.len())
+                .find(|i| self.build_diag_pending.is_char_boundary(*i))
+                .unwrap_or(self.build_diag_pending.len());
+            self.build_diag_pending.drain(..cut);
+        }
+        while let Some(pos) = self.build_diag_pending.find('\n') {
+            let line: String = self.build_diag_pending.drain(..=pos).collect();
+            let line = line.trim_end_matches(['\r', '\n']);
+            if let Some(item) = parse_compiler_diagnostic(line, &self.project_root) {
+                post(&json!({ "type": "diagnostic", "jobId": job_id, "item": item }));
+            }
+        }
+    }
+
+    fn op_open_location(&mut self, message: &Value) {
+        let file = message.get("file").and_then(Value::as_str).unwrap_or("").trim();
+        let line = message.get("line").and_then(|v| v.as_u64()).unwrap_or(1).max(1);
+        let column = message.get("column").and_then(|v| v.as_u64()).unwrap_or(1).max(1);
+        if file.is_empty() {
+            post_error("ui.openLocation", "Missing diagnostic file path");
+            return;
+        }
+        let root = self.project_root.replace('\\', "/");
+        let root = root.trim_end_matches('/');
+        let file_norm = file.replace('\\', "/");
+        let absolute = if file_norm.starts_with('/') || file_norm.as_bytes().get(1) == Some(&b':') {
+            file_norm.clone()
+        } else {
+            format!("{root}/{}", file_norm.trim_start_matches('/'))
+        };
+        let root_lower = root.to_ascii_lowercase();
+        let abs_lower = absolute.to_ascii_lowercase();
+        if !(abs_lower == root_lower || abs_lower.starts_with(&format!("{root_lower}/"))) {
+            post_error("ui.openLocation", "Diagnostic path is outside the project");
+            return;
+        }
+        let pos = Position::new((line - 1) as u32, (column - 1) as u32);
+        if let Err(error) = host::open_editor(&absolute, Some(Range::new(pos, pos))) {
+            post_error("ui.openLocation", &format!("Cannot open {absolute}:{line}: {error}"));
+        }
+    }
+
+    fn export_diagnostics(&mut self, agent: Value) {
+        let Ok(dir) = host::fs::plugin_dir() else {
+            post_error("ui.exportDiagnostics", "The plugin data directory is unavailable");
+            return;
+        };
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let path = format!("{}/embedded-diagnostics-{stamp}.txt", dir.trim_end_matches(['/', '\\']));
+        let report = json!({
+            "projectRoot": self.project_root,
+            "agent": agent,
+            "config": self.config,
+            "detected": self.detected,
+            "toolchain": self.toolchain,
+            "debugState": self.debug_state,
+            "debugStop": self.debug_stop,
+            "debugBreakpoints": self.debug_breakpoints,
+            "debugConsoleTail": tail_chars(&self.debug_console, 64 * 1024),
+            "serialLogTail": tail_chars(&self.serial_log, 64 * 1024),
+            "jobs": self.jobs.iter().map(|(id, job)| json!({
+                "id": id, "kind": job.kind, "label": job.label, "running": job.running
+            })).collect::<Vec<_>>(),
+        });
+        let text = format!(
+            "OpenIDEA Embedded diagnostics\nproject: {}\n\n{}\n",
+            self.project_root,
+            serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into())
+        );
+        match host::fs::write_file(&path, &text) {
+            Ok(()) => {
+                let _ = host::open_editor(&path, None);
+                post(&json!({ "type": "notice", "message": format!("Diagnostics saved: {path}") }));
+            }
+            Err(error) => post_error("ui.exportDiagnostics", &format!("Cannot save diagnostics: {error}")),
+        }
+    }
+
     fn op_save_log(&mut self) {
         let Ok(dir) = host::fs::plugin_dir() else {
             post_error("serial.saveLog", "The plugin data directory is unavailable");
@@ -2291,6 +2397,63 @@ impl Views for EmbeddedPlugin {
 
 register_plugin!(EmbeddedPlugin, views);
 
+/// Parses a typical GCC/Clang line: `path:line[:col]: error|warning|note: msg`.
+/// Paths with Windows drive letters are preserved.
+fn parse_compiler_diagnostic(line: &str, root: &str) -> Option<Value> {
+    let line = line.trim();
+    if line.is_empty() || line.starts_with('[') || line.starts_with("ninja:") {
+        return None;
+    }
+    let (marker, severity) = [
+        (": fatal error: ", "error"),
+        (": error: ", "error"),
+        (": warning: ", "warning"),
+        (": note: ", "note"),
+    ]
+    .into_iter()
+    .find_map(|(marker, severity)| line.find(marker).map(|idx| ((idx, marker), severity)))?;
+    let (idx, marker) = marker;
+    let prefix = &line[..idx];
+    let message = line[idx + marker.len()..].trim().to_string();
+    let p1 = prefix.rfind(':')?;
+    let last = prefix[p1 + 1..].trim();
+    let (path, line_no, column) = if let Ok(last_number) = last.parse::<u32>() {
+        let before = &prefix[..p1];
+        if let Some(p2) = before.rfind(':') {
+            let previous = before[p2 + 1..].trim();
+            if let Ok(previous_number) = previous.parse::<u32>() {
+                (&before[..p2], previous_number, last_number)
+            } else {
+                (before, last_number, 0)
+            }
+        } else {
+            (before, last_number, 0)
+        }
+    } else {
+        return None;
+    };
+    let path = path.trim().trim_matches('"');
+    if path.is_empty() || line_no == 0 {
+        return None;
+    }
+    let root_norm = root.replace('\\', "/");
+    let root_norm = root_norm.trim_end_matches('/');
+    let path_norm = path.replace('\\', "/");
+    let absolute = if path_norm.starts_with('/') || path_norm.as_bytes().get(1) == Some(&b':') {
+        path_norm
+    } else {
+        format!("{root_norm}/{}", path_norm.trim_start_matches('/'))
+    };
+    Some(json!({
+        "file": absolute,
+        "display": path,
+        "line": line_no,
+        "column": if column == 0 { 1 } else { column },
+        "severity": severity,
+        "message": message,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2427,6 +2590,26 @@ mod tests {
         assert_eq!(strip_ansi("\u{1b}[32;1m[I/BOOT] ready\u{1b}[0m"), "[I/BOOT] ready");
         assert_eq!(strip_ansi("\u{1b}]0;title\u{07}text"), "text");
         assert_eq!(strip_ansi("plain text"), "plain text");
+    }
+
+    #[test]
+    fn parses_gcc_diagnostics_with_windows_and_relative_paths() {
+        let item = parse_compiler_diagnostic(
+            "G:/p/src/main.c:42:7: error: expected ';' before '}' token",
+            "G:/p",
+        )
+        .unwrap();
+        assert_eq!(item["file"], "G:/p/src/main.c");
+        assert_eq!(item["line"], 42);
+        assert_eq!(item["column"], 7);
+        assert_eq!(item["severity"], "error");
+        let item = parse_compiler_diagnostic("src/drv.c:12: warning: unused", "G:/p").unwrap();
+        assert_eq!(item["file"], "G:/p/src/drv.c");
+        assert_eq!(item["line"], 12);
+        assert_eq!(item["column"], 1);
+        assert_eq!(item["severity"], "warning");
+        assert!(parse_compiler_diagnostic("ninja: build stopped: subcommand failed.", "G:/p").is_none());
+        assert!(parse_compiler_diagnostic("no line number here", "G:/p").is_none());
     }
 
     #[test]

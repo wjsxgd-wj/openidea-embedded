@@ -3,6 +3,7 @@
 //! and forwards state/stop/stack/variables/registers/breakpoints as JSON-RPC
 //! notifications to the plugin.
 
+use crate::diag;
 use crate::jobs::{notify_line, Out};
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -94,6 +95,7 @@ impl DebugManager {
         if !Path::new(&elf).is_file() {
             return Err((-32000, format!("debug: ELF file not found: {elf}")));
         }
+        diag::log(format!("debug.start backend={backend} elf={elf} port_requested={}", params.get("port").and_then(Value::as_u64).unwrap_or(0)));
         let protocol = {
             let value = param_str(params, "protocol").to_lowercase();
             if value == "jtag" { "JTAG".to_string() } else { "SWD".to_string() }
@@ -686,6 +688,7 @@ fn record_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
                     let text = String::from_utf8_lossy(&buf[..n]);
+                    diag::log_lines("server: ", &text);
                     if let Ok(mut guard) = log.lock() {
                         guard.push_str(&text);
                         if guard.len() > 8192 {
@@ -707,6 +710,7 @@ fn tail_of(log: &Arc<std::sync::Mutex<String>>) -> String {
 }
 
 async fn write_mi(gdb_in: &Arc<AsyncMutex<ChildStdin>>, command: &str) {
+    diag::log(format!("MI> {command}"));
     let mut stdin = gdb_in.lock().await;
     let _ = stdin.write_all(format!("{command}\n").as_bytes()).await;
     let _ = stdin.flush().await;
@@ -723,6 +727,7 @@ async fn read_gdb_output(
     let mut lines = BufReader::new(stdout).lines();
     let mut last_result: Option<MiRecord> = None;
     while let Ok(Some(line)) = lines.next_line().await {
+        diag::log(format!("MI< {line}"));
         let Some(record) = parse_mi_line(&line) else { continue };
         match record.kind {
             '~' | '&' | '@' => {
@@ -806,6 +811,7 @@ async fn read_gdb_output(
     }
     let _ = last_result;
     running.store(false, Ordering::SeqCst);
+    diag::log("GDB stdout closed; debug session exited");
     let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));
 }
 

@@ -56,11 +56,11 @@ Check "Plugin wasm build" {
 }
 
 Check "Docs issue checklist present" {
-    foreach ($doc in @("docs\SPECIFICATION.md", "docs\IMPLEMENTATION_PLAN.md", "docs\VERIFICATION.md", "docs\STRESS.md")) {
+    foreach ($doc in @("docs\SPECIFICATION.md", "docs\IMPLEMENTATION_PLAN.md", "docs\VERIFICATION.md", "docs\STRESS.md", "docs\PRODUCTIZATION_PLAN.md")) {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }

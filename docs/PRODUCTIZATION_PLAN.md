@@ -221,3 +221,27 @@
 2. P0 里 WP3 是否包含反汇编？若排期紧，可把反汇编移到 P1，P0 减 1 人日。
 3. 新工程默认优先支持 probe-rs 还是 J-Link 烧录？两者都做，但验收顺序可按你手头板卡决定。
 4. 后续硬件验证是否按“每个 Sprint 末尾集中一次”进行，减少打断。
+
+
+## 8. 已确认决策（2026-12-25）
+
+1. 按 P0（14–20 人日）范围先做，不追 EIDE 全功能。
+2. 反汇编保留在 P0（WP3）。
+3. J-Link 与 probe-rs 两边都做，均纳入验收。
+4. 硬件验证节奏：每个 Sprint 末尾集中一次；**凡是需要真实调用 J-Link / probe-rs / 真板 / 真串口的测试全部由用户执行，Agent 只做代码和纯软件测试，不主动调用硬件工具。**
+
+## 9. Sprint 进度
+
+### Sprint 1（进行中）
+
+- WP1（已完成基础）：
+  - `toolchain.detect` 增加 `arm-none-eabi-gdb`、`probe-rs` 版本检测并显示；
+  - 新增 Agent 诊断环形缓冲（GDB/MI、GDB Server/Agent 生命周期，900 行上限）；
+  - Config → Probe/Toolchain 新增 **Diagnostics** 按钮：导出 Agent/GDB/MI/Server/配置/调试/串口摘要到编辑器，不含密钥；
+  - 既有进程清理/会话清理保留并继续由 verify 检查。
+- WP4（已部分完成）：
+  - GCC/Clang `file:line[:col]: error|warning|note` 解析为可点击条目（Output 顶部 Problems 条），点击打开源码行；
+  - 生成工程开启 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`；
+  - Config 增加 Preferred ELF artifact 选择器，多 ELF 时指定调试/后续烧录产物；
+  - 待补：Debug 前自动 Build 选项、已有工程 compile_commands 检测提示、多产物完整烧录集成。
+- 待做：WP1 探针/版本缺失的更多提示与生命周期压力测试；WP2；WP3。
