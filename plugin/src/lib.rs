@@ -1766,8 +1766,13 @@ impl SessionState {
                     && (loc.ends_with(&target_location) || target_location.ends_with(loc.as_str())))
         }) {
             config.debug_breakpoints.remove(pos);
-        } else if number.is_some() && target_location.is_empty() {
-            config.debug_breakpoints.clear();
+        } else if let Some(n) = number {
+            // Last-resort fallback when GDB resolved a breakpoint without a
+            // usable location: remove the matching ordinal, never every breakpoint.
+            let index = n.saturating_sub(1) as usize;
+            if index < config.debug_breakpoints.len() {
+                config.debug_breakpoints.remove(index);
+            }
         }
         if config.debug_breakpoints.len() != before {
             let config = sanitize(config);
