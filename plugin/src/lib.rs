@@ -4,8 +4,8 @@ mod scaffold;
 use config::{apply_detected, build_command, elf_pattern_of, sanitize, ProjectConfig};
 use openidea_plugin::{
     host::{self, Child, Command, WebSocketRequest},
-    register_plugin, Error, Event, EventKind, Invocation, LogLevel, Plugin, Position, Range,
-    views::{Body, View, ViewEvent, Viewport, Views},
+    register_plugin, DecorationColors, Error, Event, EventKind, Invocation, LogLevel, Plugin, Position, Range,
+    StyledDecoration, views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -256,6 +256,10 @@ struct SessionState {
     serial_overflow_reported: u64,
     /// One-shot diagnostic for "probe found but target attach failed" output.
     target_attach_warned: bool,
+    /// Cursor breakpoint toggle waiting for the first project.inspect.
+    pending_breakpoint_toggle: Option<String>,
+    /// Files that currently carry our end-of-line breakpoint decorations.
+    decorated_breakpoint_files: Vec<String>,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
     /// Tail of a possibly incomplete ANSI sequence for the plain-text Output tab.
@@ -916,6 +920,8 @@ impl SessionState {
                 self.resume_queued_message(&message);
             }
             self.notify_redetected(&result);
+            self.apply_pending_breakpoint_toggle();
+            self.refresh_breakpoint_decorations();
             return;
         }
 
@@ -937,6 +943,8 @@ impl SessionState {
             post_error("file.glob", &error);
         }
         self.notify_redetected(&result);
+        self.apply_pending_breakpoint_toggle();
+        self.refresh_breakpoint_decorations();
     }
 
     fn notify_redetected(&mut self, result: &Value) {
@@ -1588,6 +1596,128 @@ impl SessionState {
         post(&json!({ "type": "debugBreakpoints", "breakpoints": list }));
     }
 
+    fn apply_pending_breakpoint_toggle(&mut self) {
+        if let Some(location) = self.pending_breakpoint_toggle.take() {
+            self.toggle_breakpoint_location(location);
+        }
+    }
+
+    fn toggle_breakpoint_location(&mut self, location: String) {
+        let location = location.trim().to_string();
+        if location.is_empty() || !self.config_loaded {
+            return;
+        }
+        let mut config = self.config.clone().unwrap_or_default();
+        let existing = config.debug_breakpoints.iter().position(|item| item == &location);
+        let mut remove_number = None;
+        if existing.is_some() {
+            if let Some(list) = self.debug_breakpoints.as_array() {
+                remove_number = list.iter().find_map(|bp| {
+                    let bp_location = bp["location"].as_str().unwrap_or("");
+                    let func = bp["func"].as_str().unwrap_or("");
+                    let matched = bp_location == location
+                        || (!func.is_empty() && func == location)
+                        || (!bp_location.is_empty()
+                            && (bp_location.ends_with(&location) || location.ends_with(bp_location)));
+                    if matched {
+                        bp["number"].as_str().and_then(|value| value.parse::<u64>().ok())
+                    } else {
+                        None
+                    }
+                });
+            }
+        }
+        if let Some(pos) = existing {
+            config.debug_breakpoints.remove(pos);
+        } else {
+            config.debug_breakpoints.push(location.clone());
+            config.debug_breakpoints.truncate(64);
+        }
+        let config = sanitize(config);
+        self.config = Some(config);
+        self.save_config();
+        let active = self.debug_session_active();
+        if existing.is_some() {
+            if active && remove_number.is_some() {
+                if let Err(error) = self.agent_request(
+                    "debug.break_delete",
+                    json!({ "number": remove_number }),
+                    Pending::DebugCommand,
+                ) {
+                    post_error("debug.break_remove", &error);
+                }
+            }
+            if !active || remove_number.is_none() {
+                self.post_saved_breakpoints();
+            }
+        } else {
+            self.post_saved_breakpoints();
+            if active {
+                if let Err(error) = self.agent_request(
+                    "debug.break_insert",
+                    json!({ "location": location }),
+                    Pending::DebugCommand,
+                ) {
+                    post_error("debug.break_add", &error);
+                }
+            }
+        }
+        self.refresh_breakpoint_decorations();
+    }
+
+    /// Draws a small red "● BP" label at the end of each file:line plugin
+    /// breakpoint. OpenIDEA decorations cannot paint a gutter dot, so this is
+    /// an end-of-line marker managed separately from the native DAP breakpoint dot.
+    fn refresh_breakpoint_decorations(&mut self) {
+        let mut desired: BTreeMap<String, Vec<StyledDecoration>> = BTreeMap::new();
+        let locations = self.config.as_ref().map(|c| c.debug_breakpoints.clone()).unwrap_or_default();
+        let root = self.project_root.replace('\\', "/");
+        let root = root.trim_end_matches('/');
+        for location in locations {
+            let Some((file, line_text)) = location.rsplit_once(':') else { continue };
+            let Ok(line) = line_text.parse::<u32>() else { continue };
+            if line == 0 || file.is_empty() {
+                continue;
+            }
+            let file_norm = file.replace('\\', "/");
+            let absolute = if file_norm.starts_with('/') || file_norm.as_bytes().get(1) == Some(&b':') {
+                file_norm.clone()
+            } else {
+                format!("{root}/{}", file_norm.trim_start_matches('/'))
+            };
+            let relative = if file_norm.starts_with('/') || file_norm.as_bytes().get(1) == Some(&b':') {
+                file_norm.strip_prefix(&format!("{root}/")).unwrap_or(file_norm.as_str()).to_string()
+            } else {
+                file_norm.trim_start_matches('/').to_string()
+            };
+            let column = host::project_of(&absolute)
+                .and_then(|project| project.read_file(&relative).ok())
+                .and_then(|text| text.lines().nth((line - 1) as usize).map(|l| l.chars().count() as u32))
+                .unwrap_or(0);
+            let at = Position::new(line - 1, column);
+            desired.entry(absolute).or_default().push(StyledDecoration {
+                range: Range::new(at, at),
+                style: "muted".into(),
+                hover: Some("OpenIDEA Embedded breakpoint (plugin debugger)".into()),
+                after: Some("  ● BP".into()),
+                markdown_hover: None,
+                colors: Some(DecorationColors { foreground: Some("#e51400".into()), background: None }),
+            });
+        }
+        let previous = std::mem::take(&mut self.decorated_breakpoint_files);
+        for path in &previous {
+            if !desired.contains_key(path) {
+                let _ = host::set_styled_decorations(path, "embedded-breakpoints", &[]);
+            }
+        }
+        for (path, items) in &desired {
+            if let Err(error) = host::set_styled_decorations(path, "embedded-breakpoints", items) {
+                host::log(LogLevel::Warn, &format!("openidea-embedded: breakpoint decoration failed for {path}: {error}"));
+            }
+        }
+        self.decorated_breakpoint_files = desired.into_keys().collect();
+    }
+
     fn op_debug_add_breakpoint(&mut self, location: String) {
         let mut config = self.config.clone().unwrap_or_default();
         if !config.debug_breakpoints.iter().any(|existing| existing == &location) {
@@ -1607,6 +1737,7 @@ impl SessionState {
                 post_error("debug.break_add", &error);
             }
         }
+        self.refresh_breakpoint_decorations();
     }
 
     fn op_debug_remove_breakpoint(&mut self, message: &Value) {
@@ -1652,10 +1783,12 @@ impl SessionState {
                 ) {
                     post_error("debug.break_remove", &error);
                 }
+                self.refresh_breakpoint_decorations();
                 return;
             }
         }
         self.post_saved_breakpoints();
+        self.refresh_breakpoint_decorations();
     }
 
     fn request_serial_read(&mut self) -> Result<(), String> {
@@ -1875,6 +2008,44 @@ impl SessionState {
 }
 
 impl EmbeddedPlugin {
+    /// Editor context/keyboard command: toggles a plugin-debugger breakpoint at
+    /// the cursor line and places an end-of-line red marker via decorations.
+    fn toggle_breakpoint_at_cursor(&mut self, ctx: &Invocation) -> Result<(), String> {
+        let root = match self.ensure_session(ctx) {
+            Ok(root) => root,
+            Err(error) => {
+                post(&json!({ "type": "fatal", "message": error.clone() }));
+                return Err(error);
+            }
+        };
+        let editor = ctx.editor().ok_or_else(|| "No editor is open".to_string())?;
+        let path = editor.path().replace('\\', "/");
+        let selections = editor.selections().map_err(|error| {
+            format!("Cannot read the cursor line ({error}). Grant 'editor.read' in Settings > Plugins.")
+        })?;
+        let line = selections.first().map(|range| range.start.line + 1).unwrap_or(1);
+        let root_norm = root.replace('\\', "/");
+        let root_prefix = format!("{}/", root_norm.trim_end_matches('/'));
+        let location = if let Some(relative) = path.strip_prefix(&root_prefix) {
+            format!("{relative}:{line}")
+        } else {
+            format!("{path}:{line}")
+        };
+        let Some(session) = self.sessions.get_mut(&root) else {
+            return Err("Project session is not available".to_string());
+        };
+        let _ = host::reveal_view(WORKBENCH_VIEW);
+        if !session.config_loaded {
+            session.pending_breakpoint_toggle = Some(location.clone());
+            session.request_inspect()?;
+            post(&json!({ "type": "notice", "message": format!("Will toggle plugin breakpoint at {location} after project detection completes.") }));
+            return Ok(());
+        }
+        session.toggle_breakpoint_location(location.clone());
+        post(&json!({ "type": "notice", "message": format!("Toggled plugin breakpoint at {location}") }));
+        Ok(())
+    }
+
     /// Resolves the invoking window's project and makes sure its session (and
     /// persistent Agent child, running in that project root) exists.
     fn ensure_session(&mut self, ctx: &Invocation) -> Result<String, String> {
@@ -1967,6 +2138,10 @@ impl Plugin for EmbeddedPlugin {
             }
             "embedded.clean" => {
                 self.command_action(ctx, |session| session.run_or_queue_job("clean"));
+                Ok(None)
+            }
+            "embedded.debug.toggleBreakpoint" => {
+                self.toggle_breakpoint_at_cursor(ctx).map_err(Error::Failed)?;
                 Ok(None)
             }
             "embedded.build-flash" => {

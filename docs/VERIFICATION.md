@@ -197,3 +197,11 @@
 | U14 | 调试前/停止后添加的断点不可见且不起作用 | 本次修复：`debug_breakpoints` 按工程保存；`debug.start` 在首次 continue 前把断点下发给 GDB；UI 在启动期间显示 pending；删除同步保存 | 配置单测 `debug_breakpoints_are_trimmed_deduplicated_and_bounded`；手动：添加→停止→重启调试仍存在并命中 |
 | U15 | 调试运行中添加断点 GDB 拒绝（Cannot execute while target is running） | 本次修复：Agent 队列化 break-insert/delete，先 `-exec-interrupt`，stop 后先落盘断点再查询；目标停在断点/中断处 | Agent 代码检查 + 用户复测两后端 |
 | U16 | 编辑器行号点击的原生断点不生效/不可见 | 属 OpenIDEA 原生 DAP 断点存储，当前插件 API 无法读取；插件断点只能在 Debug 页添加/管理。已写入插件说明与限制 | 需用户确认采用插件 Debug 页断点方式；若要同步需 IDE 原生 API 支持 |
+
+
+## 编辑器光标断点命令与指示（U17–U18）
+
+| ID | 需求 | 实现 | 验证 |
+|---|---|---|---|
+| U17 | 编辑器右键/快捷键在光标处添加插件断点 | 新增命令 `embedded.debug.toggleBreakpoint`（编辑器右键菜单 + `Ctrl+Alt+F8` / macOS `Cmd+Alt+F8`）；新增 optional `editor.read` 权限读取光标行；使用项目相对路径 `file:line` 保存并切换 | `check_workbench.py` / manifest 校验；手动：编辑器右键或快捷键，Debug 列表出现该断点 |
+| U18 | 添加后有指示（红点或其它） | OpenIDEA 装饰 API 不能画行号栏 gutter 红点；使用 `set_styled_decorations` 在对应行行尾显示红色 `● BP`（hover 提示 Embedded breakpoint），文件关闭/断点删除时清除；原生行号红点仍属原生 DAP，不混用 | 手动：添加后查看行尾标记；删除断点后标记消失；再次打开文件仍显示 |

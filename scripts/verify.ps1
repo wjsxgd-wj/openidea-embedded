@@ -82,7 +82,7 @@ Check "Manifest + package files" {
     $iconSize = (Get-Item (Join-Path $pluginDir "icons\embedded.svg")).Length
     if ($iconSize -gt 16384) { throw "icon exceeds 16 KiB" }
     $desc = Get-Content (Join-Path $pluginDir "README.md") -Raw
-    foreach ($cap in @("project.read", "storage", "process:openidea-embedded-agent", "project.write")) {
+    foreach ($cap in @("project.read", "storage", "process:openidea-embedded-agent", "project.write", "editor.read")) {
         if ($desc -notmatch [regex]::Escape($cap)) { throw "plugin README does not explain $cap" }
     }
 }

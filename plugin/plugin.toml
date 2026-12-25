@@ -14,13 +14,14 @@ activation = ["on-view:embedded.workbench"]
 
 [capabilities]
 required = []
-optional = ["project.read", "storage", "process:openidea-embedded-agent", "project.write"]
+optional = ["project.read", "storage", "process:openidea-embedded-agent", "project.write", "editor.read"]
 
 [capabilities.reasons]
 "project.read" = "Reads the open project's root and configuration files (CMakePresets.json, .openidea/settings.toml, mcu-tools.toml) to pre-fill the workbench configuration."
 "storage" = "Stores the workbench configuration (preset, commands, debug backend, serial port, layout) per project so it survives restarts."
 "process:openidea-embedded-agent" = "Starts the companion OpenIDEA Embedded Agent (openidea-embedded-agent, published with this plugin at https://github.com/wjsxgd-wj/openidea-embedded) to inspect the project, detect the ARM GCC / CMake / Ninja toolchain, run build/flash jobs, drive GDB debugging and talk to serial ports."
 "project.write" = "Writes the minimal Cortex-M project files (CMake, startup, linker, main) only after you confirm the new-project prompt; existing files are never overwritten. Debug configuration is not written into the project."
+"editor.read" = "Reads the active editor cursor line and text so the Embedded: Toggle Plugin Breakpoint at Cursor command can add a file:line breakpoint and place an end-of-line marker. No edits are made to source files."
 
 [[contributes.commands]]
 id = "embedded.agent.ping"
@@ -52,6 +53,12 @@ category = "Embedded"
 icon = "icons/build-flash.svg"
 
 [[contributes.commands]]
+id = "embedded.debug.toggleBreakpoint"
+title = "Embedded: Toggle Plugin Breakpoint at Cursor"
+category = "Embedded"
+icon = "icons/debug.svg"
+
+[[contributes.commands]]
 id = "embedded.debug"
 title = "Embedded: Debug / Continue"
 category = "Embedded"
@@ -74,6 +81,15 @@ id = "embedded.debug.stop"
 title = "Embedded: Stop Debugging"
 category = "Embedded"
 icon = "icons/stop.svg"
+
+[[contributes.menus]]
+menu = "editor.context"
+command = "embedded.debug.toggleBreakpoint"
+
+[[contributes.keymaps]]
+command = "embedded.debug.toggleBreakpoint"
+key = "Ctrl+Alt+F8"
+mac = "Meta+Alt+F8"
 
 [[contributes.menus]]
 menu = "mainToolbar"
