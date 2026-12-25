@@ -39,6 +39,9 @@ struct PendingBpOps {
     deletes: Vec<u64>,
     /// Replace all GDB breakpoints with this list after the next stop.
     sync: Option<Vec<String>>,
+    /// The stop was only our internal interrupt for a breakpoint edit; resume
+    /// the target after applying the edit, without telling the UI it stopped.
+    resume_after: bool,
 }
 
 struct ActiveDebug {
@@ -493,8 +496,11 @@ impl DebugManager {
                 .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
                 .inserts
                 .push(escaped);
+            if let Ok(mut ops) = session.pending_bp_ops.lock() {
+                ops.resume_after = true;
+            }
             // GDB refuses break-insert while the target runs; interrupt, then
-            // the reader flushes queued breakpoints before querying on the stop.
+            // the reader flushes queued breakpoints and resumes the target.
             write_mi(&session.gdb_in, "-exec-interrupt").await;
             return Ok(json!({ "requested": true, "queued": true }));
         }
@@ -516,6 +522,9 @@ impl DebugManager {
                 .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
                 .deletes
                 .push(number);
+            if let Ok(mut ops) = session.pending_bp_ops.lock() {
+                ops.resume_after = true;
+            }
             write_mi(&session.gdb_in, "-exec-interrupt").await;
             return Ok(json!({ "requested": true, "queued": true }));
         }
@@ -541,12 +550,16 @@ impl DebugManager {
         let Some(session) = self.session.as_ref() else {
             return Err((-32001, "No debug session is running".into()));
         };
+        diag::log(format!("break_sync count={} running={}", locations.len(), session.running.load(Ordering::SeqCst)));
         if session.running.load(Ordering::SeqCst) {
             session
                 .pending_bp_ops
                 .lock()
                 .map_err(|_| (-32000, "breakpoint queue is poisoned".to_string()))?
                 .sync = Some(locations);
+            if let Ok(mut ops) = session.pending_bp_ops.lock() {
+                ops.resume_after = true;
+            }
             write_mi(&session.gdb_in, "-exec-interrupt").await;
             return Ok(json!({ "requested": true, "queued": true }));
         }
@@ -590,14 +603,19 @@ async fn apply_breakpoint_sync(gdb_in: &Arc<AsyncMutex<ChildStdin>>, locations: 
     }
 }
 
-async fn apply_pending_bp_ops(gdb_in: &Arc<AsyncMutex<ChildStdin>>, pending: &Arc<std::sync::Mutex<PendingBpOps>>) {
+async fn apply_pending_bp_ops(
+    gdb_in: &Arc<AsyncMutex<ChildStdin>>,
+    pending: &Arc<std::sync::Mutex<PendingBpOps>>,
+) -> bool {
     let ops = pending
         .lock()
         .map(|mut ops| {
+            let resume = std::mem::take(&mut ops.resume_after);
             (
                 std::mem::take(&mut ops.inserts),
                 std::mem::take(&mut ops.deletes),
                 ops.sync.take(),
+                resume,
             )
         })
         .unwrap_or_default();
@@ -611,6 +629,7 @@ async fn apply_pending_bp_ops(gdb_in: &Arc<AsyncMutex<ChildStdin>>, pending: &Ar
             write_mi(gdb_in, &format!("-break-delete {number}")).await;
         }
     }
+    ops.3
 }
 
 fn param_str(params: &Value, key: &str) -> String {
@@ -740,6 +759,16 @@ async fn read_gdb_output(
                     running.store(false, Ordering::SeqCst);
                     let reason = record.fields["reason"].as_str().unwrap_or("stopped").to_string();
                     let exited = reason == "exited-normally" || reason == "exited";
+                    // Breakpoint edits while running interrupt internally; apply
+                    // them and resume without surfacing a spurious stop at PM/idle.
+                    let resume_after = apply_pending_bp_ops(&gdb_in, &pending_bp_ops).await;
+                    if resume_after && !exited {
+                        skip_queries.store(false, Ordering::SeqCst);
+                        running.store(true, Ordering::SeqCst);
+                        write_mi(&gdb_in, &format!("{TOKEN_BREAKPOINTS}-break-list")).await;
+                        write_mi(&gdb_in, "-exec-continue").await;
+                        continue;
+                    }
                     // Startup reset/attach and Main-reset can emit an intermediate
                     // stop before the queued continue runs. Do not query a thread
                     // that is about to resume; a breakpoint-hit at main is final.
@@ -760,7 +789,6 @@ async fn read_gdb_output(
                     let _ = out.send(notify_line("debug.state", json!({ "state": if exited { "exited" } else { "stopped" } })));
                     let _ = out.send(notify_line("debug.stopped", stop));
                     if !exited {
-                        apply_pending_bp_ops(&gdb_in, &pending_bp_ops).await;
                         for query in query_lines() {
                             write_mi(&gdb_in, &query).await;
                         }

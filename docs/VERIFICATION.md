@@ -239,3 +239,12 @@
 | U24 | 版本检查与一键诊断包 | `toolchain.detect` 增加 GDB/probe-rs 版本；Agent `diagnostics.snapshot` 环形日志（900 行）；Config → Diagnostics 导出文件并在编辑器打开 | 自动：Agent diag 环形缓冲单测、verify smoke；手动：点击 Diagnostics 生成文件并包含 gdb/mi/server/config 摘要 |
 | U25 | 构建错误可点击 + compile_commands + 多产物 | 解析 GCC/Clang 错误到 Output 顶部 Problems 条并点击打开 `file:line:col`；生成工程开启 `CMAKE_EXPORT_COMPILE_COMMANDS=ON`；Config 增加 Preferred ELF artifact 下拉，`debug_elf` 使用所选产物 | 自动：诊断解析 Windows/相对路径单测；生成工程 configure/build 单测；手动：制造编译错误点击跳转、切换多 ELF |
 | U26 | 每次需验证的问题记录 | `verify.ps1` 文档检查纳入 `PRODUCTIZATION_PLAN.md` 与新 U 项；所有后续修复先对照 `VERIFICATION.md` | `pwsh -File scripts/verify.ps1` |
+
+
+## 运行中添加断点误停在 PM/idle（U27）
+
+- 现象：在 `main.c:89` 下断点，暂停位置却显示 `pm.c:276 _pm_device_check_idle`；只在 probe-rs 使用中观察到。
+- 诊断包证据：`main.c:89` 断点位置正确；运行中 `debug.break_sync` 触发 `MI> -exec-interrupt` → `*stopped SIGINT _pm_device_check_idle` → `delete breakpoints` → `-break-insert applications/system/main.c:89` → 查询，但之后**没有 `-exec-continue`**，目标停在内部中断处。
+- 根因：运行中添加断点需要先中断 GDB 才能执行 break-insert，原逻辑插入后忘记恢复运行；恰好中断时 CPU 在 idle 的 PM 函数里。
+- 修复：待处理断点操作带 `resume_after`；内部中断停稳后应用同步、发 `-break-list`、自动 `-exec-continue`，不向 UI 上报中间 stop；真正命中 main.c:89 断点才停下。该逻辑与后端无关，J-Link/probe-rs 共用。
+- 验证：待用户更新 Agent 后复测：运行中加/删 main.c:89 断点，UI 保持 running，随后停在 main.c:89；暂停状态下加/删断点仍保持暂停。
