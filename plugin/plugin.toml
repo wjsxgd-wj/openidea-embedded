@@ -53,7 +53,7 @@ category = "Embedded"
 icon = "icons/build-flash.svg"
 
 [[contributes.commands]]
-id = "embedded.debug.toggleBreakpoint"
+id = "embedded.debug.toggle-breakpoint"
 title = "Embedded: Toggle Plugin Breakpoint at Cursor"
 category = "Embedded"
 icon = "icons/debug.svg"
@@ -84,10 +84,10 @@ icon = "icons/stop.svg"
 
 [[contributes.menus]]
 menu = "editor.context"
-command = "embedded.debug.toggleBreakpoint"
+command = "embedded.debug.toggle-breakpoint"
 
 [[contributes.keymaps]]
-command = "embedded.debug.toggleBreakpoint"
+command = "embedded.debug.toggle-breakpoint"
 key = "Ctrl+Alt+F8"
 mac = "Meta+Alt+F8"
 

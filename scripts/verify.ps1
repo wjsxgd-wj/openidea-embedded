@@ -76,6 +76,15 @@ Check "Manifest + package files" {
     if ($manifest -notmatch '"project\.write"') { throw "project.write capability missing" }
     if ($manifest -match '"ide\.commands"') { throw "unexpected ide.commands capability" }
     if ($manifest -match '"net:' -or $manifest -match '"events"') { throw "unexpected network/events capability in manifest" }
+    $commandIds = @([regex]::Matches($manifest, '(?ms)^\[\[contributes\.commands\]\]\s*\r?\n\s*id\s*=\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value })
+    if ($commandIds.Count -eq 0) { throw "no contributed commands found" }
+    foreach ($id in $commandIds) {
+        if ($id -notmatch '^[a-z0-9][a-z0-9._-]{0,63}$') { throw "invalid command id '$id' (expected a-z 0-9 . - _, max 64)" }
+    }
+    foreach ($m in [regex]::Matches($manifest, '(?m)^\s*command\s*=\s*"([^"]+)"')) {
+        $ref = $m.Groups[1].Value
+        if ($commandIds -notcontains $ref) { throw "menu/keymap references undeclared command '$ref'" }
+    }
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
     }

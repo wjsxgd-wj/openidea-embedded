@@ -2101,7 +2101,7 @@ impl Plugin for EmbeddedPlugin {
                 self.command_action(ctx, |session| session.run_or_queue_job("clean"));
                 Ok(None)
             }
-            "embedded.debug.toggleBreakpoint" => {
+            "embedded.debug.toggle-breakpoint" => {
                 self.toggle_breakpoint_at_cursor(ctx).map_err(Error::Failed)?;
                 Ok(None)
             }

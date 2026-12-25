@@ -203,7 +203,7 @@
 
 | ID | 需求 | 实现 | 验证 |
 |---|---|---|---|
-| U17 | 编辑器右键/快捷键在光标处添加插件断点 | 新增命令 `embedded.debug.toggleBreakpoint`（编辑器右键菜单 + `Ctrl+Alt+F8` / macOS `Cmd+Alt+F8`）；新增 optional `editor.read` 权限读取光标行；使用项目相对路径 `file:line` 保存并切换 | `check_workbench.py` / manifest 校验；手动：编辑器右键或快捷键，Debug 列表出现该断点 |
+| U17 | 编辑器右键/快捷键在光标处添加插件断点 | 新增命令 `embedded.debug.toggle-breakpoint`（编辑器右键菜单 + `Ctrl+Alt+F8` / macOS `Cmd+Alt+F8`）；新增 optional `editor.read` 权限读取光标行；使用项目相对路径 `file:line` 保存并切换 | `check_workbench.py` / manifest 校验；手动：编辑器右键或快捷键，Debug 列表出现该断点 |
 | U18 | 添加后有指示（红点或其它） | OpenIDEA 装饰 API 不能画行号栏 gutter 红点；使用 `set_styled_decorations` 在对应行行尾显示红色 `● BP`（hover 提示 Embedded breakpoint），文件关闭/断点删除时清除；原生行号红点仍属原生 DAP，不混用 | 手动：添加后查看行尾标记；删除断点后标记消失；再次打开文件仍显示 |
 
 
@@ -214,3 +214,10 @@
 - Agent：目标运行时先中断；停稳后 `delete breakpoints` 清空 GDB 断点并按列表重新 `break-insert`，再刷新 break-list；目标已停时立即重建。
 - 这样不再依赖“GDB 编号匹配”删除旧断点，增删后编辑器标记、Debug 列表、GDB 实际断点保持一致。
 - 仍需硬件复测：运行中增/删、暂停时增/删、停止后重开调试、Main 复位后命中。
+
+
+## 命令 ID 清单校验（U20）
+
+- 现象：`contributes.commands[5]: invalid command id "embedded.debug.toggleBreakpoint"`，清单含大写 `B`，插件无法加载。
+- 修复：命令 id 改为 `embedded.debug.toggle-breakpoint`，菜单/快捷键/代码/文档同步更新。
+- 门禁：`scripts/verify.ps1` 的 Manifest 检查新增命令 id 正则校验（`^[a-z0-9][a-z0-9._-]{0,63}$`）以及菜单/快捷键引用必须指向已声明命令，避免再次出现同类问题。
