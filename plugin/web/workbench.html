@@ -324,7 +324,7 @@
         <div class="row" style="margin-bottom:5px">
           <label class="chk"><input type="checkbox" id="onb-autoconfigure" checked>Configure after creation (shows CMake errors in Output)</label>
         </div>
-        <p class="hint">Create files writes CMakeLists.txt, CMakePresets.json, cmake/arm-gcc.cmake, startup/startup.s, linker.ld, src/main.c, README.md and .gitignore (never overwrites existing files; generic Cortex-M startup only, add your board SDK for peripheral init). Flash and debug are handled by the plugin/Agent with no project debug scripts. Or use an existing ELF with the selected debug backend above and skip project generation.</p>
+        <p class="hint">Create files writes CMakeLists.txt, CMakePresets.json, cmake/arm-gcc.cmake, .openidea/settings.toml (enables the Debug CMake preset for OpenIDEA's native build panel), startup/startup.s, linker.ld, src/main.c, README.md and .gitignore (never overwrites existing files; generic Cortex-M startup only, add your board SDK for peripheral init). Flash and debug are handled by the plugin/Agent with no project debug scripts. Or use an existing ELF with the selected debug backend above and skip project generation.</p>
         <div class="onboard-actions">
           <button id="btn-onboard-create" class="primary">Create files</button>
           <button id="btn-onboard-use-elf">Use this ELF</button>

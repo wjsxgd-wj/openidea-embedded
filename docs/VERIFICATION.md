@@ -300,7 +300,7 @@
 
 - 用户确认：**J-Link 与 probe-rs 两条调试链路均正常**（主流程、断点、主工具栏状态按钮与守卫、断点同步等）。
 - 已据此生成 0.1.0 发布候选：
-  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,825 字节，SHA-256 `6acea7d54f611e88b84805c984d1e80fac17edc46e732141a10dde654ca1052c`）
+  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,928 字节，SHA-256 `4ba595e7e0b9be5def5f06dec3ae2e04364d46944b6274d821c0344b96067b68`）
   - Windows Agent：4,839,295 字节，SHA-256 `0f2e9cb72408642543fc964ed15b4617503f6e509bf4f8dc6d478db98c84605e`
   - Linux Agent：3,050,432 字节，SHA-256 `d8f64acb4349e0bdad3f0e26497ddb95ff179f9d30b47632b6e02d0e28b652e2`
   - `release-out/SHA256SUMS.txt` 已更新；插件包通过 `openidea-plugin check`。
@@ -326,6 +326,8 @@
 
 | U42 | HC32F460 全系列目标包（外置） | 外置目标包 `targets/hc32f460/`：`target.json` + `HC32F460-Series.yaml`（probe-rs master，9 个型号、256K/512K Flash 算法）；Config/新工程向导选择目标后自动填 J-Link device `HC32F460xC`/`HC32F460xE`、probe-rs chip、内核与 Flash/RAM；Agent 按 chip 从外置包解析 `--chip-description-path`，显式 YAML 仍优先 | 自动：目标包加载/9 型号内存/J-Link 映射/YAML 解析/flash 参数单测；手动真板：新工程选 HC32F460KETA 后 J-Link/probe-rs Flash+Debug（待用户） |
 | U43 | 外置目标包机制 + CIU32L0 系列（CIU32L051） | Agent 移除内置厂商 YAML，改为运行时扫描目标包目录（请求 `pack_dirs`、`OPENIDEA_EMBEDDED_TARGET_DIRS`、项目 `.openidea/embedded-targets`、用户 `%APPDATA%/openidea-embedded/targets` 或 `~/.config/openidea-embedded/targets`、Agent 可执行文件旁 `targets/`）；新增 `targets/ciu32l0/`（HED.CIU32L0xx_DFP 1.2.6，CIU32L051R8Tx/C8Tx/K8Ux/E8Mx + L040/L041/L061/L071，共 18 型号）；Config 显示已加载目标包，刷新目标即可新增家族，无需重编译；`update-local.ps1` 同步 `targets/` 到 Agent 旁 | 自动：外置包扫描/合并/覆盖/非法包告警/CIU32L051 内存与 Flash 参数单测；`verify.ps1` 通过；手动真板：新工程选 CIU32L051 后 J-Link/probe-rs Flash+Debug（待用户）；注：公开 HED 选型表未找到 CIU32L031（相近为 CIU32L030/CIU32F031） |
+
+| U44 | 新建工程后 OpenIDEA 原生 Build 面板报 CMake Configure 错误 | 现象：插件 Output 里 Configure/Build/Flash/Debug 正常，但原生构建面板执行 `cmake -S . -B build`（默认 NMake，无 nmake/工具链）并显示 `Configuring incomplete`。根因：OpenIDEA 原生 CMake 集成默认不启用 `CMakePresets.json`，落回普通目录/默认生成器。修复：脚手架生成项目级 `.openidea/settings.toml`（`profiles=[]`, `enabledPresets=["Debug"]`, `activeProfile="Debug"`），让原生构建也执行 `cmake --preset Debug`；不生成 run.toml/调试脚本。 | 自动：scaffold 文件/配置单测 + preset configure/build 单测；手动：更新插件后新建工程，原生 Build 面板不再报错（待用户确认）；已有旧测试工程删除旧 `build/` 并补 `.openidea/settings.toml` 后重开 |
 
 ### P0 收尾待用户验收清单
 

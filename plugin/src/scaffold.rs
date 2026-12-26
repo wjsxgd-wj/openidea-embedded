@@ -308,10 +308,21 @@ int main(void) {
         name = project_name
     );
 
+    // OpenIDEA's native CMake integration lists presets but leaves them disabled
+    // until enabled in project settings; without this it falls back to a plain
+    // `cmake -S . -B build` (and on Windows often NMake) and shows a configure
+    // error even though the project itself is valid.
+    let ide_settings = r#"[cmake]
+profiles = []
+enabledPresets = ["Debug"]
+activeProfile = "Debug"
+"#;
+
     let files = vec![
         ("CMakeLists.txt".to_string(), cmake),
         ("CMakePresets.json".to_string(), presets.to_string()),
         ("cmake/arm-gcc.cmake".to_string(), toolchain.to_string()),
+        (".openidea/settings.toml".to_string(), ide_settings.to_string()),
         ("linker.ld".to_string(), linker),
         ("startup/startup.s".to_string(), startup),
         ("src/main.c".to_string(), main_c.to_string()),
@@ -354,6 +365,7 @@ mod tests {
         let names: Vec<&str> = result.files.iter().map(|(p, _)| p.as_str()).collect();
         assert!(names.contains(&"CMakeLists.txt"));
         assert!(names.contains(&"CMakePresets.json"));
+        assert!(names.contains(&".openidea/settings.toml"));
         assert!(names.contains(&"startup/startup.s"));
         assert!(names.contains(&"linker.ld"));
         assert!(names.contains(&"src/main.c"));
@@ -393,8 +405,11 @@ mod tests {
             std::fs::create_dir_all(full.parent().unwrap()).unwrap();
             std::fs::write(full, text).unwrap();
         }
+        let settings = &plan.files.iter().find(|(p, _)| p == ".openidea/settings.toml").unwrap().1;
+        assert!(settings.contains("enabledPresets = [\"Debug\"]"));
+        assert!(settings.contains("activeProfile = \"Debug\""));
         let configure = std::process::Command::new("cmake")
-            .args(["--preset", "Debug"])
+            .args(["--preset", "Debug", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"])
             .current_dir(&dir)
             .output()
             .unwrap();
