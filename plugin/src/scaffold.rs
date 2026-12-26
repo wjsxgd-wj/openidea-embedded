@@ -89,8 +89,10 @@ pub fn plan(params: &Value, root_name: &str) -> Result<ScaffoldPlan, String> {
     let device_raw = params.get("device").and_then(Value::as_str).unwrap_or("");
     let chip = safe_chip(chip_raw)?;
     let device = safe_chip(device_raw)?;
-    let chip = if backend == "probe-rs" { chip } else { String::new() };
-    let jlink_device = if backend == "jlink" { device } else { String::new() };
+    // Keep both tool names even when only one backend is selected now: the
+    // user can switch J-Link <-> probe-rs later without re-entering the target.
+    let jlink_device = device;
+    let probe_rs_chip = chip.clone();
 
     let cmake = format!(
         r#"cmake_minimum_required(VERSION 3.20)
@@ -115,14 +117,14 @@ set_target_properties({name} PROPERTIES
 "#,
         name = project_name,
         core = core,
-        flash_target = if chip.is_empty() {
-            String::new()
-        } else {
+        flash_target = if backend == "probe-rs" && !chip.is_empty() {
             format!(
                 "\nadd_custom_target(flash\n    COMMAND probe-rs download --chip {chip} $<TARGET_FILE:{name}>\n    DEPENDS {name}\n    USES_TERMINAL)\n",
                 chip = chip,
                 name = project_name
             )
+        } else {
+            String::new()
         }
     );
 
@@ -334,7 +336,7 @@ activeProfile = "Debug"
     Ok(ScaffoldPlan {
         project_name,
         files,
-        probe_rs_chip: if backend == "probe-rs" { chip } else { String::new() },
+        probe_rs_chip,
         jlink_device,
         elf_file,
         flash_address: format!("0x{flash_start:08X}"),
@@ -442,5 +444,20 @@ mod tests {
         assert!(result.probe_rs_chip.is_empty());
         assert_eq!(result.jlink_device, "HC32F460xE");
         assert_eq!(result.elf_file, "build/Debug/app.elf");
+    }
+
+    #[test]
+    fn plan_keeps_both_jlink_and_probe_rs_names_for_backend_switching() {
+        let result = plan(
+            &json!({
+                "debugBackend": "jlink",
+                "device": "HC32F460xE",
+                "chip": "HC32F460KETA"
+            }),
+            "app",
+        )
+        .unwrap();
+        assert_eq!(result.jlink_device, "HC32F460xE");
+        assert_eq!(result.probe_rs_chip, "HC32F460KETA");
     }
 }

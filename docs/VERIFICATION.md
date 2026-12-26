@@ -300,7 +300,7 @@
 
 - 用户确认：**J-Link 与 probe-rs 两条调试链路均正常**（主流程、断点、主工具栏状态按钮与守卫、断点同步等）。
 - 已据此生成 0.1.0 发布候选：
-  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,928 字节，SHA-256 `4ba595e7e0b9be5def5f06dec3ae2e04364d46944b6274d821c0344b96067b68`）
+  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（312,391 字节，SHA-256 `ce6a38fc2e296c6edeb3582cde255893da945bbf2d9c6d28dfd167e21440e5f9`）
   - Windows Agent：4,839,295 字节，SHA-256 `0f2e9cb72408642543fc964ed15b4617503f6e509bf4f8dc6d478db98c84605e`
   - Linux Agent：3,050,432 字节，SHA-256 `d8f64acb4349e0bdad3f0e26497ddb95ff179f9d30b47632b6e02d0e28b652e2`
   - `release-out/SHA256SUMS.txt` 已更新；插件包通过 `openidea-plugin check`。
@@ -328,6 +328,8 @@
 | U43 | 外置目标包机制 + CIU32L0 系列（CIU32L051） | Agent 移除内置厂商 YAML，改为运行时扫描目标包目录（请求 `pack_dirs`、`OPENIDEA_EMBEDDED_TARGET_DIRS`、项目 `.openidea/embedded-targets`、用户 `%APPDATA%/openidea-embedded/targets` 或 `~/.config/openidea-embedded/targets`、Agent 可执行文件旁 `targets/`）；新增 `targets/ciu32l0/`（HED.CIU32L0xx_DFP 1.2.6，CIU32L051R8Tx/C8Tx/K8Ux/E8Mx + L040/L041/L061/L071，共 18 型号）；Config 显示已加载目标包，刷新目标即可新增家族，无需重编译；`update-local.ps1` 同步 `targets/` 到 Agent 旁 | 自动：外置包扫描/合并/覆盖/非法包告警/CIU32L051 内存与 Flash 参数单测；`verify.ps1` 通过；手动真板：新工程选 CIU32L051 后 J-Link/probe-rs Flash+Debug（待用户）；注：公开 HED 选型表未找到 CIU32L031（相近为 CIU32L030/CIU32F031） |
 
 | U44 | 新建工程后 OpenIDEA 原生 Build 面板报 CMake Configure 错误 | 现象：插件 Output 里 Configure/Build/Flash/Debug 正常，但原生构建面板执行 `cmake -S . -B build`（默认 NMake，无 nmake/工具链）并显示 `Configuring incomplete`。根因：OpenIDEA 原生 CMake 集成默认不启用 `CMakePresets.json`，落回普通目录/默认生成器。修复：脚手架生成项目级 `.openidea/settings.toml`（`profiles=[]`, `enabledPresets=["Debug"]`, `activeProfile="Debug"`），让原生构建也执行 `cmake --preset Debug`；不生成 run.toml/调试脚本。 | 自动：scaffold 文件/配置单测 + preset configure/build 单测；手动：更新插件后新建工程，原生 Build 面板不再报错（待用户确认）；已有旧测试工程删除旧 `build/` 并补 `.openidea/settings.toml` 后重开 |
+
+| U45 | probe-rs 调试报 `The chip 'HC32F460xE' was not found in the database` | 现象：配置 `debug_backend=probe-rs` 但 `probe_rs_chip` 保存成了 J-Link 器件名 `HC32F460xE`，probe-rs 需要 `HC32F460KETA`。修复：新工程同时保存 J-Link device 与 probe-rs chip（切换后端不丢）；插件启动 probe-rs 调试/烧录前通过已加载目标包把 J-Link 名/空 chip 映射为 probe-rs chip 并回写配置；Config 切换后端时也自动补全/纠正对应字段。 | 自动：scaffold 双字段保留单测、插件 probe-rs chip 映射/空值回退/配置回写单测；手动：旧配置 `HC32F460xE` 更新插件后点 probe-rs Debug 自动纠正为 `HC32F460KETA`，或 Config 重新选目标（待用户确认） |
 
 ### P0 收尾待用户验收清单
 

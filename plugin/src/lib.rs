@@ -1512,14 +1512,14 @@ impl SessionState {
             post_error(kind, "A task is already running. Wait for it to finish or cancel it.");
             return false;
         }
-        let Some(config) = self.config.clone() else {
+        let Some(mut config) = self.config.clone() else {
             post_error(kind, "Configuration is not loaded yet");
             return false;
         };
         if kind == "flash"
             && let Some(tool) = native_flash_tool(&config)
         {
-            return self.start_native_flash(&config, tool);
+            return self.start_native_flash(&mut config, tool);
         }
         let (template, label, chain_flash, job_kind) = match kind {
             "configure" => (&config.configure_cmd, "Configure", false, "configure"),
@@ -1576,6 +1576,59 @@ impl SessionState {
         })
     }
 
+    /// If the user typed the J-Link device name into probe-rs chip (or left
+    /// probe-rs chip empty), map it through the loaded target profile to the
+    /// real probe-rs variant name (e.g. HC32F460xE -> HC32F460KETA).
+    fn probe_chip_for_jlink(&self, jlink: &str) -> Option<String> {
+        let jlink = jlink.trim();
+        if jlink.is_empty() {
+            return None;
+        }
+        let targets = self.devices.as_ref()?.get("targets")?.as_array()?;
+        targets.iter().find_map(|target| {
+            let jlink_device = target["jlinkDevice"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .or_else(|| target["name"].as_str())
+                .unwrap_or("");
+            if !jlink_device.eq_ignore_ascii_case(jlink) {
+                return None;
+            }
+            let probe_chip = target["probeRsChip"]
+                .as_str()
+                .filter(|value| !value.is_empty())
+                .or_else(|| target["name"].as_str())?;
+            Some(probe_chip.to_string())
+        })
+    }
+
+    fn resolved_probe_rs_chip(&self, config: &ProjectConfig) -> String {
+        let chip = config.probe_rs_chip.trim();
+        if !chip.is_empty() {
+            return self.probe_chip_for_jlink(chip).unwrap_or_else(|| chip.to_string());
+        }
+        self.probe_chip_for_jlink(config.jlink_device.trim()).unwrap_or_default()
+    }
+
+    fn ensure_probe_rs_chip(&mut self, config: &mut ProjectConfig) {
+        let resolved = self.resolved_probe_rs_chip(config);
+        if resolved.is_empty() || resolved == config.probe_rs_chip.trim() {
+            return;
+        }
+        let previous = config.probe_rs_chip.trim().to_string();
+        config.probe_rs_chip = resolved.clone();
+        let updated = config.clone();
+        self.config = Some(updated.clone());
+        self.save_config();
+        post(&json!({ "type": "config", "config": updated }));
+        let detail = if previous.is_empty() {
+            format!("probe-rs chip set to {resolved} from the selected target profile.")
+        } else {
+            format!("probe-rs chip corrected from {previous} to {resolved} using the target profile.")
+        };
+        post(&json!({ "type": "notice", "message": detail }));
+    }
+
     fn native_flash_params(&self, config: &ProjectConfig, tool: &str, file: &str) -> Result<Value, String> {
         if file.to_ascii_lowercase().ends_with(".bin") && config.flash_address.trim().is_empty() {
             return Err("Flashing a .bin artifact needs a load address; set Flash address in Config.".into());
@@ -1593,11 +1646,12 @@ impl SessionState {
             params["address"] = json!(config.flash_address.trim());
         }
         if tool == "probe-rs" {
-            if config.probe_rs_chip.trim().is_empty() && config.probe_rs_chip_yaml.trim().is_empty() {
+            let chip = self.resolved_probe_rs_chip(config);
+            if chip.is_empty() && config.probe_rs_chip_yaml.trim().is_empty() {
                 return Err("probe-rs flash needs a chip/target; set it in Config > Debug.".into());
             }
             params["probe_rs"] = json!(config.probe_rs_program);
-            params["chip"] = json!(config.probe_rs_chip.trim());
+            params["chip"] = json!(chip);
             params["chip_yaml"] = json!(config.probe_rs_chip_yaml.trim());
         } else {
             if config.jlink_device.trim().is_empty() {
@@ -1609,7 +1663,10 @@ impl SessionState {
         Ok(params)
     }
 
-    fn start_native_flash(&mut self, config: &ProjectConfig, tool: &str) -> bool {
+    fn start_native_flash(&mut self, config: &mut ProjectConfig, tool: &str) -> bool {
+        if tool == "probe-rs" {
+            self.ensure_probe_rs_chip(config);
+        }
         let file = match self.flash_artifact(config) {
             Ok(file) => file,
             Err(error) => {
@@ -1705,10 +1762,13 @@ impl SessionState {
     }
 
     fn start_debug_session(&mut self) {
-        let Some(config) = self.config.clone() else {
+        let Some(mut config) = self.config.clone() else {
             post_error("debug.start", "Configuration is not loaded yet");
             return;
         };
+        if config.debug_backend == "probe-rs" {
+            self.ensure_probe_rs_chip(&mut config);
+        }
         let elf = match self.debug_elf(&config) {
             Ok(elf) => elf,
             Err(error) => {
@@ -1733,7 +1793,9 @@ impl SessionState {
             params["port"] = json!(config.debug_port);
         }
         if config.debug_backend == "probe-rs" {
-            params["chip"] = json!(config.probe_rs_chip);
+            let chip = self.resolved_probe_rs_chip(&config);
+            let chip = if chip.is_empty() { config.probe_rs_chip } else { chip };
+            params["chip"] = json!(chip);
             params["chip_yaml"] = json!(config.probe_rs_chip_yaml);
             params["probe_rs"] = json!(config.probe_rs_program);
         } else {
@@ -2588,17 +2650,15 @@ impl SessionState {
         config.flash_reset = true;
         config.flash_run = true;
         config.probe_rs_chip_yaml = String::new();
+        config.probe_rs_chip = plan.probe_rs_chip.clone();
+        config.jlink_device = plan.jlink_device.clone();
         if backend == "probe-rs" {
-            config.probe_rs_chip = plan.probe_rs_chip.clone();
-            config.jlink_device = String::new();
             config.flash_cmd = if plan.probe_rs_chip.is_empty() {
                 String::new()
             } else {
                 "cmake --build --preset Debug --target flash".into()
             };
         } else {
-            config.jlink_device = plan.jlink_device.clone();
-            config.probe_rs_chip = String::new();
             config.flash_cmd = String::new();
         }
         let config = sanitize(config);
@@ -3593,6 +3653,57 @@ mod tests {
         assert!(!session.debug_after_build);
         let messages = view_messages(&host);
         assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap().contains("Debug was not started")), "{messages:?}");
+    }
+
+    #[test]
+    fn probe_rs_chip_auto_maps_from_jlink_device_through_target_profile() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            debug_backend: "probe-rs".into(),
+            flash_backend: "probe-rs".into(),
+            jlink_device: "HC32F460xE".into(),
+            probe_rs_chip: "HC32F460xE".into(),
+            flash_file: "build/Debug/app.elf".into(),
+            ..Default::default()
+        });
+        session.devices = Some(json!({
+            "targets": [{
+                "name": "HC32F460KETA",
+                "jlinkDevice": "HC32F460xE",
+                "probeRsChip": "HC32F460KETA"
+            }]
+        }));
+        let config = session.config.clone().unwrap();
+        assert_eq!(session.resolved_probe_rs_chip(&config), "HC32F460KETA");
+        let params = session.native_flash_params(&config, "probe-rs", "build/Debug/app.elf").unwrap();
+        assert_eq!(params["chip"], "HC32F460KETA");
+
+        let mut fixed = config.clone();
+        session.ensure_probe_rs_chip(&mut fixed);
+        assert_eq!(fixed.probe_rs_chip, "HC32F460KETA");
+        assert_eq!(session.config.as_ref().unwrap().probe_rs_chip, "HC32F460KETA");
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("HC32F460KETA")));
+    }
+
+    #[test]
+    fn probe_rs_empty_chip_falls_back_to_jlink_device_mapping() {
+        let session = session_with_config(ProjectConfig {
+            debug_backend: "probe-rs".into(),
+            jlink_device: "CIU32L051R8Tx".into(),
+            probe_rs_chip: String::new(),
+            ..Default::default()
+        });
+        let mut with_devices = session;
+        with_devices.devices = Some(json!({
+            "targets": [{
+                "name": "CIU32L051R8Tx",
+                "jlinkDevice": "CIU32L051R8Tx",
+                "probeRsChip": "CIU32L051R8Tx"
+            }]
+        }));
+        let config = with_devices.config.clone().unwrap();
+        assert_eq!(with_devices.resolved_probe_rs_chip(&config), "CIU32L051R8Tx");
     }
 
     #[test]

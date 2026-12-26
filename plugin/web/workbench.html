@@ -2149,7 +2149,32 @@
     const el = $(id);
     if (el) el.addEventListener("change", saveConfig);
   }
-  $("cfg-debug_backend").addEventListener("change", syncDebugFields);
+  $("cfg-debug_backend").addEventListener("change", () => {
+    syncDebugFields();
+    if (!cfg) return;
+    const backend = $("cfg-debug_backend").value;
+    const jlink = $("cfg-jlink_device").value.trim();
+    const chip = $("cfg-probe_rs_chip").value.trim();
+    let changed = false;
+    if (backend === "probe-rs" && (!chip || chip === jlink)) {
+      const target = deviceTargets.find((t) => {
+        const jt = t.jlinkDevice || t.name;
+        const pt = t.probeRsChip || t.name;
+        return jt === chip || jt === jlink || pt === chip || t.name === jlink;
+      });
+      const mapped = target && (target.probeRsChip || target.name);
+      if (mapped && mapped !== chip) { $("cfg-probe_rs_chip").value = mapped; changed = true; }
+    } else if (backend === "jlink" && (!jlink || jlink === chip)) {
+      const target = deviceTargets.find((t) => {
+        const jt = t.jlinkDevice || t.name;
+        const pt = t.probeRsChip || t.name;
+        return pt === chip || pt === jlink || jt === chip || t.name === chip;
+      });
+      const mapped = target && (target.jlinkDevice || target.name);
+      if (mapped && mapped !== jlink) { $("cfg-jlink_device").value = mapped; changed = true; }
+    }
+    if (changed) saveConfig();
+  });
   $("cfg-flash_backend").addEventListener("change", syncFlashFields);
   $("cfg-flash_file_select").addEventListener("change", () => {
     if (!cfg) return;
