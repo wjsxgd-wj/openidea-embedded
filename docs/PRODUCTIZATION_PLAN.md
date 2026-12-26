@@ -1,6 +1,6 @@
 # OpenIDEA Embedded 产品化实施计划
 
-状态：草案（用于排期与验收）
+状态：0.2.0 实施与验收计划（当前进度见第 9 节和 `docs/REVIEW_REMEDIATION_PLAN.md`）
 估算口径：1 名熟悉 Rust / OpenIDEA 插件 API / 嵌入式调试的开发者；包含开发、单元测试、文档和本地自动验证，**不包含**等待硬件/上游、用户真板验证时间。单位：人日（person-day）。
 
 ## 1. 总览与优先级
@@ -247,7 +247,7 @@
 
 ### Sprint 2（WP2 已实现，自动门禁通过；真板待用户验收）
 
-- Agent：`device.list`（内置常用 Cortex-M 目标 + HC32F460 全系列 9 个型号、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；probe-rs 自动使用内置 HC32F460 target YAML；
+- Agent：`device.list`（内置常用 Cortex-M 目标 + 外置目标包 `targets/` 中 HC32F460/CIU32L0 等家族、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；probe-rs 自动从外置目标包解析并传入对应 target YAML；目标包校验、J-Link 多对一 `jlink_defaults` 与跨包冲突告警见 `docs/REVIEW_REMEDIATION_PLAN.md`；
 - 插件：`ProjectConfig` 增加 `flash_backend/flash_file/flash_address/flash_erase/flash_reset/flash_run`，默认 `flash_backend=command` 保证已有工程行为不变；Config 增加目标选择/刷新和 Flash 配置区；
 - 新工程向导：目标选择器、自动 Configure（可关闭）、自动写入 native Flash 配置与 ELF 产物；工程内仍不生成调试脚本；
 - 验证：Agent 新增 flash/device/job cleanup 单测；插件新增 native flash 参数/旧配置迁移/命令回退/配置单测；`verify.ps1` 通过。

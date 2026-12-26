@@ -39,22 +39,37 @@ fn jlink_commander(params: &Value, gdbserver: &str) -> String {
         return explicit;
     }
     if let Ok(env) = std::env::var("JLINK") {
-        if !env.trim().is_empty() && Path::new(env.trim()).is_file() {
-            return env.trim().to_string();
+        let trimmed = env.trim();
+        if !trimmed.is_empty() && (Path::new(trimmed).is_file() || !trimmed.contains(['/', '\\'])) {
+            return trimmed.to_string();
         }
     }
-    let sibling = if gdbserver.is_empty() {
-        None
-    } else {
-        Path::new(gdbserver).parent().map(|dir| {
-            let name = if cfg!(windows) { "JLink.exe" } else { "JLinkExe" };
-            dir.join(name)
-        })
+    let name = if cfg!(windows) { "JLink.exe" } else { "JLinkExe" };
+    let sibling = |server: &str| -> Option<String> {
+        let parent = Path::new(server).parent()?;
+        if parent.as_os_str().is_empty() {
+            return None;
+        }
+        let candidate = parent.join(name);
+        candidate.is_file().then(|| candidate.to_string_lossy().into_owned())
     };
-    if let Some(path) = sibling.filter(|p| p.is_file()) {
-        return path.to_string_lossy().into_owned();
+    if let Some(path) = sibling(gdbserver) {
+        return path;
     }
-    if cfg!(windows) { "JLink.exe".into() } else { "JLinkExe".into() }
+    // Auto-detected GDB server (env/SEGGER registry/standard install dir):
+    // Commander lives next to it.
+    if let Some(server) = crate::debug::find_jlink_gdbserver()
+        && let Some(path) = sibling(&server)
+    {
+        return path;
+    }
+    if let Some(dir) = crate::debug::find_jlink_install_dir() {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return candidate.to_string_lossy().into_owned();
+        }
+    }
+    name.into()
 }
 
 fn jlink_script(
@@ -136,11 +151,18 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
             let value = string(params, "probe_rs");
             if value.is_empty() { "probe-rs".to_string() } else { value }
         };
-        let chip = string(params, "chip");
+        let requested_chip = string(params, "chip");
+        let fallback_device = string(params, "device");
+        let requested = if requested_chip.is_empty() { fallback_device } else { requested_chip };
+        let mut chip = requested.clone();
         let mut chip_yaml = string(params, "chip_yaml");
-        if chip_yaml.is_empty() && !chip.is_empty() {
-            chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "", Some(params))
+        if !requested.is_empty() {
+            let resolved = crate::device::resolve_probe_rs_chip(&requested, Some(params))
                 .map_err(|error| (-32000, error))?;
+            chip = resolved.chip;
+            if chip_yaml.is_empty() {
+                chip_yaml = resolved.yaml_path;
+            }
         }
         let mut args: Vec<String> = vec!["download".into()];
         if !chip.is_empty() {
@@ -169,6 +191,10 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
         if erase {
             args.push("--chip-erase".into());
         }
+        // probe-rs `download` exposes only a single `--reset` flag (reset the
+        // target after programming); it has no independent reset-vs-run pair.
+        // Treat either requested option as `--reset` and document that mapping
+        // in the Config hint / UI notice rather than pretending they differ.
         if reset || run {
             args.push("--reset".into());
         }
@@ -188,6 +214,14 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
     }
     let protocol_upper = if protocol == "jtag" { "JTAG" } else { "SWD" };
     let program = jlink_commander(params, &string(params, "jlink_gdbserver"));
+    if (program.contains('/') || program.contains('\\')) && !Path::new(&program).is_file() {
+        return Err((
+            -32000,
+            format!(
+                "J-Link Commander not found at `{program}`. Install SEGGER J-Link or set JLINK / JLINK_GDBSERVER, or configure the J-Link GDB Server path in Config > Debug."
+            ),
+        ));
+    }
     let script = jlink_script(
         &file,
         format,
@@ -299,6 +333,23 @@ mod tests {
     }
 
     #[test]
+    fn probe_rs_maps_stale_jlink_device_alias_to_variant_and_yaml() {
+        let file = temp_file("app_alias.elf", b"ELF");
+        let built = build_command(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "HC32F460xE",
+            "pack_dirs": [repo_targets_dir()]
+        }))
+        .unwrap();
+        let args = args_of(&built);
+        assert!(args.contains(&"HC32F460KETA".to_string()), "{args:?}");
+        assert!(!args.contains(&"HC32F460xE".to_string()), "{args:?}");
+        let yaml_pos = args.iter().position(|arg| arg == "--chip-description-path").unwrap();
+        assert!(args[yaml_pos + 1].ends_with("HC32F460-Series.yaml"));
+    }
+
+    #[test]
     fn probe_rs_resolves_ciu32l051_from_external_pack() {
         let file = temp_file("app_ciu32.elf", b"ELF");
         let built = build_command(&json!({
@@ -347,6 +398,23 @@ mod tests {
         assert!(!args.contains(&"--binary-format".to_string()));
         assert!(!args.contains(&"--reset".to_string()));
         assert!(args.contains(&"--chip-erase".to_string()));
+
+        // probe-rs has one combined --reset flag: either requested option maps
+        // to it; requesting both false omits it.
+        for (reset, run) in [(true, false), (false, true), (true, true)] {
+            let built = build_command(&json!({
+                "tool": "probe-rs",
+                "file": file.to_string_lossy(),
+                "chip": "X",
+                "reset": reset,
+                "run": run
+            }))
+            .unwrap();
+            assert!(
+                args_of(&built).contains(&"--reset".to_string()),
+                "reset={reset} run={run} should request probe-rs --reset"
+            );
+        }
     }
 
     #[test]

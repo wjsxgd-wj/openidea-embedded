@@ -56,11 +56,11 @@ Check "Plugin wasm build" {
 }
 
 Check "Docs issue checklist present" {
-    foreach ($doc in @("docs\SPECIFICATION.md", "docs\IMPLEMENTATION_PLAN.md", "docs\VERIFICATION.md", "docs\STRESS.md", "docs\PRODUCTIZATION_PLAN.md")) {
+    foreach ($doc in @("docs\SPECIFICATION.md", "docs\IMPLEMENTATION_PLAN.md", "docs\VERIFICATION.md", "docs\STRESS.md", "docs\PRODUCTIZATION_PLAN.md", "docs\REVIEW_REMEDIATION_PLAN.md")) {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U60")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -68,6 +68,24 @@ Check "Docs issue checklist present" {
 Check "Manifest + package files" {
     $manifest = Get-Content (Join-Path $pluginDir "plugin.toml") -Raw
     if ($manifest -notmatch 'id\s*=\s*"wjsxgd\.embedded"') { throw "plugin id is not wjsxgd.embedded" }
+    $versionMatch = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"')
+    if (-not $versionMatch.Success) { throw "plugin.toml version missing" }
+    $pluginVersion = $versionMatch.Groups[1].Value
+    if ($pluginVersion -notmatch '^\d+\.\d+\.\d+$') { throw "invalid plugin version '$pluginVersion'" }
+    $pluginCargo = Get-Content (Join-Path $pluginDir "Cargo.toml") -Raw
+    if ($pluginCargo -notmatch "(?m)^version\s*=\s*`"$([regex]::Escape($pluginVersion))`"") {
+        throw "plugin/Cargo.toml version does not match plugin.toml ($pluginVersion)"
+    }
+    $rootCargo = Get-Content (Join-Path $repo "Cargo.toml") -Raw
+    if ($rootCargo -notmatch "(?ms)\[workspace\.package\].*?^version\s*=\s*`"$([regex]::Escape($pluginVersion))`"") {
+        throw "workspace version does not match plugin.toml ($pluginVersion)"
+    }
+    foreach ($sourceDir in @("agent\src", "plugin\src", "scripts")) {
+        $privatePatterns = @(('D:/' + 'armtools'), ('D:' + '\openidea'))
+        $hits = Get-ChildItem (Join-Path $repo $sourceDir) -Recurse -File -Include *.rs,*.ps1,*.py |
+            Select-String -Pattern $privatePatterns -SimpleMatch
+        if ($hits) { throw "private development path found in $sourceDir`: $($hits[0].Path):$($hits[0].LineNumber)" }
+    }
     if ($manifest -notmatch 'categories\s*=\s*\["tools"\]') { throw "categories missing" }
     if ($manifest -notmatch 'engines\.openidea\s*=\s*"\^1\.24"') { throw "engine pin missing" }
     if ($manifest -notmatch 'optional\s*=\s*\[[^\]]*"project\.read"[^\]]*"storage"[^\]]*"process:openidea-embedded-agent"[^\]]*\]') {
@@ -173,8 +191,24 @@ Check "Agent concurrency + serial-list stress (no hardware)" {
 }
 
 Check "Release SHA256SUMS consistency" {
+    $manifest = Get-Content (Join-Path $pluginDir "plugin.toml") -Raw
+    $versionMatch = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"')
+    if (-not $versionMatch.Success) { throw "plugin.toml version missing" }
+    $pluginVersion = $versionMatch.Groups[1].Value
     $sums = Join-Path $releaseDir "SHA256SUMS.txt"
     if (-not (Test-Path $sums)) { throw "release-out/SHA256SUMS.txt missing" }
+    $sumsText = Get-Content $sums -Raw
+    $requiredAssets = @(
+        "wjsxgd.embedded-$pluginVersion.oiplugin",
+        "openidea-embedded-targets-$pluginVersion.zip",
+        "openidea-embedded-agent-windows-x86_64.exe",
+        "openidea-embedded-agent-linux-x86_64"
+    )
+    foreach ($asset in $requiredAssets) {
+        if ($sumsText -notmatch "(?m)^[0-9a-fA-F]{64}\s+$([regex]::Escape($asset))\s*$") {
+            throw "SHA256SUMS.txt is missing required asset $asset"
+        }
+    }
     foreach ($line in Get-Content $sums) {
         if (-not $line.Trim()) { continue }
         $parts = $line -split '\s+', 2
@@ -186,14 +220,18 @@ Check "Release SHA256SUMS consistency" {
 }
 
 if (-not $SkipWslCheck) {
-    $pkg = Join-Path $releaseDir "wjsxgd.embedded-0.1.0.oiplugin"
+    $manifest = Get-Content (Join-Path $pluginDir "plugin.toml") -Raw
+    $versionMatch = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"')
+    $pluginVersion = $versionMatch.Groups[1].Value
+    $pkgName = "wjsxgd.embedded-$pluginVersion.oiplugin"
+    $pkg = Join-Path $releaseDir $pkgName
     if (Test-Path $pkg) {
         Check "openidea-plugin check (WSL)" {
             $wsl = Get-Command wsl -ErrorAction SilentlyContinue
             if (-not $wsl) { throw "wsl not found" }
             $env:WSL_UTF8 = "1"
             $repoWsl = "/mnt/" + $repo.Substring(0, 1).ToLower() + ($repo.Substring(2) -replace '\\', '/')
-            $pkgWsl = "$repoWsl/release-out/wjsxgd.embedded-0.1.0.oiplugin"
+            $pkgWsl = "$repoWsl/release-out/$pkgName"
             $cliGz = Join-Path ([IO.Path]::GetTempPath()) "opencode\openidea-plugin-linux-x86_64.gz"
             $setup = "test -x /tmp/openidea-plugin-linux-x86_64"
             if (Test-Path $cliGz) {

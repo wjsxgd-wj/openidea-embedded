@@ -125,6 +125,7 @@ struct WriteRequest {
     text: Vec<u8>,
     gap_ms: u64,
     idle_ms: u64,
+    queued_at: std::time::Instant,
 }
 
 struct Session {
@@ -184,8 +185,9 @@ impl SerialManager {
             .to_owned();
         let baud = params.get("baud").and_then(Value::as_u64).unwrap_or(115200) as u32;
 
+        let io_timeout = Duration::from_millis(50);
         let port = serialport::new(&name, baud)
-            .timeout(Duration::from_millis(100))
+            .timeout(io_timeout)
             .data_bits(DataBits::Eight)
             .parity(Parity::None)
             .stop_bits(StopBits::One)
@@ -198,6 +200,17 @@ impl SerialManager {
         let mut writer_port = port
             .try_clone()
             .map_err(|error| (-32000, format!("cannot clone {name}: {error}")))?;
+        // Windows: COMMTIMEOUTS are not reliably inherited by DuplicateHandle
+        // clones. Without a finite read timeout the reader's synchronous
+        // ReadFile can hold the COM file object and block the writer's
+        // WriteFile until the next RX byte arrives (1-3 s stalls). Set the
+        // timeout explicitly on both clones before dropping the original.
+        reader_port
+            .set_timeout(io_timeout)
+            .map_err(|error| (-32000, format!("cannot set read timeout on {name}: {error}")))?;
+        writer_port
+            .set_timeout(io_timeout)
+            .map_err(|error| (-32000, format!("cannot set write timeout on {name}: {error}")))?;
         drop(port);
 
         self.next_id += 1;
@@ -220,8 +233,19 @@ impl SerialManager {
                     if stop_reader.load(Ordering::Relaxed) {
                         break;
                     }
+                    // Do not keep a synchronous ReadFile pending while idle:
+                    // on Windows that can serialize behind/against WriteFile on
+                    // the same COM file object. Poll available bytes and only
+                    // issue read() when data is ready.
+                    if let Ok(0) = reader_port.bytes_to_read() {
+                        std::thread::sleep(Duration::from_millis(1));
+                        continue;
+                    }
                     match reader_port.read(&mut buf) {
-                        Ok(0) => continue,
+                        Ok(0) => {
+                            std::thread::sleep(Duration::from_millis(1));
+                            continue;
+                        }
                         Ok(n) => {
                             let text = decode_utf8_stream(&mut pending, &buf[..n]);
                             if !text.is_empty() {
@@ -234,6 +258,7 @@ impl SerialManager {
                         Err(error) if error.kind() == std::io::ErrorKind::TimedOut => continue,
                         Err(error) => {
                             let reason = error.to_string();
+                            stop_reader.store(true, Ordering::Relaxed);
                             if let Ok(mut guard) = buffer_reader.lock() {
                                 guard.mark_closed(reason.clone());
                             }
@@ -253,7 +278,7 @@ impl SerialManager {
         let out_writer = out.clone();
         let write_name = name.clone();
         let (write_tx, write_rx) = mpsc::channel::<WriteRequest>();
-        let writer_thread = std::thread::Builder::new()
+        let writer_thread = match std::thread::Builder::new()
             .name(format!("serial-tx-{name}"))
             .spawn(move || {
                 run_writer(
@@ -267,7 +292,19 @@ impl SerialManager {
                     last_rx_ms,
                 )
             })
-            .map_err(|error| (-32000, format!("cannot start writer thread for {name}: {error}")))?;
+        {
+            Ok(handle) => handle,
+            Err(error) => {
+                // Do not leak the already-started reader thread/port clone if
+                // the writer thread cannot be created.
+                stop.store(true, Ordering::Relaxed);
+                let _ = reader_thread.join();
+                return Err((
+                    -32000,
+                    format!("cannot start writer thread for {name}: {error}"),
+                ));
+            }
+        };
 
         self.sessions.lock().unwrap().insert(
             session_id,
@@ -299,8 +336,13 @@ impl SerialManager {
             .write_tx
             .as_ref()
             .ok_or((-32001, format!("serial session {session_id} is closing")))?;
-        tx.send(WriteRequest { text: text.as_bytes().to_vec(), gap_ms, idle_ms })
-            .map_err(|_| (-32000, "serial writer is not running".to_string()))?;
+        tx.send(WriteRequest {
+            text: text.as_bytes().to_vec(),
+            gap_ms,
+            idle_ms,
+            queued_at: std::time::Instant::now(),
+        })
+        .map_err(|_| (-32000, "serial writer is not running".to_string()))?;
         Ok(json!({ "written": text.len(), "queued": true }))
     }
 
@@ -376,38 +418,49 @@ fn run_writer(
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
-        // Wait for a quiet RX line and the minimum gap since the previous TX.
-        // This keeps a burst of quick commands from colliding with the device's
-        // echo/prompt or UART receive interrupt. A bounded wait avoids starving
-        // commands while the device prints continuously.
-        let wait_started = std::time::Instant::now();
-        let max_wait_ms = request.gap_ms.max(request.idle_ms).saturating_mul(4).clamp(150, 1500);
-        loop {
-            if stop.load(Ordering::Relaxed) {
-                return;
-            }
-            let now = now_ms();
-            let mut wait_ms = 0u64;
-            let last_rx = last_rx_ms.load(Ordering::SeqCst);
-            if request.idle_ms > 0 && last_rx > 0 {
-                let age = now.saturating_sub(last_rx);
-                if age < request.idle_ms {
-                    wait_ms = wait_ms.max(request.idle_ms - age);
+        // Pace only back-to-back queued payloads. A single command after an idle
+        // period must be written immediately; waiting for RX quiet here made a
+        // normal click look like a 50-250 ms (or longer) send delay, and
+        // continuous device logging could stretch every command to max_wait.
+        let now0 = now_ms();
+        let back_to_back = needs_write_pacing(last_tx_ms, now0, request.gap_ms);
+        if back_to_back {
+            let wait_started = std::time::Instant::now();
+            let max_wait_ms = request.gap_ms.max(request.idle_ms).saturating_mul(4).clamp(150, 1500);
+            loop {
+                if stop.load(Ordering::Relaxed) {
+                    return;
                 }
-            }
-            if request.gap_ms > 0 && last_tx_ms > 0 {
-                let age = now.saturating_sub(last_tx_ms);
-                if age < request.gap_ms {
-                    wait_ms = wait_ms.max(request.gap_ms - age);
+                let now = now_ms();
+                let mut wait_ms = 0u64;
+                let last_rx = last_rx_ms.load(Ordering::SeqCst);
+                if request.idle_ms > 0 && last_rx > 0 {
+                    let age = now.saturating_sub(last_rx);
+                    if age < request.idle_ms {
+                        wait_ms = wait_ms.max(request.idle_ms - age);
+                    }
                 }
+                if request.gap_ms > 0 {
+                    let age = now.saturating_sub(last_tx_ms);
+                    if age < request.gap_ms {
+                        wait_ms = wait_ms.max(request.gap_ms - age);
+                    }
+                }
+                if wait_ms == 0 || wait_started.elapsed().as_millis() as u64 >= max_wait_ms {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(wait_ms.clamp(1, 15)));
             }
-            if wait_ms == 0 || wait_started.elapsed().as_millis() as u64 >= max_wait_ms {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(wait_ms.clamp(1, 15)));
         }
-        if let Err(error) = port.write_all(&request.text).and_then(|_| port.flush()) {
+        let queue_delay = request.queued_at.elapsed().as_millis() as u64;
+        let write_started = std::time::Instant::now();
+        // Do NOT call SerialPort::flush() here: on Windows it maps to
+        // FlushFileBuffers(), which can block for seconds on some USB-serial
+        // drivers (observed 3-5 s for a 12-byte command). WriteFile already
+        // hands the bytes to the driver; other serial tools do the same.
+        if let Err(error) = port.write_all(&request.text) {
             let reason = format!("serial write failed on {name}: {error}");
+            stop.store(true, Ordering::Relaxed);
             if let Ok(mut guard) = buffer.lock() {
                 guard.mark_closed(reason.clone());
             }
@@ -417,8 +470,20 @@ fn run_writer(
             ));
             break;
         }
+        let write_ms = write_started.elapsed().as_millis() as u64;
+        let total_delay = request.queued_at.elapsed().as_millis() as u64;
+        if total_delay >= 100 {
+            crate::diag::log(format!(
+                "serial write delayed {total_delay} ms (queue/pace {queue_delay} ms, write {write_ms} ms, bytes {})",
+                request.text.len()
+            ));
+        }
         last_tx_ms = now_ms();
     }
+}
+
+fn needs_write_pacing(last_tx_ms: u64, now_ms: u64, gap_ms: u64) -> bool {
+    last_tx_ms != 0 && gap_ms > 0 && now_ms.saturating_sub(last_tx_ms) < gap_ms
 }
 
 fn session_param(params: &Value) -> Result<u64, (i32, String)> {
@@ -537,6 +602,15 @@ mod tests {
             .map(|c| c["text"].as_str().unwrap().len())
             .sum();
         assert!(buffer_bytes <= 64 * 1024 + 1024);
+    }
+
+    #[test]
+    fn only_back_to_back_writes_are_paced() {
+        use super::needs_write_pacing;
+        assert!(!needs_write_pacing(0, 1_000, 60), "first command must be immediate");
+        assert!(needs_write_pacing(1_000, 1_020, 60), "rapid queued command waits");
+        assert!(!needs_write_pacing(1_000, 1_100, 60), "idle command must be immediate");
+        assert!(!needs_write_pacing(1_000, 1_020, 0), "zero gap disables pacing");
     }
 
     #[test]

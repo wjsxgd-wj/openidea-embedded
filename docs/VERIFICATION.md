@@ -1,8 +1,8 @@
 # OpenIDEA Embedded 问题与回归验证清单
 
-> 状态说明：`待修` / `待复验` / `待硬件确认` / `已退役` / `待实施`
+> 状态说明：`待修` / `待复验` / `待硬件确认` / `已退役` / `待实施` / `已修复（自动通过，待用户验收）`
 > 每次修改后逐项更新；`自动` = `scripts/verify.ps1` 或单元测试可覆盖，`手动` = IDE 操作，`硬件` = 需要真实板卡/串口/调试器。
-> 本文件当前保存在 Plan 目录；进入执行阶段后复制为仓库内正式清单（如 `docs/VERIFICATION.md`）并在提交中维护。
+> 顶部 D/S/R/A/N/B/T 表保留为原始验收标准与历史基线（状态以 0.2.0 实施状态、U 系列和 `docs/REVIEW_REMEDIATION_PLAN.md` 为准）；本文件已正式落库并随提交维护。
 
 ## Debug
 
@@ -340,3 +340,31 @@
 5. 上一轮发布候选确认的串口压测/长时间浸泡/干净环境安装仍待用户执行。
 
 - **P0 产品化增量（同版本 0.1.0 重新打包）**：已包含 WP2 设备目标 + Agent 原生 J-Link/probe-rs 烧录、WP3 Watch/内存/反汇编/条件/日志/禁用断点/Run to Cursor、WP4 Build-before-Debug/compile_commands/多产物；自动门禁全部通过。上述新增硬件/交互项尚未由用户验收，需完成本节下方 P0 收尾清单后再对外宣称硬件通过。
+
+## 全局审查问题与修复计划（2026-12-26，U46–U60）
+
+> 来源：对 `feat/p0-productization`（HEAD `6cf43e6`）的全局审查；执行顺序和验收见 `docs/REVIEW_REMEDIATION_PLAN.md`。除 U58（明确后移的后端抽象技术债）外，代码/文档/发布项已在 0.2.0 候选完成并通过纯软件门禁；涉及硬件/真串口/干净机器的最终回归仍需用户执行，未执行前不得标为硬件通过。
+
+| ID | 问题 / 要求 | 修复方向 / 状态 | 验证方式 |
+|---|---|---|---|
+| U46 | 外置目标包未进入发布安装闭环；版本仍为 0.1.0，`verify.ps1` 硬编码旧包名，干净机器只装插件+Agent 时无 HC32F460/CIU32L0 目标包 | 已修复：版本统一 0.2.0；生成 `openidea-embedded-targets-0.2.0.zip`；README 安装步骤说明目标包路径；`verify.ps1` 动态读取版本并校验目标包/四类发布资产/SHA/私有路径 | 自动：`verify.ps1` 通过（含 zip/哈希/版本/签名包 check）；手动：干净机器安装 + 刷新目标（待用户） |
+| U47 | 反汇编发送 `-data-disassemble -- 0`，但 `map_disassembly` 只解析扁平 `asm_insns`，真实 MI 嵌套输出可能为空 | 已修复：改用 mode 1（assembly-only 扁平列表），抽出 `disassemble_command` 并加命令/解析单测 | 自动：Agent 单测通过；手动：J-Link/probe-rs 暂停显示当前指令（待用户） |
+| U48 | probe-rs 的 `to_main()`/`reset()` 仍发送已知会停在 `PC=0/__Vectors` 的 `monitor reset halt`，与启动路径/规格不一致 | 已修复：抽出 `reset_halt_commands(backend)`；J-Link 分开 reset+halt，probe-rs 用其支持的 `monitor reset halt`；启动 load 后仍保持 probe-rs attach-time reset-halt 路径；规格/README 同步 | 自动：`reset_halt_commands_are_backend_specific` 单测；手动：probe-rs Reset/Main 真板复测（待用户） |
+| U49 | J-Link device → probe-rs chip 映射多对一，`find`/`find_map` 盲选第一个（`HC32F460xE` 会选 JETA 而非 KETA） | 已修复：目标包支持 `jlink_defaults`（HC32F460xE→KETA、xC→KCTA）；无默认时仅在唯一候选时自动映射，歧义保留原值；UI 与插件共用映射规则 | 自动：多 variant/默认/歧义单测通过；手动：旧配置映射验证（待用户） |
+| U50 | 脚手架 probe-rs flash target 未传外部目标 `--chip-description-path`；J-Link 无对应 target，后端不对称 | 已修复：脚手架不再生成不完整/不可移植的 CMake flash target；新模式统一由 Agent 原生 flash 执行（带目标包 YAML 解析），并写清文档；配置 `flash_cmd` 留空 | 自动：scaffold 单测断言无 `probe-rs download`/flash target；手动：外部目标工程 Flash（待用户） |
+| U51 | 串口读/写异常退出后 Agent 会话/线程未回收；插件收到 `serial.closed` 未关闭会话；前端 6 秒超时后插件 `serial_connecting` 可能卡住 | 已修复：Agent reader/writer 出错时置 stop 让对端线程退出，open 写线程失败回收读线程；插件收到 `serial.closed` 自动发 `serial.close` 清理；插件侧 6 秒超时复位并关闭迟到连接 | 自动：serial cleanup/timeout 插件单测、Agent 编译/单测通过；手动：真串口拔插/超时/重连（待用户） |
+| U52 | 调试生命周期清理不完整：GDB 退出后 Server 可能残留；Stop 只杀直接进程；插件 sessions 只增不删；暂停态 Server 崩溃可能不触发轮询 | 已修复：GDB stdout 关闭时清理同会话 Server；Stop/GDB/Server 使用统一进程树清理（Windows taskkill /T，Unix 进程组）；AgentSession Drop 负责插件卸载清理；暂停态保持轮询，异常 exited 自动向 Agent 发 stop 释放会话（项目关闭回收仍依赖宿主卸载） | 自动：Agent/插件单测与 verify 通过；手动：Stop/异常退出无残留进程（待用户） |
+| U53 | `job.output`/`debug.console` 低优先级队列静默丢行；Linux 取消仅 `kill -TERM` 直接 pid，不杀进程树 | 已修复：低优先级溢出通过 high lane 发送 `output.overflow` 并在 Output/日志提示；Unix 子进程独立进程组，取消/清理对进程组 TERM+KILL；Windows 保留 taskkill /T /F | 自动：`low_lane_overflow_is_reported_on_the_high_lane`、Windows cancel 测试、Linux cargo check；手动：Linux/WSL 取消构建（待用户） |
+| U54 | `debug_startup_stop` 无条件置位且 halted/stopped 不清除，`run_to_main=false` 时初始 stop 可能被吞 | 已修复：仅 `debug_run_to_main` 时置位；halted/running/exited/idle 清除；失败复位；新增 `run_to_main=false` 测试 | 自动：`disabling_run_to_main_does_not_suppress_the_initial_stop` 通过；硬件回归待用户 |
+| U55 | `toolchain.detect` 同步启动一次性 Agent、无超时并阻塞插件线程；J-Link 版本未真正检测 | 已修复：工具链检测复用持久 Agent 的异步 pending 通道；Agent 每个 tool 探测 5 秒超时；J-Link 检测仅报告路径（不再虚假宣称已查询版本，版本查询仍留启动时） | 自动：持久 Agent pending 单测、verify；手动：检测期间 UI 不阻塞（待用户） |
+| U56 | probe-rs flash 将 `reset`/`run` 合并成 `--reset`，与配置语义不一致 | 已修复：明确 probe-rs 仅有一个合并 `--reset` 能力，Agent 映射 + 四组合参数单测；插件启动时提示、Config 文案说明；J-Link 保持独立 reset/run | 自动：flash reset/run 组合单测通过；手动：真板验证（待用户） |
+| U57 | 目标包 schema 未校验、缺字段 variant 仍可选、跨包同名冲突、`probeRsChip` 覆写后 YAML 解析不匹配、单 Flash/RAM 模型限制 | 已修复（校验部分）：schema=1 校验、core/Flash/RAM 必填与范围溢出校验、pack 内重复 variant 拒绝、跨包同名忽略并告警、`jlink_defaults` variant 校验、`resolve_probe_rs_chip_yaml` 同时匹配 `name`/`probeRsChip`；单 Flash/RAM 模型限制已写入文档 | 自动：非法包/缺字段/重复/覆写 chip/默认映射单测通过；多区域模型为后续扩展项 |
+| U58 | 后端差异集中在 `if backend ==` 分支，扩展到 OpenOCD/ST-Link 成本高 | 待实施（0.2 后技术债）：已将 reset/halt 序列集中到 `reset_halt_commands`，完整 DebugBackend/FlashBackend trait 抽象按计划后移 | 自动：现有两后端行为测试保持不变；后续评审 |
+| U59 | 含本机私有路径 `D:/armtools`；WS relay 死代码/依赖和过期权限提示；未使用字段/函数/依赖 warning | 已修复：移除 `D:/armtools` 与脚本私有默认路径；删除 Agent `ws.rs`、插件 WS 死路径及 `futures-util`/`tokio-tungstenite` 依赖；清理未使用字段/函数/`thiserror`；`update-local.ps1` 删除过期 events/net 提示 | 自动：`verify.ps1` 私有路径扫描、`cargo check` 0 源码 warning；无 WS 依赖 |
+| U60 | 根 README/VERIFICATION/SPEC/PRODUCTIZATION/IMPLEMENTATION_PLAN 过期或状态矛盾；版本/哈希/registry/PUBLISHING/发布资产未收口 | 已修复：README 中英文同步功能/安装/协议/测试/限制；VERIFICATION 标记历史表说明并更新 U 项；SPEC/PLAN/PUBLISHING/registry 更新；统一版本 0.2.0；重建 Windows/Linux Agent、插件 wasm、签名包、目标包 zip 与 SHA256SUMS；签名包 check 通过 | 自动：`verify.ps1` 全部通过（含签名 check/资产哈希/文档检查）；手动：干净机器验收（待用户） |
+| U61 | probe-rs 调试仍报 `The chip 'HC32F460xE' was not found in the database`：U45 映射只在插件已加载 device.list 时生效，旧配置/目标列表未返回时仍把 J-Link 别名传给 probe-rs | 已修复：Agent 在 `debug.start`/`flash.start` 前通过外置目标包统一解析 chip（支持 variant 名、`probeRsChip`、`jlink_defaults`、唯一 `jlinkDevice` 匹配，歧义报错）；插件额外传 `device` 兜底并在 device.list 返回后自动纠正 `probe_rs_chip`；补 Agent 别名解析与 flash 别名单测 | 自动：51 Agent 测试/55 插件测试、verify 通过；用户已确认 probe-rs/J-Link 均可进入调试（2026-12-26） |
+| U62 | probe-rs 可以进入调试但加载后未停在 `main`，而是运行到 `Default_Handler`（`debug_load=true` 且 GDB `load` 后未重新建立 reset-halt 状态，SP/PC/VTOR 仍为旧固件状态导致 HardFault；旧实现跳过 probe-rs 的 `monitor reset halt`，因为会停在 `PC=0`） | 已修复：probe-rs 在 `load=true && reset_halt=true` 时，Agent 启动 GDB 前先执行 Agent 原生 `probe-rs download`（复用目标包 YAML 解析与校验，180s 超时），随后新起 GDB server 仍使用 `--reset-halt` 确保从新固件复位状态运行；`tbreak main` + continue 复用该干净状态。J-Link 继续走 GDB `load` + 重新 reset/halt | 自动：`probe_rs_preflashes_instead_of_using_gdb_load_with_reset_halt` 与 51 Agent 测试/verify 通过；用户已确认 probe-rs/J-Link 均可调试且停在 main（2026-12-26） |
+| U63 | J-Link 原生烧录报 `failed to start JLink.exe: program not found`（新工程/配置未显式填写 jlink_gdbserver 时，Agent 只回退 PATH 上的 JLink.exe；SEGGER 安装目录不在 PATH） | 已修复：`find_jlink_install_dir` 通过环境变量、SEGGER Windows 注册表 `SOFTWARE\SEGGER\J-Link\InstallPath`（HKLM/HKCU 及 WOW6432Node）与标准安装目录通用探测；`find_jlink_gdbserver` 与 `flash::jlink_commander` 优先使用显式路径/同目录 JLink.exe，其次自动探测目录，找不到带路径的 exe 时给出可操作错误 | 自动：52 Agent 测试/verify 通过；用户已确认 J-Link Flash/调试可用（2026-12-26） |
+| U64 | 串口响应慢、发送后有时 1–3 秒才显示回传（日志 `serial first reply 850/1501/1299/2945 ms`，且无 `serial RX drain lag`，说明延迟在发送节流/轮询链路） | 已修复：Agent 发送线程仅对连续排队命令做 gap/idle 节流，空闲后单条命令立即写入（超 100ms 记录队列延迟）；页面串口轮询从 `requestAnimationFrame` 改为稳定 `setTimeout`（20ms 快轮询/60ms 空闲），避开窗口遮挡/不重绘时 rAF 暂停；`serial.tick` 不再反复重新调度宿主 250ms 定时器，减少调度抖动；补 `only_back_to_back_writes_are_paced` 单测 | 自动：52 Agent 测试/55 插件测试、`verify.ps1` 通过；用户已确认串口不再慢（2026-12-26） |
+| U65 | 去掉节流后日志仍显示 `serial write delayed 4788 ms (queue/pace 0 ms, bytes 12)`：耗时发生在 `SerialPort::flush()`（Windows 映射为 `FlushFileBuffers`），部分 USB-serial 驱动会阻塞数秒；其它串口工具只 WriteFile 所以不慢 | 已修复：移除 `port.flush()`，只调用 `write_all` 将字节交给驱动；延迟日志拆分 `queue/pace` 与 `write` 耗时便于继续诊断；保持连续排队命令节流与页面轮询优化 | 自动：52 Agent 测试/55 插件测试、verify 通过；用户已确认串口不再慢（2026-12-26） |
+| U66 | 去掉 flush 后 `write_all` 仍偶发阻塞 214–3718 ms（`queue/pace 0 ms, write 214..3718 ms`）：`try_clone()` 后 COM 句柄未可靠继承 `COMMTIMEOUTS`，读线程同步 `ReadFile` 持有串口文件对象，写线程 `WriteFile` 被阻塞到下一次 RX 到达；其它串口工具使用合理超时/异步 I/O 所以不慢 | 已修复：创建读/写 clone 后分别显式 `set_timeout(50ms)`（打开前也设置）；读线程改为先 `bytes_to_read()` 判断，无数据时 1ms 退避、不发起挂起的同步 `ReadFile`，有数据才读，彻底避免阻塞写线程；`Ok(0)` 同样退避；继续保留 write 耗时日志便于复核 | 自动：52 Agent 测试/55 插件测试、verify 通过；用户已确认串口不慢（2026-12-26） |

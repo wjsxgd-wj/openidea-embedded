@@ -53,6 +53,12 @@ Minimal `target.json`:
   A manually configured `probe_rs_chip_yaml` still takes precedence.
 - `jlink_devices` maps probe-rs variant names to J-Link device names. Variants
   not present in the map use their own name as the J-Link device name.
+- Optional `jlink_defaults` maps an ambiguous J-Link device name (one shared by
+  several variants) to the preferred probe-rs variant name. Without this map,
+  the plugin only auto-maps a J-Link device when exactly one variant matches;
+  otherwise it leaves the user's value untouched and reports an error instead of
+  silently guessing a different chip. Example:
+  `"jlink_defaults": { "MYCHIPxE": "MYCHIPLQFP100" }`.
 - Optional `variants` array can override any field or add a chip that is not in
   the YAML. Supported fields: `name`, `core`, `flashStart`, `flashSize`,
   `ramStart`, `ramSize`, `jlinkDevice`, `probeRsChip`.

@@ -12,7 +12,7 @@ param(
     [switch]$Build,
     [switch]$NoStop,
     [switch]$NoStart,
-    [string]$OpenIdeaExe = "D:\openidea\openidea.exe"
+    [string]$OpenIdeaExe = $env:OPENIDEA_EXE
 )
 
 $ErrorActionPreference = "Stop"
@@ -107,11 +107,11 @@ Write-Host "Linked plugin: $resolvedPlugin"
 Write-Host "Plugin wasm : $pluginWasm ($((Get-Item $pluginWasm).Length) bytes, $((Get-Item $pluginWasm).LastWriteTime.ToString('HH:mm:ss')))"
 
 if (-not $NoStart) {
-    if (Test-Path $OpenIdeaExe) {
+    if ($OpenIdeaExe -and (Test-Path $OpenIdeaExe)) {
         Write-Host "== Starting OpenIDEA =="
         Start-Process $OpenIdeaExe
     } else {
-        Write-Host "OpenIDEA not found at $OpenIdeaExe; start it manually."
+        Write-Host "OpenIDEA path not configured (set OPENIDEA_EXE or -OpenIdeaExe); start it manually."
     }
 }
 
@@ -119,5 +119,4 @@ Write-Host ""
 Write-Host "Done. After OpenIDEA starts:"
 Write-Host "  1) Settings > Plugins > OpenIDEA Embedded > Permissions:"
 Write-Host "     re-select process:openidea-embedded-agent (the Agent hash changed)."
-Write-Host "     Keep 'events' and 'net:127.0.0.1' granted."
 Write-Host "  2) Open the Embedded tool window (or restart it) so the new web page loads."

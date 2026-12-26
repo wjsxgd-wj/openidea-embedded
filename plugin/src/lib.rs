@@ -6,8 +6,8 @@ use config::{
     BreakpointMeta, ProjectConfig,
 };
 use openidea_plugin::{
-    host::{self, Child, Command, WebSocketRequest},
-    register_plugin, DecorationColors, Error, Event, EventKind, Invocation, LogLevel, Plugin, Position, Range,
+    host::{self, Child, Command},
+    register_plugin, DecorationColors, Error, Event, Invocation, LogLevel, Plugin, Position, Range,
     StyledDecoration, views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
@@ -25,22 +25,12 @@ const AGENT_HELP: &str = "Download the companion OpenIDEA Embedded Agent from ht
 const WORKBENCH_VIEW: &str = "embedded.workbench";
 /// `host::schedule` rejects delays below 250 ms, so the Agent poll timer uses
 /// exactly that; an invalid delay would silently leave us without timers.
-/// The host background-WebSocket relay is currently disabled: in 0.1.62 its
-/// `websocket-ready` delivery could stop after connecting, which left jobs and
-/// debug events stuck while stdout was ignored. Page-driven `serial.tick`
-/// polling on stdout is fast for serial and the 250 ms timer handles jobs/debug.
-const WS_RELAY_ENABLED: bool = false;
+/// Stdout polling is the single transport: the old loopback WebSocket relay
+/// was unreliable on OpenIDEA 0.1.62 and has been removed. Page-driven
+/// `serial.tick` polling on stdout is fast for serial; the 250 ms timer handles
+/// jobs/debug and runs even when the page is hidden.
 const POLL_MS: u32 = 250;
-/// While the event-driven WebSocket relay is connected there is no 250 ms poll;
-/// this slow watchdog only notices an Agent process that died without closing
-/// the socket cleanly and keeps the plugin session from being idle-reclaimed.
-const WS_WATCH_MS: u32 = 2000;
-/// The host rejects drain limits outside the small per-call window (256 is
-/// rejected as "invalid drain limit"); 16 stays inside the small window and
-/// the loop drains the rest.
-const WS_DRAIN_LIMIT: u32 = 16;
 const POLL_TIMER_PREFIX: &str = "embedded.poll.";
-const WS_TIMER_PREFIX: &str = "embedded.ws.";
 const OUTPUT_CHANNEL: &str = "embedded-serial";
 const SERIAL_LOG_CAP: usize = 2 * 1024 * 1024;
 const SNAPSHOT_LOG_CAP: usize = 128 * 1024;
@@ -72,8 +62,7 @@ fn post_error(op: &str, message: &str) {
 // ---------------------------------------------------------------------------
 
 /// Extracts the JSON-RPC `result` from the Agent's stdout. The Agent may emit
-/// notifications first (for example the `agent.transport` WebSocket relay
-/// announcement), so skip lines without an `id` and use the response line.
+/// notifications first, so skip lines without an `id` and use the response line.
 fn parse_agent_stdout(stdout: &str) -> Result<Value, String> {
     let mut saw_line = false;
     let mut invalid: Option<String> = None;
@@ -211,13 +200,14 @@ enum Pending {
     GlobArtifacts,
     SerialList,
     SerialOpen { port: String, baud: u32 },
-    SerialClose,
+    SerialClose { session_id: u64 },
     SerialRead,
     SerialWrite,
     StartJob { kind: String, label: String, chain_flash: bool },
     CancelJob,
     DebugStart,
     DebugCommand,
+    ToolchainDetect,
     Diagnostics,
 }
 
@@ -226,6 +216,12 @@ struct AgentSession {
     buf: String,
     next_id: u64,
     pending: HashMap<u64, Pending>,
+}
+
+impl Drop for AgentSession {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+    }
 }
 
 struct JobState {
@@ -258,6 +254,9 @@ struct SessionState {
     serial_session: Option<u64>,
     serial_connecting: bool,
     serial_connect_started: Option<Instant>,
+    /// A connect request timed out before the Agent answered; a late success
+    /// must immediately close the newly created Agent session.
+    serial_connect_timed_out: bool,
     serial_send_started: Option<Instant>,
     serial_port: Option<(String, u32)>,
     /// Highest serial RX chunk sequence already consumed by the plugin.
@@ -290,13 +289,6 @@ struct SessionState {
     inspect_pending: bool,
     /// A user-requested "re-detect project" is waiting for project.inspect.
     redetect_pending: bool,
-    // ----- event-driven transport (loopback WebSocket relay) -----------------
-    /// Loopback WebSocket URL announced by the Agent (`agent.transport`).
-    ws_url: Option<String>,
-    ws: Option<host::WebSocket>,
-    ws_id: Option<u64>,
-    ws_subscribed: bool,
-    ws_failed: bool,
     // ----- debugger ---------------------------------------------------------
     debug_state: String,
     debug_stop: Value,
@@ -319,7 +311,6 @@ struct EmbeddedPlugin {
     /// Project root most recently served; floating tool windows have no project
     /// of their own and fall back to it.
     last_root: Option<String>,
-    toolchain: Option<Value>,
     last_action: String,
 }
 
@@ -363,140 +354,37 @@ fn poll_timer_id(root: &str) -> String {
     format!("{POLL_TIMER_PREFIX}{:016x}", path_hash(root))
 }
 
-fn ws_timer_id(root: &str) -> String {
-    format!("{WS_TIMER_PREFIX}{:016x}", path_hash(root))
-}
-
 impl SessionState {
-    fn ws_active(&self) -> bool {
-        self.ws.is_some() && self.ws_id.is_some()
-    }
-
     fn needs_poll(&self) -> bool {
-        // With the loopback WebSocket relay connected, every response and
-        // notification arrives through `websocket-ready` events, so the 250 ms
-        // stdout poll timer is not needed at all.
-        if self.ws_active() {
-            return false;
-        }
         match &self.agent {
             None => false,
             Some(agent) => {
                 !agent.pending.is_empty()
                     || self.active_job.is_some()
                     || self.serial_session.is_some()
-                    || self.debug_state == "running"
-                    || self.debug_state == "starting"
+                    || self.serial_connecting
+                    || matches!(self.debug_state.as_str(), "running" | "starting" | "halted" | "stopped")
             }
-        }
-    }
-
-    /// Connects the host-owned background WebSocket to the Agent relay when
-    /// `events` and `net:127.0.0.1` are granted. On any failure the session
-    /// keeps working through the stdout poll fallback.
-    fn ensure_websocket(&mut self, ctx: &Invocation) {
-        if !WS_RELAY_ENABLED {
-            return;
-        }
-        if self.ws_active() || self.ws_failed {
-            return;
-        }
-        let Some(url) = self.ws_url.clone() else { return };
-        let Some(project) = ctx.project() else { return };
-        if project.root().ok().as_deref() != Some(self.project_root.as_str()) {
-            return;
-        }
-        if !self.ws_subscribed {
-            match host::subscribe(EventKind::WebsocketReady) {
-                Ok(()) => self.ws_subscribed = true,
-                Err(error) => {
-                    self.ws_failed = true;
-                    host::log(
-                        LogLevel::Info,
-                        &format!("openidea-embedded: event stream unavailable (grant 'events'; using 250 ms polling): {error}"),
-                    );
-                    return;
-                }
-            }
-        }
-        let request = WebSocketRequest { url, headers: Vec::new(), subprotocol: String::new() };
-        match host::WebSocket::connect(&project, &request) {
-            Ok(ws) => {
-                self.ws_id = Some(ws.id());
-                self.ws = Some(ws);
-                // Replace any pending 250 ms poll timer with the slow watchdog.
-                self.arm_poll();
-                host::log(LogLevel::Info, "openidea-embedded: event-driven Agent transport connected");
-            }
-            Err(error) => {
-                self.ws_failed = true;
-                host::log(
-                    LogLevel::Info,
-                    &format!("openidea-embedded: event stream unavailable (grant 'events' and 'net:127.0.0.1'; using 250 ms polling): {error}"),
-                );
-            }
-        }
-    }
-
-    /// Drains every complete JSON line delivered by the Agent over the
-    /// loopback WebSocket and processes them exactly like stdout lines.
-    fn drain_websocket(&mut self) {
-        let mut lines: Vec<String> = Vec::new();
-        let mut closed = false;
-        if let Some(ws) = self.ws.as_ref() {
-            loop {
-                match ws.drain(WS_DRAIN_LIMIT) {
-                    Ok(batch) => {
-                        let had_messages = !batch.messages.is_empty();
-                        for bytes in batch.messages {
-                            let text = String::from_utf8_lossy(&bytes);
-                            for line in text.lines() {
-                                let line = line.trim();
-                                if !line.is_empty() {
-                                    lines.push(line.to_string());
-                                }
-                            }
-                        }
-                        if batch.closed {
-                            closed = true;
-                            break;
-                        }
-                        if !had_messages {
-                            break;
-                        }
-                    }
-                    Err(error) => {
-                        host::log(LogLevel::Warn, &format!("openidea-embedded: websocket drain failed: {error}"));
-                        closed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        if closed {
-            self.ws = None;
-            self.ws_id = None;
-            self.ws_failed = true;
-        }
-        for line in lines {
-            self.handle_agent_line(&line);
-        }
-        if closed {
-            // Check whether the Agent process exited, and fall back to stdout
-            // polling only if it is still running.
-            self.poll_agent();
         }
     }
 
     fn arm_poll(&self) {
-        if self.ws_active() {
-            let _ = host::schedule(&ws_timer_id(&self.project_root), WS_WATCH_MS);
-        } else if self.needs_poll() {
+        if self.needs_poll() {
             let _ = host::schedule(&poll_timer_id(&self.project_root), POLL_MS);
         }
     }
 
     fn agent_request(&mut self, method: &str, params: Value, pending: Pending) -> Result<(), String> {
+        self.agent_request_with_arm(method, params, pending, true)
+    }
+
+    fn agent_request_with_arm(
+        &mut self,
+        method: &str,
+        params: Value,
+        pending: Pending,
+        arm: bool,
+    ) -> Result<(), String> {
         let Some(agent) = self.agent.as_mut() else {
             return Err("Agent is not running".to_string());
         };
@@ -508,7 +396,9 @@ impl SessionState {
             .write(&format!("{line}\n"))
             .map_err(|error| format!("Cannot write to Agent: {error}"))?;
         agent.pending.insert(id, pending);
-        self.arm_poll();
+        if arm {
+            self.arm_poll();
+        }
         Ok(())
     }
 
@@ -608,13 +498,33 @@ impl SessionState {
 
     fn poll_agent(&mut self) {
         self.poll_agent_impl(true);
+        self.check_serial_connect_timeout();
         // Keep pulling serial RX even when the page is hidden or its rAF loop is
         // throttled: the Agent ring buffer must not be the only consumer.
         if self.serial_session.is_some() && !self.serial_connecting {
-            if let Err(error) = self.request_serial_read() {
+            if let Err(error) = self.request_serial_read(true) {
                 host::log(LogLevel::Warn, &format!("openidea-embedded: serial.read request failed: {error}"));
             }
         }
+    }
+
+    fn check_serial_connect_timeout(&mut self) {
+        if !self.serial_connecting {
+            return;
+        }
+        let Some(started) = self.serial_connect_started else { return };
+        if started.elapsed().as_secs() < 6 {
+            return;
+        }
+        self.serial_connecting = false;
+        self.serial_connect_started = None;
+        self.serial_connect_timed_out = true;
+        post(&json!({
+            "type": "serialStatus",
+            "connected": false,
+            "error": "Serial connection timed out after 6 seconds.",
+        }));
+        post_error("serial.connect", "Serial connection timed out after 6 seconds. Check the port and try again.");
     }
 
     /// `arm` is false for page-driven `serial.tick` calls: they poll directly at
@@ -623,28 +533,20 @@ impl SessionState {
     fn poll_agent_impl(&mut self, arm: bool) {
         let mut lines: Vec<String> = Vec::new();
         let mut ended: Option<String> = None;
-        // While the WebSocket relay is active, stdout carries a duplicate of
-        // every line already delivered over the relay; poll only for process
-        // status and discard the text so nothing is handled twice.
-        let ws_active = self.ws_active();
         if let Some(agent) = self.agent.as_mut() {
             match agent.child.poll(64 * 1024) {
                 Ok(chunk) => {
                     if !chunk.stdout.is_empty() {
-                        if ws_active {
+                        agent.buf.push_str(&chunk.stdout);
+                        while let Some(pos) = agent.buf.find('\n') {
+                            let line: String = agent.buf.drain(..=pos).collect();
+                            let line = line.trim().to_string();
+                            if !line.is_empty() {
+                                lines.push(line);
+                            }
+                        }
+                        if agent.buf.len() > 4 * 1024 * 1024 {
                             agent.buf.clear();
-                        } else {
-                            agent.buf.push_str(&chunk.stdout);
-                            while let Some(pos) = agent.buf.find('\n') {
-                                let line: String = agent.buf.drain(..=pos).collect();
-                                let line = line.trim().to_string();
-                                if !line.is_empty() {
-                                    lines.push(line);
-                                }
-                            }
-                            if agent.buf.len() > 4 * 1024 * 1024 {
-                                agent.buf.clear();
-                            }
                         }
                     }
                     if let Some(status) = chunk.status {
@@ -659,9 +561,6 @@ impl SessionState {
         }
         if let Some(reason) = ended {
             self.agent = None;
-            self.ws = None;
-            self.ws_id = None;
-            self.ws_failed = true;
             self.active_job = None;
             self.serial_session = None;
             self.chain_flash_after_build = false;
@@ -687,13 +586,6 @@ impl SessionState {
         if let Some(method) = value.get("method").and_then(Value::as_str) {
             let params = &value["params"];
             match method {
-                "agent.transport" => {
-                    if let Some(url) = params["websocket"].as_str() {
-                        if url.starts_with("ws://127.0.0.1:") {
-                            self.ws_url = Some(url.to_owned());
-                        }
-                    }
-                }
                 "job.output" => {
                     let text = params["text"].as_str().unwrap_or("");
                     self.feed_build_diagnostics(text, params["jobId"].as_u64().unwrap_or(0));
@@ -715,29 +607,77 @@ impl SessionState {
                     }));
                 }
                 "job.exit" => self.on_job_exit(params),
+                "output.overflow" => {
+                    let dropped = params["dropped"].as_u64().unwrap_or(0);
+                    let text = format!("\n[output queue overflow: {dropped} low-priority line(s) dropped]\n");
+                    host::log(
+                        LogLevel::Warn,
+                        &format!("openidea-embedded: {text}"),
+                    );
+                    post(&json!({
+                        "type": "log",
+                        "jobId": Value::Null,
+                        "stream": "stderr",
+                        "text": text,
+                    }));
+                }
                 "serial.data" => {
                     // Legacy push path; current Agents deliver RX via serial.read.
                     let text = params["text"].as_str().unwrap_or("").to_owned();
                     self.handle_serial_chunk(&text, params.get("ts").and_then(Value::as_u64));
                 }
                 "serial.closed" => {
-                    self.serial_session = None;
-                    post(&json!({
-                        "type": "serialStatus",
-                        "connected": false,
-                        "error": params["reason"].as_str().unwrap_or("serial port closed"),
-                    }));
+                    let closed_id = params["sessionId"].as_u64();
+                    if let Some(id) = closed_id {
+                        // Always ask the Agent actor to release the dead session
+                        // (threads/handles/2 MiB ring buffer); only update UI
+                        // state if this is the session the page currently owns.
+                        let is_current = self.serial_session == Some(id);
+                        if is_current || self.serial_session.is_none() {
+                            self.serial_session = None;
+                            self.serial_read_pending = false;
+                            post(&json!({
+                                "type": "serialStatus",
+                                "connected": false,
+                                "error": params["reason"].as_str().unwrap_or("serial port closed"),
+                            }));
+                        }
+                        if let Err(error) = self.agent_request(
+                            "serial.close",
+                            json!({ "sessionId": id }),
+                            Pending::SerialClose { session_id: id },
+                        ) {
+                            host::log(
+                                LogLevel::Warn,
+                                &format!("openidea-embedded: serial cleanup failed: {error}"),
+                            );
+                        }
+                    } else {
+                        self.serial_session = None;
+                        self.serial_read_pending = false;
+                        post(&json!({
+                            "type": "serialStatus",
+                            "connected": false,
+                            "error": params["reason"].as_str().unwrap_or("serial port closed"),
+                        }));
+                    }
                 }
                 "debug.state" => {
                     let state = params["state"].as_str().unwrap_or("idle").to_string();
                     host::log(LogLevel::Info, &format!("openidea-embedded: debug.state {state}"));
-                    if state == "running" || state == "exited" || state == "idle" {
+                    let was_exited = self.debug_state == "exited";
+                    if matches!(state.as_str(), "running" | "halted" | "exited" | "idle") {
                         self.debug_startup_stop = false;
                     }
                     self.debug_state = state.clone();
                     self.update_debug_context();
                     post(&json!({ "type": "debugState", "state": state, "sessionId": params.get("sessionId") }));
-                    if state == "running" || state == "starting" {
+                    if state == "exited" && !was_exited && self.agent.is_some() {
+                        // Release the Agent's debug actor/session even when GDB or
+                        // its server crashes without the user pressing Stop.
+                        let _ = self.agent_request("debug.stop", json!({}), Pending::DebugCommand);
+                    }
+                    if matches!(state.as_str(), "running" | "starting" | "halted" | "stopped") {
                         self.arm_poll();
                     }
                 }
@@ -861,6 +801,17 @@ impl SessionState {
             Pending::DeviceList => {
                 self.devices = Some(result.clone());
                 post(&json!({ "type": "devices", "devices": result }));
+                // Once target packs are loaded, correct a stale J-Link alias
+                // saved in probe_rs_chip even before the user starts Debug/Flash.
+                if let Some(config) = self.config.clone()
+                    && (config.debug_backend == "probe-rs" || config.flash_backend == "probe-rs")
+                {
+                    let resolved = self.resolved_probe_rs_chip(&config);
+                    if !resolved.is_empty() && resolved != config.probe_rs_chip.trim() {
+                        let mut fixed = config;
+                        self.ensure_probe_rs_chip(&mut fixed);
+                    }
+                }
             }
             Pending::GlobElf => {
                 self.elf = Some(result.clone());
@@ -880,27 +831,51 @@ impl SessionState {
                 post(&json!({ "type": "ports", "ports": ports, "error": Value::Null }));
             }
             Pending::SerialOpen { port, baud } => {
-                self.serial_session = result["sessionId"].as_u64();
-                self.serial_connecting = false;
                 if let Some(started) = self.serial_connect_started.take() {
                     host::log(
                         LogLevel::Info,
                         &format!("openidea-embedded: serial connect took {} ms", started.elapsed().as_millis()),
                     );
                 }
+                if self.serial_connect_timed_out {
+                    self.serial_connect_timed_out = false;
+                    self.serial_connecting = false;
+                    if let Some(session_id) = result["sessionId"].as_u64() {
+                        if let Err(error) = self.agent_request(
+                            "serial.close",
+                            json!({ "sessionId": session_id }),
+                            Pending::SerialClose { session_id },
+                        ) {
+                            host::log(
+                                LogLevel::Warn,
+                                &format!("openidea-embedded: late serial close failed: {error}"),
+                            );
+                        }
+                    }
+                    post(&json!({
+                        "type": "serialStatus",
+                        "connected": false,
+                        "error": "Serial connection timed out; the late connection was closed.",
+                    }));
+                    return;
+                }
+                self.serial_session = result["sessionId"].as_u64();
+                self.serial_connecting = false;
                 self.serial_port = Some((port.clone(), baud));
                 self.serial_after_seq = 0;
                 self.serial_overflow_reported = 0;
                 self.serial_read_pending = false;
                 post(&json!({ "type": "serialStatus", "connected": true, "port": port, "baud": baud }));
-                if let Err(error) = self.request_serial_read() {
+                if let Err(error) = self.request_serial_read(true) {
                     post_error("serial.read", &error);
                 }
             }
-            Pending::SerialClose => {
-                self.serial_session = None;
-                self.serial_read_pending = false;
-                post(&json!({ "type": "serialStatus", "connected": false }));
+            Pending::SerialClose { session_id } => {
+                if self.serial_session == Some(session_id) {
+                    self.serial_session = None;
+                    self.serial_read_pending = false;
+                    post(&json!({ "type": "serialStatus", "connected": false }));
+                }
             }
             Pending::SerialRead => {
                 self.serial_read_pending = false;
@@ -936,6 +911,11 @@ impl SessionState {
                 post(&json!({ "type": "debugSession", "active": true, "result": result }));
             }
             Pending::DebugCommand => {}
+            Pending::ToolchainDetect => {
+                self.toolchain = Some(result.clone());
+                post(&json!({ "type": "toolchain", "ok": true, "result": result }));
+            }
+
             Pending::Diagnostics => self.export_diagnostics(result),
         }
     }
@@ -967,18 +947,32 @@ impl SessionState {
             })),
             Pending::SerialList => post(&json!({ "type": "ports", "ports": [], "error": message })),
             Pending::SerialOpen { .. } => {
-                self.serial_connecting = false;
                 if let Some(started) = self.serial_connect_started.take() {
                     host::log(
                         LogLevel::Info,
                         &format!("openidea-embedded: serial connect failed after {} ms", started.elapsed().as_millis()),
                     );
                 }
+                if self.serial_connect_timed_out {
+                    self.serial_connect_timed_out = false;
+                    self.serial_connecting = false;
+                    return;
+                }
+                self.serial_connecting = false;
                 post(&json!({
                     "type": "serialStatus", "connected": false, "error": message,
                 }));
             }
-            Pending::SerialClose | Pending::SerialWrite => post_error("serial", message),
+            Pending::SerialClose { session_id } => {
+                if self.serial_session == Some(session_id) {
+                    self.serial_session = None;
+                    self.serial_read_pending = false;
+                    post(&json!({
+                        "type": "serialStatus", "connected": false, "error": message,
+                    }));
+                }
+            }
+            Pending::SerialWrite => post_error("serial", message),
             Pending::SerialRead => {
                 self.serial_read_pending = false;
                 self.serial_session = None;
@@ -995,13 +989,14 @@ impl SessionState {
             Pending::CancelJob => post_error("job.cancel", message),
             Pending::DebugStart => {
                 self.debug_state = "idle".into();
-                self.update_debug_context();
                 self.debug_startup_stop = false;
+                self.update_debug_context();
                 host::log(LogLevel::Warn, &format!("openidea-embedded: debug.start failed: {message}"));
                 post(&json!({ "type": "debugState", "state": "idle" }));
                 post_error("debug.start", message);
             }
             Pending::DebugCommand => post_error("debug", message),
+            Pending::ToolchainDetect => post(&json!({ "type": "toolchain", "ok": false, "error": message })),
             Pending::Diagnostics => post_error("ui.exportDiagnostics", message),
         }
     }
@@ -1222,13 +1217,13 @@ impl SessionState {
                     post_error("project.redetect", &error);
                 }
             }
-            "toolchain.detect" => match call_agent("toolchain.detect", ctx) {
-                Ok(result) => {
-                    self.toolchain = Some(result.clone());
-                    post(&json!({ "type": "toolchain", "ok": true, "result": result }));
+            "toolchain.detect" => {
+                // Reuse the persistent Agent and its async detect task so the
+                // workbench stays responsive while external tools answer.
+                if let Err(error) = self.agent_request("toolchain.detect", json!({}), Pending::ToolchainDetect) {
+                    post(&json!({ "type": "toolchain", "ok": false, "error": error }));
                 }
-                Err(error) => post(&json!({ "type": "toolchain", "ok": false, "error": error })),
-            },
+            }
             "config.save" => self.op_config_save(&message),
             "project.scaffold" => self.op_scaffold(&message, ctx),
             "config.setDefault" => self.op_set_default(&message),
@@ -1296,18 +1291,19 @@ impl SessionState {
                 let _ = host::output_clear(OUTPUT_CHANNEL);
             }
             // High-frequency drain driven by the page while the serial port is
-            // open. The host's event pump flushes websocket-ready/timer events
-            // only every ~250 ms, which made serial replies look 0.5-1 s late;
-            // view events run immediately, so the page ticks this at ~25 ms.
+            // open. Host timer events run only every ~250 ms, which made serial
+            // replies look slow; view events run immediately, so the page ticks
+            // this at ~25 ms while visible.
             "serial.tick" => {
+                self.check_serial_connect_timeout();
                 if self.serial_connecting || self.serial_session.is_some() {
-                    if self.ws_active() {
-                        self.drain_websocket();
-                    } else {
-                        self.poll_agent_impl(false);
-                    }
+                    self.poll_agent_impl(false);
                     if self.serial_session.is_some() && !self.serial_connecting {
-                        let _ = self.request_serial_read();
+                        // Page-driven high-frequency ticks already poll stdout;
+                        // do not reset the host timer on every tick (scheduling
+                        // churn made clicks/replies late). The 250 ms host timer
+                        // remains the hidden/background fallback.
+                        let _ = self.request_serial_read(false);
                     }
                 }
             }
@@ -1578,28 +1574,50 @@ impl SessionState {
 
     /// If the user typed the J-Link device name into probe-rs chip (or left
     /// probe-rs chip empty), map it through the loaded target profile to the
-    /// real probe-rs variant name (e.g. HC32F460xE -> HC32F460KETA).
+    /// real probe-rs variant name. Pack manifests can provide explicit
+    /// `jlink_defaults` for ambiguous many-to-one names; without a default,
+    /// only a unique target match is auto-mapped (never guess the first variant).
     fn probe_chip_for_jlink(&self, jlink: &str) -> Option<String> {
         let jlink = jlink.trim();
         if jlink.is_empty() {
             return None;
         }
-        let targets = self.devices.as_ref()?.get("targets")?.as_array()?;
-        targets.iter().find_map(|target| {
+        let devices = self.devices.as_ref()?;
+        if let Some(defaults) = devices.get("jlinkDefaults").and_then(Value::as_object) {
+            for (device, chip) in defaults {
+                if device.eq_ignore_ascii_case(jlink) {
+                    if let Some(chip) = chip
+                        .as_str()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                    {
+                        return Some(chip.to_string());
+                    }
+                }
+            }
+        }
+        let targets = devices.get("targets")?.as_array()?;
+        let mut found: Option<String> = None;
+        for target in targets {
             let jlink_device = target["jlinkDevice"]
                 .as_str()
                 .filter(|value| !value.is_empty())
                 .or_else(|| target["name"].as_str())
                 .unwrap_or("");
             if !jlink_device.eq_ignore_ascii_case(jlink) {
-                return None;
+                continue;
             }
             let probe_chip = target["probeRsChip"]
                 .as_str()
                 .filter(|value| !value.is_empty())
                 .or_else(|| target["name"].as_str())?;
-            Some(probe_chip.to_string())
-        })
+            match &found {
+                None => found = Some(probe_chip.to_string()),
+                Some(existing) if existing.eq_ignore_ascii_case(probe_chip) => {}
+                Some(_) => return None,
+            }
+        }
+        found
     }
 
     fn resolved_probe_rs_chip(&self, config: &ProjectConfig) -> String {
@@ -1653,6 +1671,7 @@ impl SessionState {
             params["probe_rs"] = json!(config.probe_rs_program);
             params["chip"] = json!(chip);
             params["chip_yaml"] = json!(config.probe_rs_chip_yaml.trim());
+            params["device"] = json!(config.jlink_device.trim());
         } else {
             if config.jlink_device.trim().is_empty() {
                 return Err("J-Link flash needs a device; set it in Config > Debug.".into());
@@ -1682,6 +1701,12 @@ impl SessionState {
             }
         };
         let label = format!("Flash ({})", if tool == "jlink" { "J-Link" } else { "probe-rs" });
+        if tool == "probe-rs" && config.flash_reset != config.flash_run {
+            post(&json!({
+                "type": "notice",
+                "message": "probe-rs download has one combined --reset option; Reset and Run are applied together for this backend.",
+            }));
+        }
         host::log(
             LogLevel::Info,
             &format!("openidea-embedded: flash.start tool={tool} file={file} erase={} reset={} run={}", config.flash_erase, config.flash_reset, config.flash_run),
@@ -1802,10 +1827,19 @@ impl SessionState {
             params["device"] = json!(config.jlink_device);
             params["jlink_gdbserver"] = json!(config.jlink_gdbserver);
         }
+        // Keep the J-Link device available to the Agent's target-pack resolver
+        // even for probe-rs: older configs may still contain HC32F460xE in
+        // probe_rs_chip, and the Agent maps it to the real probe-rs variant.
+        if config.debug_backend == "probe-rs" {
+            params["device"] = json!(config.jlink_device);
+        }
         self.debug_state = "starting".into();
         self.update_debug_context();
         self.debug_stop = Value::Null;
-        self.debug_startup_stop = true;
+        // Only run-to-main queues an automatic continue after attach. With
+        // run-to-main disabled, the attach/reset halt is the real initial stop
+        // and must not be swallowed as a transient startup stop.
+        self.debug_startup_stop = config.debug_run_to_main;
         self.debug_watch_results = config
             .debug_watch
             .iter()
@@ -1824,6 +1858,7 @@ impl SessionState {
         self.post_saved_breakpoints();
         if let Err(error) = self.agent_request("debug.start", params, Pending::DebugStart) {
             self.debug_state = "idle".into();
+            self.debug_startup_stop = false;
             self.update_debug_context();
             post(&json!({ "type": "debugState", "state": "idle" }));
             post_error("debug.start", &error);
@@ -2018,6 +2053,7 @@ impl SessionState {
         post(&json!({ "type": "config", "config": config }));
         let pending = Pending::SerialOpen { port: port.clone(), baud: config.serial_baud };
         self.serial_connecting = true;
+        self.serial_connect_timed_out = false;
         self.serial_connect_started = Some(Instant::now());
         self.serial_after_seq = 0;
         self.serial_read_pending = false;
@@ -2037,9 +2073,11 @@ impl SessionState {
             return;
         };
         self.serial_read_pending = false;
-        if let Err(error) =
-            self.agent_request("serial.close", json!({ "sessionId": session_id }), Pending::SerialClose)
-        {
+        if let Err(error) = self.agent_request(
+            "serial.close",
+            json!({ "sessionId": session_id }),
+            Pending::SerialClose { session_id },
+        ) {
             post_error("serial.disconnect", &error);
         }
     }
@@ -2474,13 +2512,13 @@ impl SessionState {
         self.refresh_breakpoint_decorations();
     }
 
-    fn request_serial_read(&mut self) -> Result<(), String> {
+    fn request_serial_read(&mut self, arm: bool) -> Result<(), String> {
         let Some(session_id) = self.serial_session else { return Ok(()) };
         if self.serial_read_pending {
             return Ok(());
         }
         self.serial_read_pending = true;
-        if let Err(error) = self.agent_request(
+        if let Err(error) = self.agent_request_with_arm(
             "serial.read",
             json!({
                 "sessionId": session_id,
@@ -2489,6 +2527,7 @@ impl SessionState {
                 "maxBytes": 65536,
             }),
             Pending::SerialRead,
+            arm,
         ) {
             self.serial_read_pending = false;
             return Err(error);
@@ -2517,9 +2556,8 @@ impl SessionState {
             host::log(
                 LogLevel::Info,
                 &format!(
-                    "openidea-embedded: serial first reply {} ms (ws={})",
-                    started.elapsed().as_millis(),
-                    self.ws_active()
+                    "openidea-embedded: serial first reply {} ms",
+                    started.elapsed().as_millis()
                 ),
             );
         }
@@ -2652,15 +2690,11 @@ impl SessionState {
         config.probe_rs_chip_yaml = String::new();
         config.probe_rs_chip = plan.probe_rs_chip.clone();
         config.jlink_device = plan.jlink_device.clone();
-        if backend == "probe-rs" {
-            config.flash_cmd = if plan.probe_rs_chip.is_empty() {
-                String::new()
-            } else {
-                "cmake --build --preset Debug --target flash".into()
-            };
-        } else {
-            config.flash_cmd = String::new();
-        }
+        // New projects always flash through the Agent (J-Link Commander /
+        // probe-rs download with target-pack YAML resolution). Do not generate
+        // a CMake flash target, which cannot carry external chip description
+        // paths portably; the empty legacy flash command is intentional.
+        config.flash_cmd = String::new();
         let config = sanitize(config);
         self.config = Some(config.clone());
         self.save_config();
@@ -3004,59 +3038,25 @@ impl Plugin for EmbeddedPlugin {
         }
     }
 
-    fn handle_events(&mut self, events: &[Event], ctx: &Invocation) {
+    fn handle_events(&mut self, events: &[Event], _ctx: &Invocation) {
         let mut roots: Vec<String> = Vec::new();
-        let mut ws_ids: Vec<u64> = Vec::new();
         for event in events {
-            match event {
-                Event::Timer(id) => {
-                    let matching = self
-                        .sessions
-                        .iter()
-                        .find(|(root, _)| poll_timer_id(root) == *id || ws_timer_id(root) == *id)
-                        .map(|(root, _)| root.clone());
-                    if let Some(root) = matching
-                        && !roots.contains(&root)
-                    {
-                        roots.push(root);
-                    }
+            if let Event::Timer(id) = event {
+                let matching = self
+                    .sessions
+                    .iter()
+                    .find(|(root, _)| poll_timer_id(root) == *id)
+                    .map(|(root, _)| root.clone());
+                if let Some(root) = matching
+                    && !roots.contains(&root)
+                {
+                    roots.push(root);
                 }
-                Event::WebSocketReady(ready) => {
-                    if !ws_ids.contains(&ready.connection) {
-                        ws_ids.push(ready.connection);
-                    }
-                }
-                _ => {}
-            }
-        }
-        for connection in ws_ids {
-            let root = self
-                .sessions
-                .iter()
-                .find(|(_, session)| session.ws_id == Some(connection))
-                .map(|(root, _)| root.clone());
-            if let Some(root) = root
-                && let Some(session) = self.sessions.get_mut(&root)
-            {
-                session.drain_websocket();
             }
         }
         for root in roots {
             if let Some(session) = self.sessions.get_mut(&root) {
                 session.poll_agent();
-            }
-        }
-        // Connect the event stream once a session knows the Agent's relay URL,
-        // and retry on subsequent timer events if the project was not available yet.
-        let pending: Vec<String> = self
-            .sessions
-            .iter()
-            .filter(|(_, session)| session.ws_url.is_some() && !session.ws_active() && !session.ws_failed)
-            .map(|(root, _)| root.clone())
-            .collect();
-        for root in pending {
-            if let Some(session) = self.sessions.get_mut(&root) {
-                session.ensure_websocket(ctx);
             }
         }
     }
@@ -3294,7 +3294,7 @@ mod tests {
     fn skips_notifications_before_the_response() {
         let output = format!(
             "{}\n{}",
-            r#"{"jsonrpc":"2.0","method":"agent.transport","params":{"websocket":"ws://127.0.0.1:1234/ws/t"}}"#,
+            r#"{"jsonrpc":"2.0","method":"some.notification","params":{"value":1}}"#,
             PING_REPLY
         );
         let value = parse_agent_stdout(&output).unwrap();
@@ -3310,18 +3310,18 @@ mod tests {
     }
 
     #[test]
-    fn workbench_toolchain_detect_uses_the_one_shot_agent() {
-        let host = host_with_agent(DETECT_REPLY);
+    fn workbench_toolchain_detect_reuses_the_persistent_agent() {
+        let host = MockHost::install().with_capabilities(CAPS);
         let mut plugin = EmbeddedPlugin::default();
         plugin
             .handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into()), &host.invocation())
             .unwrap();
-        let messages = view_messages(&host);
-        let reply = messages.iter().find(|m| m["type"] == "toolchain").expect("toolchain reply");
-        assert_eq!(reply["ok"], true);
-        assert_eq!(reply["result"]["ready"], true);
-        assert_eq!(host.process_runs().len(), 1);
-        assert_eq!(host.process_runs()[0].program, AGENT_PROGRAM);
+        // No blocking one-shot `host::run_command` call; the request is queued
+        // on the persistent Agent session instead.
+        assert!(host.process_runs().is_empty());
+        let session = plugin.sessions.values().next().expect("session");
+        let pending = &session.agent.as_ref().expect("agent").pending;
+        assert!(pending.values().any(|item| matches!(item, Pending::ToolchainDetect)));
     }
 
     #[test]
@@ -3356,6 +3356,54 @@ mod tests {
         assert!(plugin.sessions.contains_key("G:/work/beta"));
         assert!(plugin.sessions["G:/work/alpha"].agent.is_some());
         assert!(plugin.sessions["G:/work/beta"].agent.is_some());
+    }
+
+    #[test]
+    fn serial_closed_notification_releases_the_agent_session() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut plugin = EmbeddedPlugin::default();
+        plugin
+            .handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"init"}"#.into()), &host.invocation())
+            .unwrap();
+        let session = plugin.sessions.values_mut().next().expect("session");
+        session.serial_session = Some(7);
+        session.handle_agent_line(
+            r#"{"jsonrpc":"2.0","method":"serial.closed","params":{"sessionId":7,"reason":"USB removed"}}"#,
+        );
+        assert_eq!(session.serial_session, None);
+        let pending = &session.agent.as_ref().expect("agent").pending;
+        assert!(
+            pending
+                .values()
+                .any(|item| matches!(item, Pending::SerialClose { session_id: 7 })),
+            "serial.closed must close the dead Agent session"
+        );
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "serialStatus"
+                && m["connected"] == false
+                && m["error"].as_str().unwrap_or("").contains("USB removed")),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn serial_connect_timeout_resets_plugin_state() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig::default());
+        session.serial_connecting = true;
+        session.serial_connect_started = Instant::now().checked_sub(std::time::Duration::from_secs(7));
+        session.check_serial_connect_timeout();
+        assert!(!session.serial_connecting);
+        assert!(session.serial_connect_timed_out);
+        assert!(session.serial_connect_started.is_none());
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "serialStatus"
+                && m["connected"] == false
+                && m["error"].as_str().unwrap_or("").contains("timed out")),
+            "{messages:?}"
+        );
     }
 
     #[test]
@@ -3667,11 +3715,11 @@ mod tests {
             ..Default::default()
         });
         session.devices = Some(json!({
-            "targets": [{
-                "name": "HC32F460KETA",
-                "jlinkDevice": "HC32F460xE",
-                "probeRsChip": "HC32F460KETA"
-            }]
+            "targets": [
+                {"name": "HC32F460JETA", "jlinkDevice": "HC32F460xE", "probeRsChip": "HC32F460JETA"},
+                {"name": "HC32F460KETA", "jlinkDevice": "HC32F460xE", "probeRsChip": "HC32F460KETA"}
+            ],
+            "jlinkDefaults": {"HC32F460xE": "HC32F460KETA"}
         }));
         let config = session.config.clone().unwrap();
         assert_eq!(session.resolved_probe_rs_chip(&config), "HC32F460KETA");
@@ -3684,6 +3732,39 @@ mod tests {
         assert_eq!(session.config.as_ref().unwrap().probe_rs_chip, "HC32F460KETA");
         let messages = view_messages(&host);
         assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("HC32F460KETA")));
+    }
+
+    #[test]
+    fn ambiguous_jlink_device_without_default_is_not_silently_guessed() {
+        let mut session = session_with_config(ProjectConfig {
+            debug_backend: "probe-rs".into(),
+            jlink_device: "HC32F460xE".into(),
+            probe_rs_chip: "HC32F460xE".into(),
+            ..Default::default()
+        });
+        session.devices = Some(json!({
+            "targets": [
+                {"name": "HC32F460JETA", "jlinkDevice": "HC32F460xE", "probeRsChip": "HC32F460JETA"},
+                {"name": "HC32F460KETA", "jlinkDevice": "HC32F460xE", "probeRsChip": "HC32F460KETA"}
+            ]
+        }));
+        assert_eq!(session.probe_chip_for_jlink("HC32F460xE"), None);
+        let config = session.config.clone().unwrap();
+        assert_eq!(session.resolved_probe_rs_chip(&config), "HC32F460xE");
+    }
+
+    #[test]
+    fn ambiguous_jlink_device_uses_pack_provided_default() {
+        let session = session_with_config(ProjectConfig::default());
+        let mut session = session;
+        session.devices = Some(json!({
+            "targets": [
+                {"name": "HC32F460JETA", "jlinkDevice": "HC32F460xE", "probeRsChip": "HC32F460JETA"},
+                {"name": "HC32F460KETA", "jlinkDevice": "HC32F460xE", "probeRsChip": "HC32F460KETA"}
+            ],
+            "jlinkDefaults": {"HC32F460xE": "HC32F460KETA"}
+        }));
+        assert_eq!(session.probe_chip_for_jlink("HC32F460xE").as_deref(), Some("HC32F460KETA"));
     }
 
     #[test]
@@ -3704,6 +3785,26 @@ mod tests {
         }));
         let config = with_devices.config.clone().unwrap();
         assert_eq!(with_devices.resolved_probe_rs_chip(&config), "CIU32L051R8Tx");
+    }
+
+    #[test]
+    fn disabling_run_to_main_does_not_suppress_the_initial_stop() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            elf_file: "build/Debug/app.elf".into(),
+            debug_run_to_main: false,
+            ..Default::default()
+        });
+        session.start_debug_session();
+        assert!(!session.debug_startup_stop);
+        // A genuine attach stop must update the UI stop location.
+        session.handle_agent_line(
+            r#"{"jsonrpc":"2.0","method":"debug.stopped","params":{"reason":"stopped","func":"Reset_Handler","fullname":"startup.s","line":10}}"#,
+        );
+        assert_eq!(session.debug_state, "stopped");
+        assert_eq!(session.debug_stop["func"], "Reset_Handler");
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "debugStopped"), "{messages:?}");
     }
 
     #[test]

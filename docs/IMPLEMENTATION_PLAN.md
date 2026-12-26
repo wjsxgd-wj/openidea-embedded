@@ -1,8 +1,8 @@
 # OpenIDEA Embedded 方案实施计划
 
-状态：草案（待评审）
+状态：历史实施计划（0.2.0 已落库；当前状态以 `docs/VERIFICATION.md` 与 `docs/REVIEW_REMEDIATION_PLAN.md` 为准）
 配套规格：`docs/SPECIFICATION.md`
-正式落盘位置：`docs/IMPLEMENTATION_PLAN.md`（当前 Plan 模式暂存于 Plan 目录）
+正式落盘位置：`docs/IMPLEMENTATION_PLAN.md`
 
 ## 1. 实施原则
 
@@ -56,7 +56,7 @@
 
 ### 出口
 
-- 现有 14 个 Agent 测试、27 个插件测试、wasm build、`openidea-plugin check` 等全通过。
+- 自动测试（当前 52 个 Agent 测试、55 个插件测试）、wasm build、`openidea-plugin check` 等全通过。
 - 可以在真板/真串口上运行一次基线脚本并产出报告（即使失败，也要有可读的失败证据）。
 
 ---

@@ -254,6 +254,14 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
         .map_err(|error| format!("cannot read `{}`: {error}", manifest_path.display()))?;
     let manifest: Value = serde_json::from_str(&text)
         .map_err(|error| format!("invalid target.json: {error}"))?;
+    if let Some(schema) = manifest.get("schema")
+        && schema.as_u64() != Some(1)
+    {
+        return Err(format!(
+            "unsupported target pack schema {} (only schema 1 is supported)",
+            schema
+        ));
+    }
     let pack_id = pitch(&manifest, "id").ok_or("target.json needs a non-empty `id`")?;
     let pack_name = pitch(&manifest, "name").unwrap_or_else(|| pack_id.clone());
     let pack_vendor = pitch(&manifest, "vendor").unwrap_or_default();
@@ -333,6 +341,80 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
         return Err("target pack defines no variants (need probe_rs_yaml or variants[])".into());
     }
 
+    // Reject incomplete/invalid variants instead of letting them appear in the
+    // selector (where selecting one could silently keep a previous layout).
+    let mut seen_variants: HashSet<String> = HashSet::new();
+    for target in &targets {
+        let name = target["name"].as_str().unwrap_or("").trim();
+        if name.is_empty() {
+            return Err("target pack variant has an empty name".into());
+        }
+        if !seen_variants.insert(name.to_ascii_lowercase()) {
+            return Err(format!("target pack defines duplicate variant `{name}`"));
+        }
+        let core = target["core"].as_str().unwrap_or("").trim();
+        if core.is_empty() {
+            return Err(format!(
+                "variant `{name}` has no core (add a core in probe-rs YAML or target.json variants[])"
+            ));
+        }
+        let flash_start = target["flashStart"]
+            .as_str()
+            .and_then(|value| parse_num(value))
+            .ok_or_else(|| format!("variant `{name}` has no valid flashStart"))?;
+        let flash_size = target["flashSize"]
+            .as_u64()
+            .filter(|size| *size >= 1024)
+            .ok_or_else(|| format!("variant `{name}` has no valid flashSize (>= 1024)"))?;
+        let ram_start = target["ramStart"]
+            .as_str()
+            .and_then(|value| parse_num(value))
+            .ok_or_else(|| format!("variant `{name}` has no valid ramStart"))?;
+        let ram_size = target["ramSize"]
+            .as_u64()
+            .filter(|size| *size >= 256)
+            .ok_or_else(|| format!("variant `{name}` has no valid ramSize (>= 256)"))?;
+        if flash_start.checked_add(flash_size).is_none()
+            || ram_start.checked_add(ram_size).is_none()
+        {
+            return Err(format!("variant `{name}` memory range overflows"));
+        }
+    }
+
+    // Optional preferred chip per ambiguous J-Link device name. Every target
+    // must exist in this pack so a typo cannot send probe-rs an unknown chip.
+    let mut jlink_defaults = serde_json::Map::new();
+    if let Some(map) = manifest.get("jlink_defaults").and_then(Value::as_object) {
+        for (device, chip) in map {
+            let device = device.trim();
+            let Some(chip) = chip
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            else {
+                return Err(format!(
+                    "jlink_defaults entry `{device}` needs a non-empty chip name"
+                ));
+            };
+            let known = targets.iter().any(|target| {
+                target["name"]
+                    .as_str()
+                    .map(|name| name.eq_ignore_ascii_case(chip))
+                    .unwrap_or(false)
+                    || target["probeRsChip"]
+                        .as_str()
+                        .map(|value| value.eq_ignore_ascii_case(chip))
+                        .unwrap_or(false)
+            });
+            if !known {
+                return Err(format!(
+                    "jlink_defaults entry `{device}` references unknown variant `{chip}`"
+                ));
+            }
+            jlink_defaults.insert(device.to_string(), json!(chip));
+        }
+    }
+
     let summary = json!({
         "id": pack_id,
         "name": pack_name,
@@ -343,6 +425,7 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
             .map(|path| forward_slashes(&path.to_string_lossy()))
             .unwrap_or_default(),
         "variantCount": targets.len(),
+        "jlinkDefaults": jlink_defaults,
     });
     Ok((targets, summary))
 }
@@ -394,9 +477,130 @@ pub fn scan_packs(pack_dirs: &[PathBuf]) -> (Vec<Value>, Vec<Value>, Vec<String>
     (targets, packs, warnings)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedProbeRsChip {
+    pub chip: String,
+    pub yaml_path: String,
+}
+
+fn resolved_target(target: &Value) -> Result<ResolvedProbeRsChip, String> {
+    let name = target["name"].as_str().unwrap_or("").trim();
+    let chip = target["probeRsChip"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| target["name"].as_str().filter(|value| !value.trim().is_empty()))
+        .ok_or_else(|| "target pack variant has no name".to_string())?
+        .trim()
+        .to_string();
+    let yaml_path = target["packYamlPath"]
+        .as_str()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if !yaml_path.is_empty() && !Path::new(&yaml_path).is_file() {
+        return Err(format!(
+            "target pack YAML for `{}` is missing: {yaml_path}",
+            if name.is_empty() { &chip } else { name }
+        ));
+    }
+    Ok(ResolvedProbeRsChip { chip, yaml_path })
+}
+
+/// Resolves a requested probe-rs chip / J-Link device alias through external
+/// target packs. Handles:
+/// - exact probe-rs variant names and `probeRsChip` overrides;
+/// - `jlink_defaults` for ambiguous J-Link device names (e.g. HC32F460xE -> KETA);
+/// - a unique variant sharing a J-Link device name.
+/// Unknown names (built-in probe-rs targets) are returned unchanged with no YAML.
+pub fn resolve_probe_rs_chip(
+    requested: &str,
+    params: Option<&Value>,
+) -> Result<ResolvedProbeRsChip, String> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return Ok(ResolvedProbeRsChip { chip: String::new(), yaml_path: String::new() });
+    }
+    let dirs = if let Some(params) = params {
+        pack_dirs_from_params(params)
+    } else {
+        pack_dirs_from_params(&json!({}))
+    };
+    let (targets, packs, _warnings) = scan_packs(&dirs);
+    let find_target = |value: &str| {
+        targets.iter().find(|target| {
+            ["name", "probeRsChip"].iter().any(|key| {
+                target[*key]
+                    .as_str()
+                    .map(|candidate| candidate.eq_ignore_ascii_case(value))
+                    .unwrap_or(false)
+            })
+        })
+    };
+    if let Some(target) = find_target(requested) {
+        let mut resolved = resolved_target(target)?;
+        if resolved.chip.is_empty() {
+            resolved.chip = requested.to_string();
+        }
+        return Ok(resolved);
+    }
+    for pack in &packs {
+        if let Some(defaults) = pack.get("jlinkDefaults").and_then(Value::as_object) {
+            for (device, chip) in defaults {
+                if device.eq_ignore_ascii_case(requested)
+                    && let Some(chip) = chip.as_str()
+                {
+                    if let Some(target) = find_target(chip) {
+                        let mut resolved = resolved_target(target)?;
+                        if resolved.chip.is_empty() {
+                            resolved.chip = chip.to_string();
+                        }
+                        return Ok(resolved);
+                    }
+                    return Err(format!(
+                        "jlink_defaults maps `{requested}` to `{chip}`, but that variant is not loaded"
+                    ));
+                }
+            }
+        }
+    }
+    let candidates: Vec<&Value> = targets
+        .iter()
+        .filter(|target| {
+            target["jlinkDevice"]
+                .as_str()
+                .map(|device| device.eq_ignore_ascii_case(requested))
+                .unwrap_or(false)
+        })
+        .collect();
+    let mut chips: Vec<String> = Vec::new();
+    for target in &candidates {
+        if let Ok(resolved) = resolved_target(target)
+            && !chips.iter().any(|chip| chip.eq_ignore_ascii_case(&resolved.chip))
+        {
+            chips.push(resolved.chip);
+        }
+    }
+    if chips.len() == 1 {
+        if let Some(target) = candidates.iter().find(|target| {
+            resolved_target(target)
+                .map(|resolved| resolved.chip.eq_ignore_ascii_case(&chips[0]))
+                .unwrap_or(false)
+        }) {
+            return resolved_target(target);
+        }
+    } else if chips.len() > 1 {
+        return Err(format!(
+            "J-Link device `{requested}` matches multiple probe-rs variants ({}); select the exact target/chip in Config or add jlink_defaults to the target pack",
+            chips.join(", ")
+        ));
+    }
+    Ok(ResolvedProbeRsChip { chip: requested.to_string(), yaml_path: String::new() })
+}
+
 /// Resolves a probe-rs `--chip-description-path`: explicit user YAML wins;
-/// otherwise look for a variant in loaded target packs and return the pack's
-/// YAML path. Built-in probe-rs targets return an empty string.
+/// otherwise resolve the chip/alias through target packs and return its YAML.
+#[cfg(test)]
 pub fn resolve_probe_rs_chip_yaml(
     chip: &str,
     provided: &str,
@@ -406,37 +610,7 @@ pub fn resolve_probe_rs_chip_yaml(
     if !provided.is_empty() {
         return Ok(provided.to_string());
     }
-    let chip = chip.trim();
-    if chip.is_empty() {
-        return Ok(String::new());
-    }
-    let dirs = if let Some(params) = params {
-        pack_dirs_from_params(params)
-    } else {
-        pack_dirs_from_params(&json!({}))
-    };
-    let (targets, _, _) = scan_packs(&dirs);
-    for target in targets {
-        if target["name"]
-            .as_str()
-            .map(|name| name.eq_ignore_ascii_case(chip))
-            .unwrap_or(false)
-        {
-            if let Some(path) = target["packYamlPath"]
-                .as_str()
-                .filter(|path| !path.trim().is_empty())
-            {
-                if Path::new(path).is_file() {
-                    return Ok(path.to_string());
-                }
-                return Err(format!(
-                    "target pack YAML for `{chip}` is missing: {path}"
-                ));
-            }
-            return Ok(String::new());
-        }
-    }
-    Ok(String::new())
+    resolve_probe_rs_chip(chip, params).map(|resolved| resolved.yaml_path)
 }
 
 /// Parses the output of `probe-rs chip list` (indented variant names under
@@ -717,7 +891,8 @@ pub fn parse_chip_yaml_for(text: &str, chip: Option<&str>) -> Value {
     })
 }
 
-pub fn parse_chip_yaml(text: &str) -> Value {
+#[cfg(test)]
+fn parse_chip_yaml(text: &str) -> Value {
     parse_chip_yaml_for(text, None)
 }
 
@@ -784,18 +959,46 @@ pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
     let mut targets = catalog();
     let mut probe_rs_chips = Vec::new();
     let mut warnings = Vec::new();
+    let mut jlink_defaults: serde_json::Map<String, Value> = serde_json::Map::new();
     let pack_dirs = pack_dirs_from_params(params);
     let (pack_targets, packs, pack_warnings) = scan_packs(&pack_dirs);
     warnings.extend(pack_warnings);
+    for pack in &packs {
+        if let Some(defaults) = pack.get("jlinkDefaults").and_then(Value::as_object) {
+            for (device, chip) in defaults {
+                let existing = jlink_defaults
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(device))
+                    .map(|(_, value)| value.as_str().unwrap_or("").to_string());
+                if let Some(existing) = existing {
+                    if !existing.eq_ignore_ascii_case(chip.as_str().unwrap_or("")) {
+                        warnings.push(format!(
+                            "jlink_defaults for `{device}` ignored from pack `{}` (already set to `{existing}`)",
+                            pack["id"].as_str().unwrap_or("?")
+                        ));
+                    }
+                    continue;
+                }
+                jlink_defaults.insert(device.clone(), chip.clone());
+            }
+        }
+    }
+    let mut pack_target_sources: HashSet<String> = HashSet::new();
     for pack_target in pack_targets {
         let name = pack_target["name"].as_str().unwrap_or("").to_string();
         if let Some(existing) = targets.iter_mut().find(|target| {
-            target["name"]
-                .as_str()
-                .map(|candidate| candidate.eq_ignore_ascii_case(&name))
-                .unwrap_or(false)
+            target["source"] != "pack"
+                && target["name"]
+                    .as_str()
+                    .map(|candidate| candidate.eq_ignore_ascii_case(&name))
+                    .unwrap_or(false)
         }) {
             *existing = pack_target;
+        } else if !pack_target_sources.insert(name.to_ascii_lowercase()) {
+            warnings.push(format!(
+                "target `{name}` from pack `{}` is ignored (same variant name already loaded)",
+                pack_target["pack"]["id"].as_str().unwrap_or("?")
+            ));
         } else {
             targets.push(pack_target);
         }
@@ -833,6 +1036,7 @@ pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
         "targets": targets,
         "probeRsChips": probe_rs_chips,
         "packs": packs,
+        "jlinkDefaults": jlink_defaults,
         "warnings": warnings,
     }))
 }
@@ -896,6 +1100,55 @@ mod tests {
         let l071 = targets.iter().find(|item| item["name"] == "CIU32L071CCTx").unwrap();
         assert_eq!(l071["flashSize"], 0x40000);
         assert_eq!(l071["ramSize"], 0x7000);
+
+        let hc_pack = packs.iter().find(|pack| pack["id"] == "hc32f460").unwrap();
+        assert_eq!(hc_pack["jlinkDefaults"]["HC32F460xE"], "HC32F460KETA");
+        assert_eq!(hc_pack["jlinkDefaults"]["HC32F460xC"], "HC32F460KCTA");
+    }
+
+    #[test]
+    fn resolves_jlink_device_aliases_and_defaults_to_probe_rs_chip() {
+        let params = json!({ "pack_dirs": [repo_targets_dir()] });
+        let hc = resolve_probe_rs_chip("HC32F460xE", Some(&params)).unwrap();
+        assert_eq!(hc.chip, "HC32F460KETA");
+        assert!(hc.yaml_path.ends_with("HC32F460-Series.yaml"), "{}", hc.yaml_path);
+        assert!(Path::new(&hc.yaml_path).is_file());
+        let xc = resolve_probe_rs_chip("HC32F460xC", Some(&params)).unwrap();
+        assert_eq!(xc.chip, "HC32F460KCTA");
+        let exact = resolve_probe_rs_chip("HC32F460KETA", Some(&params)).unwrap();
+        assert_eq!(exact.chip, "HC32F460KETA");
+        let builtin = resolve_probe_rs_chip("STM32F407VG", Some(&params)).unwrap();
+        assert_eq!(builtin.chip, "STM32F407VG");
+        assert!(builtin.yaml_path.is_empty());
+    }
+
+    #[test]
+    fn resolves_pack_yaml_for_probe_rs_chip_override() {
+        let dir = std::env::temp_dir().join(format!("openidea-pack-chip-{}", std::process::id()));
+        let pack_dir = dir.join("custom");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        std::fs::write(
+            pack_dir.join("Demo.yaml"),
+            "name: Demo\nvariants:\n- name: DEMO_A\n  cores:\n  - name: main\n    type: armv7em\n  memory_map:\n  - name: IROM1\n    range:\n      start: 0x08000000\n      end: 0x08010000\n  - name: IRAM1\n    range:\n      start: 0x20000000\n      end: 0x20004000\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("target.json"),
+            r#"{
+              "schema": 1,
+              "id": "demo",
+              "probe_rs_yaml": "Demo.yaml",
+              "variants": [
+                {"name": "DEMO_A", "probeRsChip": "DEMO_ALIAS", "jlinkDevice": "DEMO_JLINK"}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let params = json!({ "pack_dirs": [dir.clone()] });
+        let resolved = resolve_probe_rs_chip_yaml("DEMO_ALIAS", "", Some(&params)).unwrap();
+        assert!(resolved.ends_with("Demo.yaml"), "{resolved}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -952,13 +1205,39 @@ mod tests {
         std::fs::create_dir_all(dir.join("good")).unwrap();
         std::fs::write(
             dir.join("good").join("target.json"),
-            r#"{"id":"good","variants":[{"name":"GOOD","flashSize":1024}]}"#,
+            r#"{"id":"good","variants":[{"name":"GOOD","core":"cortex-m0plus","flashStart":"0x08000000","flashSize":1024,"ramStart":"0x20000000","ramSize":1024}]}"#,
         )
         .unwrap();
         let (targets, packs, warnings) = scan_packs(&[dir.clone()]);
         assert_eq!(packs.len(), 1);
         assert_eq!(targets.len(), 1);
         assert!(warnings.iter().any(|warning| warning.contains("invalid target.json")), "{warnings:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rejects_schema_and_incomplete_or_duplicate_pack_variants() {
+        let dir = std::env::temp_dir().join(format!("openidea-pack-invalid-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let write_pack = |name: &str, manifest: &str| {
+            let pack = dir.join(name);
+            std::fs::create_dir_all(&pack).unwrap();
+            std::fs::write(pack.join("target.json"), manifest).unwrap();
+        };
+        write_pack("schema", r#"{"schema":2,"id":"s","variants":[{"name":"S","core":"cortex-m4","flashStart":"0x0","flashSize":1024,"ramStart":"0x20000000","ramSize":256}]}"#);
+        write_pack("partial", r#"{"id":"p","variants":[{"name":"P","core":"cortex-m4"}]}"#);
+        let duplicate_yaml = "name: Dup\nvariants:\n- name: X\n  cores:\n  - name: main\n    type: armv7em\n  memory_map:\n  - name: FLASH\n    origin: 0x0\n    length: 0x400\n  - name: RAM\n    origin: 0x20000000\n    length: 0x100\n- name: x\n  cores:\n  - name: main\n    type: armv7em\n  memory_map:\n  - name: FLASH\n    origin: 0x0\n    length: 0x400\n  - name: RAM\n    origin: 0x20000000\n    length: 0x100\n";
+        std::fs::create_dir_all(dir.join("dup")).unwrap();
+        std::fs::write(dir.join("dup").join("Demo.yaml"), duplicate_yaml).unwrap();
+        write_pack("dup", r#"{"id":"d","probe_rs_yaml":"Demo.yaml"}"#);
+        write_pack("default", r#"{"id":"b","jlink_defaults":{"JL":"MISSING"},"variants":[{"name":"B","core":"cortex-m4","flashStart":"0x0","flashSize":1024,"ramStart":"0x20000000","ramSize":256}]}"#);
+        let (targets, packs, warnings) = scan_packs(&[dir.clone()]);
+        assert!(targets.is_empty(), "{targets:?}");
+        assert!(packs.is_empty(), "{packs:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("unsupported target pack schema")), "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("no valid flashStart")), "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("duplicate variant")), "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("references unknown variant")), "{warnings:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

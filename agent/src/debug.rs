@@ -248,6 +248,13 @@ fn parse_u64_value(value: Option<&Value>) -> Option<u64> {
     }
 }
 
+/// GDB/MI mode `1` returns assembly-only flat `asm_insns` entries. Mode `0`
+/// wraps them in `src_and_asm_line`/`line_asm_insn`, which the workbench's
+/// flat disassembly renderer does not consume.
+fn disassemble_command(token: u32, start: u64, end: u64) -> String {
+    format!("{token}-data-disassemble -s 0x{start:X} -e 0x{end:X} -- 1")
+}
+
 fn valid_memory_address(address: &str) -> bool {
     !address.is_empty()
         && address.len() <= 80
@@ -264,14 +271,34 @@ fn watch_expression_at(watch_exprs: &Arc<std::sync::Mutex<Vec<String>>>, index: 
         .unwrap_or_default()
 }
 
-fn reset_halt_command(backend: &str) -> String {
+/// Builds the backend-specific reset-and-halt command sequence.
+///
+/// JLinkGDBServer rejects `monitor reset halt` ("Expected an decimal digit"),
+/// so J-Link uses two supported monitor commands. probe-rs' GDB stub supports
+/// `monitor reset halt` (and uses that same reset-halt operation for its
+/// `--reset-halt` attach flag).
+fn reset_halt_commands(backend: &str) -> Vec<String> {
     if backend == "jlink" {
-        // JLinkGDBServer rejects `monitor reset halt` ("Expected an decimal digit"),
-        // so issue its two supported monitor commands separately.
-        "-interpreter-exec console \"monitor reset\"".into()
+        vec![
+            "-interpreter-exec console \"monitor reset\"".into(),
+            "-interpreter-exec console \"monitor halt\"".into(),
+        ]
     } else {
-        "-interpreter-exec console \"monitor reset halt\"".into()
+        vec!["-interpreter-exec console \"monitor reset halt\"".into()]
     }
+}
+
+/// probe-rs `gdb` resets/halts when the server starts (with `--reset-halt`),
+/// before GDB connects. Flashing through GDB `load` afterwards leaves the core
+/// with stale reset state (SP/PC/VTOR) and can immediately fault when running
+/// the new image. Flash natively with `probe-rs download` first, then let the
+/// fresh GDB server start with `--reset-halt`.
+fn uses_probe_rs_preflash(backend: &str, load: bool, reset_halt: bool) -> bool {
+    backend == "probe-rs" && load && reset_halt
+}
+
+fn uses_gdb_load(backend: &str, load: bool, reset_halt: bool) -> bool {
+    load && !uses_probe_rs_preflash(backend, load, reset_halt)
 }
 
 #[derive(Default)]
@@ -326,24 +353,38 @@ impl DebugManager {
 
         let server_program;
         let mut server_args: Vec<String> = Vec::new();
+        let mut probe_rs_flash_info: Option<(String, String, String, String)> = None;
         if backend == "probe-rs" {
             server_program = non_empty(param_str(params, "probe_rs"), "probe-rs");
             server_args.push("gdb".into());
-            let chip = param_str(params, "chip");
+            let requested_chip = param_str(params, "chip");
+            let fallback_device = param_str(params, "device");
+            let requested = if requested_chip.is_empty() { fallback_device } else { requested_chip };
+            let mut chip = String::new();
+            let mut chip_yaml = param_str(params, "chip_yaml");
+            if !requested.is_empty() {
+                let resolved = crate::device::resolve_probe_rs_chip(&requested, Some(params))
+                    .map_err(|error| (-32000, format!("debug: {error}")))?;
+                chip = resolved.chip;
+                if chip_yaml.is_empty() {
+                    chip_yaml = resolved.yaml_path;
+                }
+            }
             if !chip.is_empty() {
                 server_args.push("--chip".into());
                 server_args.push(chip.clone());
             }
-            let mut chip_yaml = param_str(params, "chip_yaml");
-            if chip_yaml.is_empty() && !chip.is_empty() {
-                chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "", Some(params))
-                    .map_err(|error| (-32000, format!("debug: {error}")))?;
-            }
             if !chip_yaml.is_empty() {
                 server_args.push("--chip-description-path".into());
-                server_args.push(chip_yaml);
+                server_args.push(chip_yaml.clone());
             }
             let proto = if protocol == "JTAG" { "jtag" } else { "swd" };
+            probe_rs_flash_info = Some((
+                server_program.clone(),
+                chip,
+                chip_yaml,
+                proto.to_string(),
+            ));
             server_args.push("--non-interactive".into());
             server_args.extend(["--protocol".into(), proto.into(), "--speed".into(), speed.to_string()]);
             server_args.push("--gdb-connection-string".into());
@@ -370,6 +411,95 @@ impl DebugManager {
             ]);
         }
 
+        // probe-rs with load+reset_halt: flash natively before launching the
+        // GDB server so the server's --reset-halt produces fresh core state.
+        if uses_probe_rs_preflash(backend, load, reset_halt) {
+            let (program, chip, chip_yaml, proto) = probe_rs_flash_info
+                .clone()
+                .ok_or_else(|| (-32000, "debug: missing probe-rs flash parameters".to_string()))?;
+            let mut flash_params = params.clone();
+            flash_params["tool"] = json!("probe-rs");
+            flash_params["file"] = json!(elf);
+            flash_params["probe_rs"] = json!(program.clone());
+            flash_params["chip"] = json!(chip);
+            flash_params["chip_yaml"] = json!(chip_yaml);
+            flash_params["protocol"] = json!(proto);
+            flash_params["speed"] = json!(speed);
+            flash_params["erase"] = json!(false);
+            flash_params["reset"] = json!(false);
+            flash_params["run"] = json!(false);
+            let built = crate::flash::build_command(&flash_params)
+                .map_err(|(code, message)| (code, format!("debug: probe-rs flash: {message}")))?;
+            let flash_program = built["program"].as_str().unwrap_or("probe-rs").to_string();
+            let flash_args: Vec<String> = built["args"]
+                .as_array()
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|value| value.as_str().map(str::to_owned))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut flash_cmd = Command::new(&flash_program);
+            let (path_key, path_value) = crate::toolpath::path_env();
+            flash_cmd
+                .args(&flash_args)
+                .env(path_key, path_value)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            #[cfg(unix)]
+            flash_cmd.process_group(0);
+            let flash_result = match tokio::time::timeout(
+                Duration::from_secs(180),
+                flash_cmd.output(),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => {
+                    crate::flash::cleanup_files(&built);
+                    return Err((-32000, "debug: probe-rs flash timed out after 180 s".to_string()));
+                }
+            };
+            crate::flash::cleanup_files(&built);
+            match flash_result {
+                Ok(output) if output.status.success() => {
+                    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+                    text.push_str(&String::from_utf8_lossy(&output.stderr));
+                    let summary = text.trim();
+                    if !summary.is_empty() {
+                        let tail: String = summary.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
+                        let _ = out.send_low(notify_line("debug.console", json!({ "text": tail })));
+                    }
+                    diag::log(format!(
+                        "probe-rs native preflash ok chip={chip} args={}",
+                        flash_args.join(" ")
+                    ));
+                }
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let detail = if stderr.trim().is_empty() { stdout } else { stderr };
+                    let tail: String = detail.trim().chars().rev().take(2000).collect::<Vec<_>>().into_iter().rev().collect();
+                    return Err((
+                        -32000,
+                        format!(
+                            "debug: probe-rs download failed ({}): {tail}",
+                            output.status
+                        ),
+                    ));
+                }
+                Err(error) => {
+                    return Err((
+                        -32000,
+                        format!("debug: cannot run probe-rs download `{flash_program}`: {error}"),
+                    ));
+                }
+            }
+        }
+
         let server_log: Arc<std::sync::Mutex<String>> = Arc::new(std::sync::Mutex::new(String::new()));
         let mut server_cmd = Command::new(&server_program);
         let (path_key, path_value) = crate::toolpath::path_env();
@@ -380,6 +510,8 @@ impl DebugManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        server_cmd.process_group(0);
         let mut server = server_cmd.spawn().map_err(|error| {
             (-32000, format!("debug: cannot start GDB server `{server_program}`: {error}"))
         })?;
@@ -440,6 +572,8 @@ impl DebugManager {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        gdb_cmd.process_group(0);
         let mut gdb = gdb_cmd
             .spawn()
             .map_err(|error| (-32000, format!("debug: cannot start GDB `{gdb_path}`: {error}")))?;
@@ -465,6 +599,7 @@ impl DebugManager {
         let token_reader = next_bp_token.clone();
         let deferred_reader = deferred_continue.clone();
         let watch_reader = watch_exprs.clone();
+        let server_reader = server.clone();
         let reader = tokio::spawn(async move {
             read_gdb_output(
                 stdout,
@@ -477,6 +612,7 @@ impl DebugManager {
                 token_reader,
                 deferred_reader,
                 watch_reader,
+                server_reader,
             )
             .await;
         });
@@ -527,20 +663,18 @@ impl DebugManager {
             format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}"),
         ];
         if backend == "jlink" && reset_halt {
-            commands.push(reset_halt_command(&backend));
-            commands.push("-interpreter-exec console \"monitor halt\"".into());
+            commands.extend(reset_halt_commands(&backend));
         }
-        if load {
+        let gdb_load = uses_gdb_load(backend, load, reset_halt);
+        if gdb_load {
             commands.push("-interpreter-exec console \"load\"".into());
         }
-        // After flashing with GDB `load` (J-Link backend), reset/halt again so
-        // SP/PC/VTOR come from the freshly programmed vector table. For probe-rs
-        // the server already resets/halts with --reset-halt; issuing `monitor
-        // reset halt` through its GDB stub stops with PC=0 (__Vectors) instead of
-        // continuing to main, so leave probe-rs on its --reset-halt path.
-        if load && reset_halt && backend == "jlink" {
-            commands.push(reset_halt_command(&backend));
-            commands.push("-interpreter-exec console \"monitor halt\"".into());
+        // After flashing with GDB `load` on J-Link, reset/halt again so SP/PC/
+        // VTOR come from the freshly programmed vector table. probe-rs with
+        // load+reset_halt was already preflashed natively and the fresh GDB
+        // server's --reset-halt supplies the clean reset state.
+        if gdb_load && reset_halt && backend == "jlink" {
+            commands.extend(reset_halt_commands(&backend));
         }
         for spec in parse_breakpoints(params) {
             commands.push(breakpoint_insert_command(&spec, false, &log_bps, &next_bp_token));
@@ -668,7 +802,8 @@ impl DebugManager {
         Ok(json!({ "requested": true, "address": address, "length": length }))
     }
 
-    /// Disassembles an address range with `-data-disassemble ... -- 0`.
+    /// Disassembles an address range with `-data-disassemble ... -- 1`
+    /// (assembly-only, flat `asm_insns` list handled by `map_disassembly`).
     pub async fn disassemble(&mut self, params: &Value, _out: &Out) -> Result<Value, (i32, String)> {
         let start = parse_u64_value(params.get("start").or_else(|| params.get("address")))
             .ok_or((-32602, "debug.disassemble needs 'start' (e.g. 0x08000000)".to_string()))?;
@@ -693,9 +828,7 @@ impl DebugManager {
         }
         write_mi(
             &session.gdb_in,
-            &format!(
-                "{TOKEN_DISASM}-data-disassemble -s 0x{start:X} -e 0x{end:X} -- 0"
-            ),
+            &disassemble_command(TOKEN_DISASM, start, end),
         )
         .await;
         Ok(json!({ "requested": true, "start": format!("0x{start:08X}"), "end": format!("0x{end:08X}") }))
@@ -752,9 +885,8 @@ impl DebugManager {
             return Err((-32000, "Target is running; pause before Main.".into()));
         }
         session.skip_queries.store(true, Ordering::SeqCst);
-        write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
-        if session.backend == "jlink" {
-            write_mi(&session.gdb_in, "-interpreter-exec console \"monitor halt\"").await;
+        for command in reset_halt_commands(&session.backend) {
+            write_mi(&session.gdb_in, &command).await;
         }
         session.running.store(true, Ordering::SeqCst);
         write_mi(&session.gdb_in, &format!("{TOKEN_TBREAK}-break-insert -t main")).await;
@@ -839,9 +971,8 @@ impl DebugManager {
             if session.running.load(Ordering::SeqCst) {
                 return Err((-32000, "Target is running; pause before Reset.".into()));
             }
-            write_mi(&session.gdb_in, &reset_halt_command(&session.backend)).await;
-            if session.backend == "jlink" {
-                write_mi(&session.gdb_in, "-interpreter-exec console \"monitor halt\"").await;
+            for command in reset_halt_commands(&session.backend) {
+                write_mi(&session.gdb_in, &command).await;
             }
             for line in query_lines() {
                 write_mi(&session.gdb_in, &line).await;
@@ -954,11 +1085,17 @@ impl DebugManager {
     async fn stop_internal(&mut self, out: &Out, notify: bool) {
         if let Some(mut session) = self.session.take() {
             session.reader.abort();
+            if let Some(pid) = session.gdb.id() {
+                crate::jobs::kill_process_tree(pid);
+            }
             let _ = session.gdb.kill().await;
             let _ = session.gdb.wait().await;
             if let Some(server) = session.server.take() {
                 let mut guard = server.lock().await;
                 if let Some(mut server) = guard.take() {
+                    if let Some(pid) = server.id() {
+                        crate::jobs::kill_process_tree(pid);
+                    }
                     let _ = server.kill().await;
                     let _ = server.wait().await;
                 }
@@ -1069,14 +1206,80 @@ fn pick_free_port(preferred: u16) -> Option<u16> {
     None
 }
 
-pub fn find_jlink_gdbserver() -> Option<String> {
-    if let Ok(path) = std::env::var("JLINK_GDBSERVER") {
-        if Path::new(&path).is_file() {
+/// Locates the SEGGER J-Link installation directory without hard-coding a
+/// machine-specific path. Prefers environment hints, then the official Windows
+/// installer registry values (`HKLM/HKCU \ SOFTWARE \ SEGGER \ J-Link \ InstallPath`),
+/// then standard install folders.
+pub fn find_jlink_install_dir() -> Option<std::path::PathBuf> {
+    if let Ok(path) = std::env::var("JLINK_INSTALL_PATH") {
+        let path = std::path::PathBuf::from(path.trim());
+        if path.is_dir() {
             return Some(path);
         }
     }
+    if let Ok(path) = std::env::var("JLINK_GDBSERVER") {
+        let path = std::path::PathBuf::from(path.trim());
+        if path.is_file()
+            && let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty())
+        {
+            return Some(parent.to_path_buf());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use winreg::RegKey;
+        use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+        let roots = [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER];
+        let subkeys = [r"SOFTWARE\SEGGER\J-Link", r"SOFTWARE\WOW6432Node\SEGGER\J-Link"];
+        for root in roots {
+            for subkey in subkeys {
+                let Ok(key) = RegKey::predef(root).open_subkey(subkey) else { continue };
+                if let Ok(value) = key.get_value::<String, _>("InstallPath") {
+                    let path = std::path::PathBuf::from(value.trim().trim_matches('"'));
+                    if path.is_dir() {
+                        return Some(path);
+                    }
+                }
+            }
+        }
+    }
     let candidates = [
-        r"D:/armtools/JLink_V950/JLinkGDBServerCL.exe",
+        r"C:/Program Files/SEGGER/JLink",
+        r"C:/Program Files (x86)/SEGGER/JLink",
+        r"C:/Program Files/SEGGER/JLink_V950",
+        r"C:/Program Files (x86)/SEGGER/JLink_V950",
+    ];
+    candidates
+        .iter()
+        .map(std::path::PathBuf::from)
+        .find(|path| path.is_dir())
+}
+
+pub fn find_jlink_gdbserver() -> Option<String> {
+    if let Ok(path) = std::env::var("JLINK_GDBSERVER") {
+        if Path::new(path.trim()).is_file() {
+            return Some(path);
+        }
+    }
+    let server_name = if cfg!(windows) { "JLinkGDBServerCL.exe" } else { "JLinkGDBServerCL" };
+    if let Some(dir) = find_jlink_install_dir() {
+        let candidate = dir.join(server_name);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    if let Ok(path) = std::env::var("JLINK") {
+        let path = Path::new(path.trim());
+        if path.is_file()
+            && let Some(dir) = path.parent()
+        {
+            let candidate = dir.join(server_name);
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let candidates = [
         r"C:/Program Files/SEGGER/JLink/JLinkGDBServerCL.exe",
         r"C:/Program Files (x86)/SEGGER/JLink/JLinkGDBServerCL.exe",
     ];
@@ -1155,6 +1358,7 @@ async fn resume_if_logs_ready(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn read_gdb_output(
     stdout: tokio::process::ChildStdout,
     out: Out,
@@ -1166,6 +1370,7 @@ async fn read_gdb_output(
     next_bp_token: Arc<AtomicU32>,
     deferred_continue: Arc<AtomicBool>,
     watch_exprs: Arc<std::sync::Mutex<Vec<String>>>,
+    server: Arc<AsyncMutex<Option<Child>>>,
 ) {
     let mut lines = BufReader::new(stdout).lines();
     let mut last_result: Option<MiRecord> = None;
@@ -1345,7 +1550,16 @@ async fn read_gdb_output(
     }
     let _ = last_result;
     running.store(false, Ordering::SeqCst);
-    diag::log("GDB stdout closed; debug session exited");
+    diag::log("GDB stdout closed; ending debug session and stopping GDB server");
+    // GDB can exit/crash while the GDB server is still alive; never leave the
+    // server (or any probe helper) behind waiting for the next Debug click.
+    if let Some(mut server) = server.lock().await.take() {
+        if let Some(pid) = server.id() {
+            crate::jobs::kill_process_tree(pid);
+        }
+        let _ = server.kill().await;
+        let _ = server.wait().await;
+    }
     let _ = out.send(notify_line("debug.state", json!({ "state": "exited" })));
 }
 
@@ -1668,6 +1882,32 @@ mod tests {
     }
 
     #[test]
+    fn probe_rs_preflashes_instead_of_using_gdb_load_with_reset_halt() {
+        assert!(uses_probe_rs_preflash("probe-rs", true, true));
+        assert!(!uses_gdb_load("probe-rs", true, true));
+        assert!(!uses_probe_rs_preflash("probe-rs", false, true));
+        assert!(!uses_probe_rs_preflash("probe-rs", true, false));
+        assert!(uses_gdb_load("probe-rs", true, false));
+        assert!(uses_gdb_load("jlink", true, true));
+        assert!(!uses_probe_rs_preflash("jlink", true, true));
+    }
+
+    #[test]
+    fn reset_halt_commands_are_backend_specific() {
+        assert_eq!(
+            reset_halt_commands("jlink"),
+            vec![
+                "-interpreter-exec console \"monitor reset\"".to_string(),
+                "-interpreter-exec console \"monitor halt\"".to_string(),
+            ]
+        );
+        assert_eq!(
+            reset_halt_commands("probe-rs"),
+            vec!["-interpreter-exec console \"monitor reset halt\"".to_string()]
+        );
+    }
+
+    #[test]
     fn suppresses_host_encoding_console_warning() {
         assert!(is_encoding_warning(
             "warning: could not convert 'applications/system/main.c' from host encoding (CP1252)\n"
@@ -1753,6 +1993,10 @@ mod tests {
         assert_eq!(instructions[0]["instruction"], "ldr r0, [pc, #8]");
         assert_eq!(instructions[1]["address"], "0x08000002");
         assert_eq!(instructions[1]["offset"], "0x2");
+        assert_eq!(
+            disassemble_command(TOKEN_DISASM, 0x0800_0000, 0x0800_0080),
+            "7-data-disassemble -s 0x8000000 -e 0x8000080 -- 1"
+        );
     }
 
     #[test]

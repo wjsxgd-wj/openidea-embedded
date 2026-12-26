@@ -83,8 +83,6 @@ pub fn plan(params: &Value, root_name: &str) -> Result<ScaffoldPlan, String> {
     if flash_size % 4 != 0 || ram_size % 4 != 0 || flash_start % 4 != 0 || ram_start % 4 != 0 {
         return Err("Flash/RAM start and size must be 4-byte aligned".to_string());
     }
-    let backend = params.get("debugBackend").and_then(Value::as_str).unwrap_or("jlink");
-    let backend = if backend.eq_ignore_ascii_case("probe-rs") { "probe-rs" } else { "jlink" };
     let chip_raw = params.get("chip").and_then(Value::as_str).unwrap_or("");
     let device_raw = params.get("device").and_then(Value::as_str).unwrap_or("");
     let chip = safe_chip(chip_raw)?;
@@ -113,19 +111,9 @@ target_link_options({name} PRIVATE ${{MCU_FLAGS}}
 set_target_properties({name} PROPERTIES
     LINK_DEPENDS "${{CMAKE_CURRENT_SOURCE_DIR}}/linker.ld"
     SUFFIX ".elf")
-{flash_target}
 "#,
         name = project_name,
         core = core,
-        flash_target = if backend == "probe-rs" && !chip.is_empty() {
-            format!(
-                "\nadd_custom_target(flash\n    COMMAND probe-rs download --chip {chip} $<TARGET_FILE:{name}>\n    DEPENDS {name}\n    USES_TERMINAL)\n",
-                chip = chip,
-                name = project_name
-            )
-        } else {
-            String::new()
-        }
     );
 
     let presets = r#"{
@@ -374,7 +362,11 @@ mod tests {
         assert!(!names.iter().any(|p| p.contains("debug") || p.contains("probe_rs_dap")));
         let cmake = &result.files.iter().find(|(p, _)| p == "CMakeLists.txt").unwrap().1;
         assert!(cmake.contains("-mcpu=cortex-m4"));
-        assert!(cmake.contains("probe-rs download --chip STM32F407VG"));
+        // External target packs (HC32F460/CIU32L0) cannot be flashed with a bare
+        // `probe-rs download --chip`; new projects use Agent-native flash instead
+        // of embedding an incomplete CMake flash target in the project.
+        assert!(!cmake.contains("probe-rs download"));
+        assert!(!cmake.contains("add_custom_target(flash"));
         let linker = &result.files.iter().find(|(p, _)| p == "linker.ld").unwrap().1;
         assert!(linker.contains("ORIGIN = 0x08000000, LENGTH = 0x00100000"));
         assert!(linker.contains("ORIGIN = 0x20000000, LENGTH = 0x00020000"));
@@ -444,6 +436,24 @@ mod tests {
         assert!(result.probe_rs_chip.is_empty());
         assert_eq!(result.jlink_device, "HC32F460xE");
         assert_eq!(result.elf_file, "build/Debug/app.elf");
+    }
+
+    #[test]
+    fn probe_rs_plan_delegates_flash_to_agent_without_broken_cmake_target() {
+        let result = plan(
+            &json!({
+                "debugBackend": "probe-rs",
+                "device": "HC32F460xE",
+                "chip": "HC32F460KETA"
+            }),
+            "app",
+        )
+        .unwrap();
+        let cmake = &result.files.iter().find(|(p, _)| p == "CMakeLists.txt").unwrap().1;
+        assert!(!cmake.contains("probe-rs download"));
+        assert!(!cmake.contains("add_custom_target(flash"));
+        assert_eq!(result.probe_rs_chip, "HC32F460KETA");
+        assert_eq!(result.jlink_device, "HC32F460xE");
     }
 
     #[test]

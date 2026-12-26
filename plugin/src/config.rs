@@ -600,7 +600,7 @@ mod tests {
             "debugHints": {
                 "launchBackend": "jlink",
                 "launchDevice": "HC32F460xE",
-                "jlinkGdbserver": "D:/armtools/JLink_V950/JLinkGDBServerCL.exe",
+                "jlinkGdbserver": "C:/Tools/SEGGER/JLink/JLinkGDBServerCL.exe",
                 "probeRsChip": "HC32F460KETA",
                 "probeRsChipYaml": "chips/hc32f460/probe-rs/HC32F460-Series.yaml"
             }
@@ -608,7 +608,7 @@ mod tests {
         let config = apply_detected(ProjectConfig::default(), &detected, false);
         assert_eq!(config.debug_backend, "jlink");
         assert_eq!(config.jlink_device, "HC32F460xE");
-        assert_eq!(config.jlink_gdbserver, "D:/armtools/JLink_V950/JLinkGDBServerCL.exe");
+        assert_eq!(config.jlink_gdbserver, "C:/Tools/SEGGER/JLink/JLinkGDBServerCL.exe");
         assert_eq!(config.probe_rs_chip, "HC32F460KETA");
         assert_eq!(config.probe_rs_chip_yaml, "chips/hc32f460/probe-rs/HC32F460-Series.yaml");
 

@@ -15,5 +15,9 @@
     "HC32F460PCTB": "HC32F460xC",
     "HC32F460PEHB": "HC32F460xE",
     "HC32F460PETB": "HC32F460xE"
+  },
+  "jlink_defaults": {
+    "HC32F460xC": "HC32F460KCTA",
+    "HC32F460xE": "HC32F460KETA"
   }
 }

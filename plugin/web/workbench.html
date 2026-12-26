@@ -458,7 +458,7 @@
                   <label class="chk"><input type="checkbox" id="cfg-flash_reset">Reset after</label>
                   <label class="chk"><input type="checkbox" id="cfg-flash_run">Run after</label>
                 </div>
-                <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from Debug below. Agent runs the programmer directly; no project flash script is needed.</p>
+                <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from Debug below. Agent runs the programmer directly; no project flash script is needed. probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
               </section>
 
               <section class="cfg-group">
@@ -639,6 +639,7 @@
   let deviceTargets = [];
   let probeRsChips = [];
   let devicePacks = [];
+  let deviceJlinkDefaults = {};
   let deviceWarnings = [];
   let buildDiagnostics = [];
   let quickEditing = -1;
@@ -879,6 +880,24 @@
     else if (target.source === "builtin" || target.source === "pack") cfg.probe_rs_chip_yaml = "";
     saveConfig();
     renderConfig();
+  }
+
+  function probeChipForJlink(jlink) {
+    const value = String(jlink || "").trim();
+    if (!value) return "";
+    const defaults = deviceJlinkDefaults || {};
+    const key = Object.keys(defaults).find((name) => name.toLowerCase() === value.toLowerCase());
+    if (key && defaults[key]) return defaults[key];
+    const chips = [];
+    for (const target of deviceTargets) {
+      const jt = target.jlinkDevice || target.name || "";
+      if (jt.toLowerCase() !== value.toLowerCase()) continue;
+      const chip = target.probeRsChip || target.name || "";
+      if (chip && !chips.some((existing) => existing.toLowerCase() === chip.toLowerCase())) {
+        chips.push(chip);
+      }
+    }
+    return chips.length === 1 ? chips[0] : "";
   }
 
   function applyTargetToOnboard() {
@@ -1509,25 +1528,28 @@
 
   function startSerialTick() {
     if (serialTickTimer != null) return;
-    const step = (ts) => {
+    const step = () => {
       serialTickTimer = null;
       if (!serialConnected && !serialConnecting) return;
-      const now = ts || performance.now();
-      // Burst at ~25 ms right after a send/receive; idle at ~100 ms so the view
-      // event channel stays quiet and clicks/buttons respond immediately.
-      const interval = now < serialFastUntil ? 25 : 100;
+      const now = performance.now();
+      // Burst at ~20 ms right after a send/receive; idle at ~60 ms. Use a timer
+      // rather than requestAnimationFrame: rAF pauses/throttles when the IDE
+      // window is occluded or not repainting, which made serial replies arrive
+      // hundreds of milliseconds to seconds late. The host 250 ms timer remains
+      // the fallback when the webview itself is fully suspended.
+      const interval = now < serialFastUntil ? 20 : 60;
       if (now - serialTickLast >= interval) {
         serialTickLast = now;
         send("serial.tick");
       }
-      serialTickTimer = requestAnimationFrame(step);
+      serialTickTimer = setTimeout(step, interval);
     };
-    serialTickTimer = requestAnimationFrame(step);
+    serialTickTimer = setTimeout(step, 0);
   }
 
   function stopSerialTick() {
     if (serialTickTimer != null) {
-      cancelAnimationFrame(serialTickTimer);
+      clearTimeout(serialTickTimer);
       serialTickTimer = null;
     }
   }
@@ -1892,6 +1914,7 @@
         deviceTargets = Array.isArray(msg.devices && msg.devices.targets) ? msg.devices.targets : [];
         probeRsChips = Array.isArray(msg.devices && msg.devices.probeRsChips) ? msg.devices.probeRsChips : [];
         devicePacks = Array.isArray(msg.devices && msg.devices.packs) ? msg.devices.packs : [];
+        deviceJlinkDefaults = (msg.devices && msg.devices.jlinkDefaults && typeof msg.devices.jlinkDefaults === "object") ? msg.devices.jlinkDefaults : {};
         deviceWarnings = Array.isArray(msg.devices && msg.devices.warnings) ? msg.devices.warnings : [];
         renderDeviceOptions();
         break;
@@ -2157,12 +2180,7 @@
     const chip = $("cfg-probe_rs_chip").value.trim();
     let changed = false;
     if (backend === "probe-rs" && (!chip || chip === jlink)) {
-      const target = deviceTargets.find((t) => {
-        const jt = t.jlinkDevice || t.name;
-        const pt = t.probeRsChip || t.name;
-        return jt === chip || jt === jlink || pt === chip || t.name === jlink;
-      });
-      const mapped = target && (target.probeRsChip || target.name);
+      const mapped = probeChipForJlink(chip || jlink);
       if (mapped && mapped !== chip) { $("cfg-probe_rs_chip").value = mapped; changed = true; }
     } else if (backend === "jlink" && (!jlink || jlink === chip)) {
       const target = deviceTargets.find((t) => {

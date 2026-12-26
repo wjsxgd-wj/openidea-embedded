@@ -1,9 +1,9 @@
 # OpenIDEA Embedded 插件与 Agent 规格说明书
 
-状态：草案（待评审）
-版本：0.1-draft
+状态：0.2.0 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
+版本：0.2.0
 目标仓库：`G:\work\code\openidea-embedded-v1-bootstrap`
-正式落盘位置：`docs/SPECIFICATION.md`（当前为 Plan 模式暂存于 Plan 目录）
+正式落盘位置：`docs/SPECIFICATION.md`
 
 ## 1. 背景与目标
 
@@ -46,12 +46,12 @@
 - 可选 `project.write` 权限，仅用于用户确认后的脚手架生成。
 - 自动化验证门禁 `scripts/verify.ps1` 与 Agent 压测脚本。
 - J-Link / probe-rs 硬件循环压测、串口压测、并发压测、空白工程端到端验证。
+- 外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML）与 Agent 原生 J-Link/probe-rs 烧录；新增 MCU 家族无需重编译。
+- Watch、内存查看、只读反汇编、条件/日志/禁用断点、Run to Cursor、复位到 main、Build-before-Debug、clickable GCC/Clang 诊断与多产物选择。
 
 ### 3.2 V1.1（随后 / P1）
 
 - SVD 外设寄存器视图。
-- 反汇编、内存视图。
-- 条件断点/日志断点（GDB/MI 能力允许范围内）。
 - 导入已有 CMake/Makefile/Eclipse 工程。
 - 可选 CMSIS-Pack 导入（用于 SVD、内存布局、J-Link device、组件）。
 - 通用自定义 shell 烧录命令。
@@ -143,8 +143,8 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 #### 5.3.3 probe-rs 后端
 
 - Agent 直接启动 `probe-rs gdb`（`--chip`、协议/速率、`--reset-halt`、`--non-interactive` 等）。
-- 不调用工程内 `probe_rs_dap.py`/`mcu_tools`；不发送 J-Link 的 `monitor reset halt`。
-- target 名来自 probe-rs 内置 target 或用户提供的 target YAML（可选）；未知芯片需用户提供描述。
+- 不调用工程内 `probe_rs_dap.py`/`mcu_tools`；不发送 J-Link 的 `monitor reset halt`（J-Link 用分开的 `monitor reset` + `monitor halt`；probe-rs GDB stub 支持 `monitor reset halt`，用于会话中的 Reset/Main）。
+- target 名来自 probe-rs 内置 target、外置目标包提供的 YAML 或用户提供的自定义 YAML；未知芯片需用户提供描述。
 - 与 J-Link 共用公共 GDB/MI 引擎与全部状态机测试；后端中断能力单独验证。
 
 #### 5.3.4 压测要求
@@ -181,8 +181,8 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
   - 不生成任何工程内调试脚本；调试目标/后端保存在插件配置。
   - 生成前展示文件清单并确认；不覆盖已有文件；拒绝 `project.write` 时给出手工步骤。
   - 不声称生成板级外设初始化；真实板卡外设/SDK 通过导入已有工程完成。
-- 目标数据来源：probe-rs 内置 target（核心/内存映射）、J-Link device 名称、手填 Flash/RAM；
-  CMSIS-Pack 导入为 P1。
+- 目标数据来源：probe-rs 内置 target、外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML，含 core/Flash/RAM/J-Link device/多对一 `jlink_defaults`）、手填 Flash/RAM；CMSIS-Pack 导入为 P1。
+- 新工程默认由 Agent 原生执行 J-Link/probe-rs 烧录，不在工程内生成调试脚本或不完整的 CMake flash target；`.openidea/settings.toml` 仅用于启用生成的 Debug CMake preset。
 
 ### 5.6 UI、配置与权限
 

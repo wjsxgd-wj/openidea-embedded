@@ -42,7 +42,8 @@ auto-detected and nothing is tied to a specific firmware project.
 ### 1.2 Project configuration (Config tab)
 
 All configuration is stored per project root in plugin-private storage (`embedded.config:<root>`);
-**no project file is modified**.
+existing project files are never modified. The new-project generator additionally writes `.openidea/settings.toml`
+to enable the generated `Debug` CMake preset for OpenIDEA's native build panel.
 
 | Group | Fields | Notes |
 |---|---|---|
@@ -53,8 +54,10 @@ All configuration is stored per project root in plugin-private storage (`embedde
 | Debug | `jlink_device`, `jlink_gdbserver` | J-Link device name (e.g. `HC32F460xE`) and `JLinkGDBServerCL` path (auto-detected when empty) |
 | Debug | `probe_rs_chip`, `probe_rs_chip_yaml`, `probe_rs_program` | probe-rs target chip, optional custom chip-description YAML, probe-rs executable path |
 | Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = auto-pick a free loopback port, preferring 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
-| Debug | `debug_load`, `debug_reset_halt`, `debug_run_to_main` | Whether to `load` the ELF after connecting, whether to reset and halt, and whether to set a temporary breakpoint at `main` and continue to it (default on, like a native run configuration) |
-| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_line_ending` | Serial pane position `right` / `bottom` / `tab`, default port/baud/line ending |
+| Debug | `debug_load`, `debug_reset_halt`, `debug_run_to_main`, `debug_build_before_start` | Whether to `load` the ELF after connecting, whether to reset and halt, whether to stop at `main` like a native run configuration, and optional Build-before-Debug (default off) |
+| Flash | `flash_backend`, `flash_file`, `flash_address`, `flash_erase`, `flash_reset`, `flash_run` | `command` (legacy project command), `auto`, `jlink`, or `probe-rs`; preferred artifact and .bin load address. New projects use Agent-native flash; probe-rs has one combined `--reset` option |
+| Target | Target profile selector / **Refresh targets** | Common Cortex-M profiles plus external target packs (`targets/<id>/target.json` + optional probe-rs YAML). Selecting a profile fills core, device/chip and memory layout; values remain editable |
+| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_line_ending`, `serial_command_gap_ms`, `serial_idle_ms` | Serial pane position `right` / `bottom` / `tab`, default port/baud/line ending, TX pacing and RX-quiet wait |
 | Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`) |
 
 **Auto-detection (read-only)**: on first project open the Agent's `project.inspect` reads
@@ -71,29 +74,33 @@ automatically extended with new fields. `Detect toolchain` calls `toolchain.dete
 - `Build + Flash` runs the build first and chains Flash only on success; failures/cancellations stop there.
 - The status strip refreshes the ELF path, size and modification time.
 - Default command templates use `cmake --preset {preset}` when `CMakePresets.json` presets exist, otherwise
-  `cmake -S . -B {build_dir}` / `cmake --build {build_dir}`. The default flash command is `... --target flash`
-  (the project's own CMake target selects the actual programmer, e.g. J-Link).
+  `cmake -S . -B {build_dir}` / `cmake --build {build_dir}`. Existing projects default to their own
+  `... --target flash` custom command; the new-project wizard configures Agent-native J-Link Commander /
+  `probe-rs download` flashing instead (including external target-pack YAML resolution) and does not write a
+  CMake flash target or debug scripts into the project.
+- Build output is parsed for GCC/Clang `file:line[:col]: error|warning|note` diagnostics shown above the log;
+  `compile_commands.json` locations are detected and reported in Config.
 
 ### 1.4 In-IDE debugging (GDB/MI)
 
 One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i=mi <elf>`**, with the Agent parsing MI records and forwarding them.
 
-- **J-Link backend**: `JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG -speed <kHz> -port <port> -nogui`, followed by `monitor reset halt` when requested.
-- **probe-rs backend**: `probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`.
-- The Agent waits for the TCP port (up to 20 s; if the server exits early its log tail is reported), then starts GDB with
-  `-target-select extended-remote`, optionally `load`s the ELF, optionally halts/continues, and queries stack/variables/registers/breakpoints.
-- Supported actions: start/continue/halt, step over/into/out, reset and halt, stop, add breakpoint (`file:line` or function), delete breakpoint, refresh.
-- Debug tab: **Breakpoints** (list + input to add + delete), **Call Stack**, **Variables** (locals/arguments),
-  **Registers** (raw numbers and values), **Debug Console** (GDB console/errors).
-- `debug_load=true` loads the ELF first; `debug_reset_halt=false` attaches without resetting.
-- The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop, and when a stop has a source position the matching file is opened in the IDE editor at that line (the Debug tab itself shows stack/variables/registers, not an embedded code viewer).
+- **J-Link backend**: `JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG -speed <kHz> -port <port> -nogui`; reset/halt uses separate `monitor reset` + `monitor halt` commands (J-Link rejects `monitor reset halt`).
+- **probe-rs backend**: `probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`. External target packs supply the chip-description YAML automatically when the chip is not in probe-rs' built-in table.
+- The Agent waits for the server (up to 20 s; early exit includes the server log tail), then starts GDB with
+  `-target-select extended-remote`, optionally `load`s the ELF, optionally halts/continues, and queries stack/variables/registers/breakpoints. GDB/server crashes clean up the other process and release the session.
+- Supported actions: start/continue/halt, step over/into/out, reset and halt, **reset-to-main (`Main`)**, stop, refresh, breakpoints (`file:line` or function, plus condition/log message/enabled/disabled metadata), **Run to Cursor** (temporary breakpoint, editor context menu / `Ctrl+Alt+F10`), Watch, Memory, read-only Disassembly, frame selection, and **Build before Debug** (optional).
+- Debug tab: **Watch**, **Memory**, **Disassembly**, **Breakpoints** (enable/disable, inline condition/log edit), **Call Stack**, **Variables**, **Registers**, **Debug Console**. Running-state guards prevent stale toolbar clicks from sending illegal GDB commands.
+- `debug_load=true` loads the ELF first; `debug_reset_halt=false` attaches without resetting. With `run_to_main=false`, the attach/reset halt is treated as the real initial stop.
+- The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop, and when a stop has a source position the matching file is opened in the IDE editor at that line.
 - Port `0` (auto) tries the backend default and falls back to the first bindable loopback port; this avoids Windows/Hyper-V/WSL reserved port ranges (e.g. 1337 blocked with `os error 10013`).
-- When `load` is enabled, the Agent issues `monitor reset halt` again after flashing so SP/PC/VTOR come from the new image before running to `main`. If the project flashes with J-Link / `probe-rs download` outside the plugin (and its probe-rs flash YAML is not validated), disable **load** and use the external flash flow first, like OpenIDEA's native `debug: fastest (no flash)` configuration.
+- When `load` is enabled on J-Link, the Agent resets/halts again after flashing so SP/PC/VTOR come from the new image before running to `main`. For probe-rs with `load=true` and `reset_halt=true`, the Agent runs native `probe-rs download` first and then starts a fresh GDB server with `--reset-halt`, avoiding stale core state after GDB `load` (which otherwise can run into `Default_Handler`). `to_main`/`reset` use probe-rs' supported `monitor reset halt`. External target packs should be installed so probe-rs can resolve their YAML; if an external flash flow was used, disable **load** as with a native "fastest (no flash)" configuration.
+- Conditional/log/disabled breakpoints, Watch, Memory and Disassembly are persisted per project; the Debug list and editor end-of-line `● BP` markers share one breakpoint source.
 
 ### 1.5 Serial terminal
 
 - Three positions: **right** (default, 50% of the workspace width, draggable splitter), **bottom**, or **main-area tab**.
-- Connection: port dropdown + refresh, baud dropdown (9600...2000000, custom values accepted), connect/disconnect, status message.
+- Connection: port dropdown + refresh, baud dropdown (9600...2000000, custom values accepted), connect/disconnect, status message. A 6-second timeout resets both the page and plugin state; unexpected disconnects release the Agent session/threads and allow immediate reconnect. A single command is sent immediately; back-to-back queued commands use the configurable TX gap / RX-idle pacing (Config > Advanced).
 - Terminal: **ANSI colours** (SGR reset/bold/dim/italic/underline/inverse, 30-37/90-97 foreground, 40-47/100-107 background,
   `38;5;n` 256-colour and `38;2;r;g;b` true-colour, palette adapted to the IDE light/dark theme), timestamps toggle,
   auto-follow, pause rendering (buffers in background), keyword filter, clear, save log (written to the plugin directory and
@@ -121,19 +128,25 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 ├─ crates/embedded-protocol/   # JSON-RPC request/response types (protocolVersion "1.0", 1 MiB line limit)
 ├─ agent/                      # native Agent: openidea-embedded-agent
 │  └─ src/
-│     ├─ main.rs               # NDJSON service loop + method dispatch + toolchain.detect
-│     ├─ jobs.rs               # long-running jobs: job.start/output/exit/cancel
-│     ├─ inspect.rs            # project.inspect / file.stat / file.glob / debugHints
+│     ├─ main.rs               # NDJSON service loop + method dispatch + async toolchain.detect
+│     ├─ jobs.rs               # long-running jobs, bounded output lanes, process-tree cleanup
+│     ├─ inspect.rs            # project.inspect / file.stat / file.glob / debugHints / compile_commands
+│     ├─ device.rs             # external target-pack loader, device.list, probe-rs YAML resolution
+│     ├─ flash.rs              # Agent-native J-Link Commander / probe-rs download construction
 │     ├─ probe.rs              # probe.list
-│     ├─ serial.rs             # serial enumerate/open/reader thread/write/close + streaming UTF-8 decode
+│     ├─ serial.rs             # serial pull ring buffer, ordered TX, streaming UTF-8 decode
+│     ├─ diag.rs / toolpath.rs # diagnostics ring log / merged tool PATH
 │     └─ debug.rs              # GDB server + GDB/MI driver and MI parser
+├─ targets/                    # external MCU target packs (target.json + optional probe-rs YAML)
 ├─ plugin/                     # OpenIDEA WASM plugin (separate crate outside the root workspace)
 │  ├─ plugin.toml              # manifest: views/commands/mainToolbar menus/capabilities
 │  ├─ icons/*.svg              # plugin and main-toolbar icons (coloured)
 │  ├─ src/config.rs            # ProjectConfig, defaults, detection merge, template expansion, command splitting
+│  ├─ src/scaffold.rs          # minimal Cortex-M project generator
 │  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
 │  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
+├─ scripts/                    # verify.ps1 / stress_agent.py / update-local.ps1
 └─ README.md / README.zh-CN.md
 ```
 
@@ -199,9 +212,13 @@ See [`PUBLISHING.md`](PUBLISHING.md) (Chinese) for the full release, signing and
 The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package contains the WASM plugin and web page only;
 **it does not contain the Agent** — the Agent is a companion binary published in the same repository's GitHub Releases.
 
-1. **Get the Agent executable**: download `openidea-embedded-agent` from the GitHub Release
-   (<https://github.com/wjsxgd-wj/openidea-embedded/releases>) — 0.1.0 provides Windows x86-64 and Linux x86-64 builds —
-   and unpack it to a permanent location; or build it from this repository's source (section 3.3).
+1. **Get the Agent executable and target packs**: download `openidea-embedded-agent` (Windows x86-64 or Linux x86-64)
+   and `openidea-embedded-targets-<version>.zip` from the GitHub Release
+   (<https://github.com/wjsxgd-wj/openidea-embedded/releases>) and unpack both to a permanent location (keep the
+   `targets/` folder next to `openidea-embedded-agent`, or copy its pack folders into
+   `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / the project's
+   `.openidea/embedded-targets`). The target pack zip is required for HC32F460/CIU32L0 profiles and probe-rs chip
+   descriptions; alternatively build Agent from source (section 3.3) and copy this repository's `targets/` beside it.
 2. **Install/load the plugin**:
    - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`;
    - Development mode: add the absolute path of this repository's `plugin` directory to the `paths` list in
@@ -226,7 +243,7 @@ The plugin requests five optional capabilities (`project.write` is only for opti
 | `storage` | Low | Persist workbench configuration (preset, command templates, debug backend, serial port, quick commands) per project across reloads/restarts |
 | `process:openidea-embedded-agent` | **High** | Start the local Agent process built from the same open-source repository: project inspection, toolchain detection, user-configured build/flash commands, GDB server + GDB, serial ports. OpenIDEA's WASM sandbox has no serial-port, raw TCP or long-lived process-tree APIs, and its synchronous call model does not suit long sessions, so these operations live in the native Agent |
 | `project.write` | Low (optional) | Generate a minimal Cortex-M project skeleton only after the user confirms the new-project prompt in a folder without a build. Never overwrites existing files; no debug adapter or native run configuration is written |
-| `editor.read` | Low (optional) | Read the active editor cursor line/text for "Embedded: Toggle Plugin Breakpoint at Cursor"; never edits source files |
+| `editor.read` | Low (optional) | Read the active editor cursor file/line for "Embedded: Toggle Plugin Breakpoint at Cursor" and "Run to Cursor"; never edits source files |
 
 If `process:openidea-embedded-agent` is denied, the UI still opens and configuration can be edited, but project inspection,
 build, flash, debug and serial are unavailable. External tools (`cmake`, `arm-none-eabi-gcc`, `arm-none-eabi-gdb`,
@@ -258,10 +275,8 @@ Open `Embedded` -> `Config` tab (or click the gear). Fields are pre-filled on fi
 
 1. Make sure the ELF exists (build once; the status strip should show it).
 2. Connect the debug probe; if the board has a soft power switch, press and hold it first.
-3. Click `Debug` (attaches and halts; `debug_load` loads the ELF first); the Debug tab opens automatically.
-4. Add breakpoints in Breakpoints (`main.c:42` or a function name); `Continue` runs to them; `Step Over/Into/Out`, `Halt`
-   and `Reset` control execution; inspect Call Stack / Variables / Registers; errors appear in Debug Console and toasts;
-   `Stop` ends the session (and terminates GDB and the GDB server).
+3. Click `Debug` (attaches and halts; `debug_load` loads the ELF first); the Debug tab opens automatically. Optional **Build before Debug** in Debug · target builds and refreshes the ELF first.
+4. Add breakpoints in Breakpoints (`main.c:42` or a function name), or use the editor context menu / `Ctrl+Alt+F8` to toggle a plugin breakpoint at the cursor. Enable/disable, edit condition/log message, and use `Main` (reset to main), `Run to Cursor`, Watch, Memory and Disassembly while paused. `Continue` runs; `Step Over/Into/Out`, `Halt` and `Reset` control execution; errors appear in Debug Console and toasts. `Stop` ends the session and terminates GDB/GDB server (no orphan processes).
 
 ### 5.4 Serial
 
@@ -286,7 +301,10 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 |---|---|---|
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
-| `toolchain.detect` | `{}` | `{armGcc, cmake, ninja, ready}`, each `{available, program, version?/error?}` |
+| `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, cmake, ninja, gdb, probeRs, jlinkGdbserver, ready}`, each `{available, program, version?/error?}` |
+| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads external target packs and probe-rs chip list |
+| `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}` (bounded diagnostic ring) |
+| `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, ...}` | starts Agent-native flash job: `{jobId}`; creates/cleans J-Link temp scripts |
 | `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`, read-only over the current working directory |
 | `file.stat` | `{path}` | `{exists, path, size?, modifiedMs?}` |
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}` (newest first, max 50; `*`/`?` per segment; rejects `..`/absolute paths) |
@@ -295,15 +313,19 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 | `job.cancel` | `{jobId}` | `{cancelled: bool}` (kills the job process tree) |
 | `serial.list` | `{}` | `{ports:[{port, kind}]}` |
 | `serial.open` | `{port, baud}` | `{sessionId, port, baud}` (8N1, no flow control) |
-| `serial.write` | `{sessionId, text}` | `{written}` |
+| `serial.write` | `{sessionId, text, gapMs?, idleMs?}` | `{written, queued:true}` (ordered TX queue with pacing) |
+| `serial.read` | `{sessionId, afterSeq?, maxChunks?, maxBytes?}` | `{chunks[{seq,ts,text}], nextSeq, lastSeq, oldestSeq, droppedBytes, overflow, closed, closedReason?}` |
 | `serial.close` | `{sessionId}` | `{closed, sessionId}` |
-| `debug.start` | `{backend, elf, device?, chip?, chip_yaml?, probe_rs?, jlink_gdbserver?, gdb_path?, protocol?, speed?, port?, load?, reset_halt?, continue?}` | `{sessionId, backend, port, elf}` |
-| `debug.stop` | `{}` | `{stopped:true}` |
-| `debug.continue` / `debug.halt` / `debug.step_over` / `debug.step_into` / `debug.step_out` | `{}` | `{sent:true}` |
-| `debug.reset` | `{}` | `{reset:true}`: `monitor reset halt`, then refresh stack/variables/registers/breakpoints |
+| `debug.start` | `{backend, elf, device?, chip?, chip_yaml?, probe_rs?, jlink_gdbserver?, gdb_path?, protocol?, speed?, port?, load?, reset_halt?, run_to_main?, continue?, breakpoints?, watch?}` | `{sessionId, backend, port, elf}` |
+| `debug.stop` | `{}` | `{stopped:true}`; cleanly terminates GDB/GDB server |
+| `debug.continue` / `debug.halt` / `debug.step_over` / `debug.step_into` / `debug.step_out` | `{}` | `{sent:true}` (guarded while target is running) |
+| `debug.reset` | `{}` | `{reset:true}`: backend-specific reset+halt, then refresh stack/variables/registers/breakpoints |
+| `debug.to_main` | `{}` | `{requested:true}`: reset/halt, temporary breakpoint at `main`, continue (J-Link `monitor reset` + `monitor halt`; probe-rs `monitor reset halt`) |
 | `debug.refresh` / `debug.break_list` | `{}` | `{requested:true}`: re-query stack/variables/registers/breakpoints |
-| `debug.break_insert` | `{location}` | `{requested:true}` (e.g. `main.c:42` or `main`) |
+| `debug.break_insert` | `{location, condition?, log_message?, enabled?}` | `{requested:true}` (e.g. `main.c:42` or `main`) |
 | `debug.break_delete` | `{number}` | `{requested:true}` |
+| `debug.break_sync` | `{breakpoints:[...]}` | `{requested:true}`; replaces GDB breakpoints with the saved list (queues/resumes safely when running) |
+| `debug.watch` / `debug.read_memory` / `debug.disassemble` / `debug.select_frame` / `debug.run_to` | see Config/Debug UI | `{requested:true}` / `{queued:true}` (paused-only; memory <= 1 KB, disassembly <= 0x400 bytes) |
 
 ### 6.2 Notifications (no id)
 
@@ -311,14 +333,18 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 |---|---|
 | `job.output` | `{jobId, stream:"stdout"\|"stderr", text}` |
 | `job.exit` | `{jobId, code, success, cancelled, error?}` |
-| `serial.data` | `{sessionId, text}` (UTF-8 decoded across chunks) |
+| `output.overflow` | `{lane:"low", dropped}` when the bounded low-priority output lane drops lines (explicit overflow notice) |
+| `serial.data` | `{sessionId, text}` (legacy push shape; current RX uses `serial.read`) |
 | `serial.closed` | `{sessionId, reason}` |
 | `debug.state` | `{state:"starting"\|"running"\|"halted"\|"stopped"\|"exited", ...}` |
-| `debug.stopped` | `{reason, func, file, fullname, line, threadId}` |
+| `debug.stopped` | `{reason, func, file, fullname, line, addr, threadId}` |
 | `debug.stack` | `{frames:[{level, func, file, fullname, line, addr}]}` |
 | `debug.variables` | `{variables:[{name, value, type?}]}` |
 | `debug.registers` | `{registers:[{number, value}]}` |
-| `debug.breakpoints` | `{breakpoints:[{number, type, enabled, func, file, line, addr}]}` |
+| `debug.breakpoints` | `{breakpoints:[{number, type, enabled, func, file, fullname, line, addr, condition, location}]}` |
+| `debug.watch` | `{expression, value?/error?}` |
+| `debug.memory` | `{begin, contents, length}` |
+| `debug.disassembly` | `{instructions:[{address, func, offset, instruction, source}]}` |
 | `debug.console` | `{text}` (GDB console/log stream) |
 | `debug.error` | `{msg}` |
 
@@ -333,13 +359,17 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 14 on Windows): toolchain/unknown method, inspect/glob/stat parsing, job run/cancel/ordering,
-  streaming UTF-8 serial decoding, GDB/MI record parsing (stopped/stack/variables/registers/breakpoints/console/error/escapes).
-  On Linux/WSL Debian 12 pass (the two Windows-only job tests are `#[cfg(windows)]`).
-- Plugin (`cd plugin; cargo test --release`, 26): response parsing, config defaults/detection merge/sanitize/template expansion
-  and command splitting, ANSI stripping across chunks, flash chaining after job exit, menuconfig template, debug notification
-  forwarding, debug start errors, etc.
+- Agent (`cargo test --workspace`, 52 tests): toolchain/unknown method, inspect/glob/stat, job run/cancel/ordering and
+  overflow notices, serial ring/UTF-8/overflow, external target-pack loading/validation and J-Link defaults, native flash
+  command construction/cleanup, GDB/MI parsing (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/
+  console/error/escapes), backend reset/halt commands and run-to-main guards.
+- Plugin (`cd plugin; cargo test --release`, 55 tests): response parsing, config defaults/detection merge/sanitize/template
+  expansion and command splitting, ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity,
+  scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
+- Pure-software gate: `pwsh -File scripts/verify.ps1` (unit tests, wasm build, manifest/package files, target assets,
+  page checks, Agent JSON-RPC smoke, concurrency stress, release asset SHA checks, signed package `openidea-plugin check`).
+  Real J-Link/probe-rs/board/serial acceptance is user-executed and tracked separately in `docs/VERIFICATION.md`.
 
 ---
 
@@ -352,15 +382,24 @@ Examples:
   probe-rs 0.32's built-in chip table lacks HC32F460/CIU32L051, so external target packs (`targets/<id>/target.json` + optional probe-rs YAML) supply `--chip-description-path` automatically; add a family by dropping a pack folder into the target-pack directory and refreshing targets (see `targets/README.md`);
   hold soft power switches before clicking Debug. Debugging currently validates MI parsing, process orchestration and error
   reporting; real-hardware stepping/variables depend on the actual board.
-- **Debug scope**: run control, breakpoints, call stack, local variables, raw registers, GDB console; watch expressions, memory
-  view, SVD peripheral view and gutter breakpoints (enter `file:line` in the Debug tab) are not yet supported.
+- **Debug scope**: run control, breakpoints (condition/log/disable), call stack, local variables, raw registers, GDB console,
+  Watch, Memory, read-only Disassembly, Run to Cursor and reset-to-main are supported. SVD peripheral register view, Live Watch,
+  and a line-number gutter dot (the plugin draws end-of-line `● BP` markers) are not implemented; native OpenIDEA DAP
+  breakpoints are separate from plugin breakpoints.
+- **Target packs**: each pack is a directory with `target.json` + optional probe-rs YAML; `jlink_defaults` can pick the
+  preferred variant for an ambiguous J-Link device name. Packs must include valid core/flash/RAM fields (schema 1). The
+  current model stores one Flash and one RAM region; families with multiple banks/non-contiguous RAM may need manual
+  layout overrides until the pack schema gains region lists. See `targets/README.md`.
+- **probe-rs flashing**: `probe-rs download` exposes one combined `--reset` option, so Reset and Run are applied together
+  for probe-rs; J-Link honours them independently. External chip descriptions are resolved from installed target packs.
 - **`menuconfig` is non-interactive**: job stdin is empty, so interactive TUIs need a terminal; the button suits non-interactive
   targets — use the project's own run configuration or a terminal for interactive menus.
-- **Serial**: 8N1, no flow control, one port per session; saved log is plain text with ANSI stripped.
-- **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.1.0 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux built on
-  WSL Debian 13, 12 unit tests and `system.ping`/`system.info` smoke tests pass), but real-hardware debugging/serial have not
-  been verified on Linux; macOS needs its own Agent build.
+- **Serial**: 8N1, no flow control, one port per session; saved log is plain text with ANSI stripped; 2 MiB receive ring
+  buffer with explicit overflow notices.
+- **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
+  expressions; serial terminal shows up to 4000 lines.
+- **Platforms**: the plugin UI is cross-platform; 0.2.0 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+  verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb` and `JLinkGDBServerCL` are user-installed and not downloaded by
   the plugin; `probe-rs` can be set to an absolute path in Config -> `probe-rs program`, defaulting to `probe-rs` on `PATH`.
 

@@ -83,30 +83,33 @@ openidea-plugin keygen wjsxgd.key
 ```sh
 openidea-plugin build
 openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
-# 产出：wjsxgd.embedded-0.1.0.oiplugin
+# 产出：wjsxgd.embedded-0.2.0.oiplugin
 ```
 
 产物包内应包含：`plugin.toml`、`dist/plugin.wasm`、`web/*`、`icons/*`、`README.md`、`LICENSE`、
 `SIGNATURE.json`（`publisher` / `key` / `signature`）。
 
-本次 v0.1.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
+本次 v0.2.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.1.0.oiplugin`（312,391 字节，已签名 by `wjsxgd`）
-- SHA-256：`ce6a38fc2e296c6edeb3582cde255893da945bbf2d9c6d28dfd167e21440e5f9`
-- `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,839,295 字节）
-- Windows Agent SHA-256：`0f2e9cb72408642543fc964ed15b4617503f6e509bf4f8dc6d478db98c84605e`
-- `release-out/openidea-embedded-agent-linux-x86_64`（3,050,432 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
-- Linux Agent SHA-256：`d8f64acb4349e0bdad3f0e26497ddb95ff179f9d30b47632b6e02d0e28b652e2`
-- `release-out/SHA256SUMS.txt`
+- `release-out/wjsxgd.embedded-0.2.0.oiplugin`（314,549 字节，已签名 by `wjsxgd`）
+- 插件包 SHA-256：`794e9e46d0ace2125f55a1d81bb785e750416299f71a9f10f46c0af951c87572`
+- `release-out/openidea-embedded-targets-0.2.0.zip`（8,710 字节，包含 `targets/` 下 HC32F460/CIU32L0 及说明）
+- 目标包 SHA-256：`1640cb3fda3ccf3b5462a50dd1bdec79ac6b3d00759be34db7067c00dbeb8a39`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,891,951 字节）
+- Windows Agent SHA-256：`deef84629fb3152edcac2aa49deafd7e0bda769fd90f3e19ffb30c6ee32be364`
+- `release-out/openidea-embedded-agent-linux-x86_64`（3,117,720 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
+- Linux Agent SHA-256：`761cb44f8d2ed68bf78ab9b4e9f1c61cd24e7f8858f11e897f596934e2ff3e27`
+- `release-out/SHA256SUMS.txt`（包含上述全部资产）
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
 
 ## 4. 创建 GitHub Release
 
-在仓库 Releases 创建 tag（如 `v0.1.0`），上传同一版本的全部资产：
+在仓库 Releases 创建 tag（如 `v0.2.0`），上传同一版本的全部资产：
 
 ```
-wjsxgd.embedded-0.1.0.oiplugin
+wjsxgd.embedded-0.2.0.oiplugin
+openidea-embedded-targets-0.2.0.zip
 openidea-embedded-agent-windows-x86_64.exe
 openidea-embedded-agent-linux-x86_64
 SHA256SUMS.txt
@@ -115,7 +118,7 @@ SHA256SUMS.txt
 生成校验和：
 
 ```sh
-shasum -a 256 wjsxgd.embedded-0.1.0.oiplugin openidea-embedded-agent.exe
+shasum -a 256 wjsxgd.embedded-0.2.0.oiplugin openidea-embedded-targets-0.2.0.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64
 ```
 
 注意：
@@ -142,14 +145,14 @@ revoked-keys = []
 ### `plugins/wjsxgd.embedded.toml`
 
 ```toml
-repository = "https://github.com/wjsxgd-wj/openidea-embedded/openidea-embedded"
+repository = "https://github.com/wjsxgd-wj/openidea-embedded"
 # 可选：在“为当前项目推荐”中出现，最多 8 项
 suggest = ["CMakePresets.json", "mcu-tools.toml", "*.ioc", "*.uvprojx"]
 
 [[versions]]
-version = "0.1.0"
-package = "https://github.com/wjsxgd-wj/openidea-embedded/openidea-embedded/releases/download/v0.1.0/wjsxgd.embedded-0.1.0.oiplugin"
-sha256 = "<.oiplugin 的 SHA-256>"
+version = "0.2.0"
+package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.0/wjsxgd.embedded-0.2.0.oiplugin"
+sha256 = "794e9e46d0ace2125f55a1d81bb785e750416299f71a9f10f46c0af951c87572"
 ```
 
 提交 PR 后，登记仓库 CI 会：
@@ -165,9 +168,9 @@ sha256 = "<.oiplugin 的 SHA-256>"
 
 ## 6. 发新版本
 
-1. 更新 `plugin/plugin.toml` 的 `version`、`plugin/Cargo.toml` / workspace 版本（Agent 版本）；
-2. 重新 `build`、`check`、`pack`，生成新的 `wjsxgd.embedded-<version>.oiplugin`；
-3. 新开 GitHub Release，上传新 `.oiplugin` 与对应 Agent；
+1. 更新 `plugin/plugin.toml` 的 `version`、`plugin/Cargo.toml` / workspace 版本（Agent 版本）及 `plugin/Cargo.lock`；
+2. 重新 `build`、`check`、`pack`，生成新的 `wjsxgd.embedded-<version>.oiplugin`，并生成 `openidea-embedded-targets-<version>.zip`；
+3. 新开 GitHub Release，上传新 `.oiplugin`、对应 Agent（Windows/Linux）与目标包 zip；
 4. 在登记仓库的 `plugins/wjsxgd.embedded.toml` 追加一个 `[[versions]]` 表（**保留旧版本**以兼容旧 IDE）；
 5. PR 通过后生效。
 
@@ -186,6 +189,7 @@ sha256 = "<.oiplugin 的 SHA-256>"
 
 ## 外置目标包
 
-- 目标包目录：`targets/`（仓库/`release-out/targets/`）；每个家族一个子目录（`target.json` + 可选 probe-rs YAML）。
-- 本地脚本 `scripts/update-local.ps1` 会把 `targets/` 同步到 Agent 可执行文件旁的 `targets/`；也可由用户放入 `%APPDATA%\openidea-embedded\targets` 或项目 `.openidea/embedded-targets`。
-- 已包含示例包：`hc32f460`（9 型号）、`ciu32l0`（CIU32L051 等 18 型号）。新增家族只需增加目标包并刷新目标，无需重编译 Agent。
+- 目标包目录：`targets/`（仓库）；发布时打包为 `openidea-embedded-targets-<version>.zip` 上传到同一 GitHub Release，并纳入 `SHA256SUMS.txt`；每个家族一个子目录（`target.json` + 可选 probe-rs YAML）。
+- 本地脚本 `scripts/update-local.ps1` 会把 `targets/` 同步到 Agent 可执行文件旁的 `targets/`；用户下载 zip 后也可解压到 Agent 旁，或放入 `%APPDATA%\openidea-embedded\targets`、`~/.config/openidea-embedded/targets` 或项目 `.openidea/embedded-targets`。
+- 已包含示例包：`hc32f460`（9 型号，含 `jlink_defaults` 歧义默认映射）、`ciu32l0`（CIU32L051 等 18 型号）。新增家族只需增加目标包并刷新目标，无需重编译 Agent；包通过 schema 1 校验（core/Flash/RAM 必填，非法 variant 会告警并跳过）。
+- 干净机器安装必须同时安装插件 `.oiplugin`、Agent 和 targets zip，并在 Config 点击 Refresh targets 确认目标包已加载。

@@ -4,7 +4,7 @@ Embedded Cortex-M development for OpenIDEA: build/flash, J-Link and probe-rs deb
 
 ## Quick start
 
-1. Install the companion **OpenIDEA Embedded Agent** from the [releases page](https://github.com/wjsxgd-wj/openidea-embedded).
+1. Install the companion **OpenIDEA Embedded Agent** and the `openidea-embedded-targets-<version>.zip` target packs from the [releases page](https://github.com/wjsxgd-wj/openidea-embedded); keep the unpacked `targets/` folder beside the Agent executable (or in `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets`).
 2. Open a project and the **Embedded** tool window (keep it docked).
 3. Grant permissions when asked, or use **Config → Permissions** in the workbench.
 4. Build, flash, debug, and use the serial pane; settings are saved per project.
@@ -16,7 +16,7 @@ No debug adapter scripts or native `.openidea/run.toml` entries are required in 
 - Main toolbar: Build, Clean, Flash, Debug; debugging controls expand only during a session.
 - Plugin breakpoints: add in Debug tab or at cursor via editor right-click / `Ctrl+Alt+F8`; persisted per project and marked with a red `● BP` at line end.
 - Debug backends: **J-Link** (JLinkGDBServerCL) and **probe-rs** (`probe-rs gdb`), both driven by Agent's GDB/MI engine, with breakpoints (condition/log/disable), stepping, stack/variables/registers, Watch, memory, read-only disassembly, Run to Cursor, Halt and reset-to-main.
-- Flash: **J-Link Commander** and **probe-rs download** are executed directly by the Agent (ELF/HEX/BIN, load address, erase/reset/run); legacy projects can keep their custom flash command. Temporary J-Link scripts are removed automatically.
+- Flash: **J-Link Commander** and **probe-rs download** are executed directly by the Agent (ELF/HEX/BIN, load address, erase/reset/run); legacy projects can keep their custom flash command. probe-rs download has one combined `--reset` option (reset/run applied together); J-Link handles them separately. Temporary J-Link scripts are removed automatically.
 - Target profiles: common Cortex-M targets plus external target packs loaded at runtime (HC32F460 9 variants and CIU32L0 series including CIU32L051). Add a folder with `target.json` + optional probe-rs YAML to the target-pack directory and click Refresh targets; no rebuild is needed. Selecting a target fills J-Link device, probe-rs chip, core and flash/RAM; values stay editable. See repository `targets/README.md`.
 - Serial: ANSI colours, timestamps, pause/filter/save, quick commands, per-command ending, multi-line TX, configurable TX gap / RX-idle pacing.
 - Build/diagnostics: clickable GCC/Clang problems, compile_commands location detection, ELF/HEX/BIN artifact list, optional Build-before-Debug.

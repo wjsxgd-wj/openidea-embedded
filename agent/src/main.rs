@@ -7,8 +7,6 @@ mod jobs;
 mod probe;
 mod serial;
 mod toolpath;
-#[allow(dead_code)]
-mod ws;
 
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
 use jobs::{JobManager, Out};
@@ -21,6 +19,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
     sync::{mpsc, oneshot},
+    time::timeout,
 };
 
 #[tokio::main]
@@ -376,7 +375,7 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
         Some(path) => json!({
             "available": true,
             "program": path,
-            "version": "SEGGER J-Link GDB Server (found; version queried only when starting)"
+            "version": "SEGGER J-Link GDB Server (path detected; not executed by Detect toolchain)"
         }),
         None => json!({
             "available": false,
@@ -398,15 +397,23 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
 
 async fn probe(program: &str, args: &[&str]) -> Value {
     let (path_key, path_value) = toolpath::path_env();
-    let output = Command::new(program)
-        .args(args)
+    let mut cmd = Command::new(program);
+    cmd.args(args)
         .env(path_key, path_value)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .output()
-        .await;
+        .kill_on_drop(true);
+    let output = match timeout(Duration::from_secs(5), cmd.output()).await {
+        Ok(output) => output,
+        Err(_) => {
+            return json!({
+                "available": false,
+                "program": program,
+                "error": format!("`{program} {}` timed out after 5 s", args.join(" "))
+            });
+        }
+    };
 
     match output {
         Ok(out) if out.status.success() => {
@@ -429,16 +436,6 @@ async fn probe(program: &str, args: &[&str]) -> Value {
             "error": error.to_string()
         }),
     }
-}
-
-// Reserved for the next increment: resolve a project-local path without allowing
-// traversal outside the selected workspace root.
-#[allow(dead_code)]
-fn resolve_under(root: &PathBuf, relative: &str) -> Option<PathBuf> {
-    if relative.contains("..") || PathBuf::from(relative).is_absolute() {
-        return None;
-    }
-    Some(root.join(relative))
 }
 
 #[cfg(test)]

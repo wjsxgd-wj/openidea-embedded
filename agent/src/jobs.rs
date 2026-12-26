@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -18,17 +18,18 @@ use tokio::time::{timeout_at, Instant};
 pub struct Out {
     high: UnboundedSender<String>,
     low: Option<mpsc::Sender<String>>,
+    dropped_low: Arc<AtomicU64>,
 }
 
 impl Out {
     pub fn new(high: UnboundedSender<String>, low: mpsc::Sender<String>) -> Self {
-        Self { high, low: Some(low) }
+        Self { high, low: Some(low), dropped_low: Arc::new(AtomicU64::new(0)) }
     }
 
     /// Test helper: both lanes share one unbounded receiver so ordering is observable.
     #[cfg(test)]
     pub fn for_tests(high: UnboundedSender<String>) -> Self {
-        Self { high, low: None }
+        Self { high, low: None, dropped_low: Arc::new(AtomicU64::new(0)) }
     }
 
     /// High-priority line: response or state event.
@@ -36,11 +37,21 @@ impl Out {
         self.high.send(line).map_err(|_| ())
     }
 
-    /// Low-priority high-volume line (job output, debug console).
+    /// Low-priority high-volume line (job output, debug console). When the
+    /// bounded lane is full, drop the line and emit an explicit overflow
+    /// notification instead of silently losing build/debug output.
     pub fn send_low(&self, line: String) {
         match &self.low {
             Some(tx) => {
-                let _ = tx.try_send(line);
+                if tx.try_send(line).is_err() {
+                    let dropped = self.dropped_low.fetch_add(1, Ordering::Relaxed) + 1;
+                    if dropped == 1 || dropped % 100 == 0 {
+                        let _ = self.high.send(notify_line(
+                            "output.overflow",
+                            json!({ "lane": "low", "dropped": dropped }),
+                        ));
+                    }
+                }
             }
             None => {
                 let _ = self.high.send(line);
@@ -77,7 +88,9 @@ pub fn remove_cleanup_files_for_test(files: &[String]) {
 
 /// Terminates the whole process tree rooted at `pid` (e.g. cmake -> ninja ->
 /// python/menuconfig) so Cancel also closes tools that spawned children.
-fn kill_process_tree(pid: u32) {
+/// On Unix the child is spawned as its own process-group leader (`process_group(0)`),
+/// so signalling `-pid` also reaches grandchildren.
+pub(crate) fn kill_process_tree(pid: u32) {
     if pid == 0 {
         return;
     }
@@ -92,12 +105,16 @@ fn kill_process_tree(pid: u32) {
     }
     #[cfg(not(windows))]
     {
-        let _ = std::process::Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let group = format!("-{pid}");
+        // Ask politely first, then force any remaining members of the group.
+        for signal in ["-TERM", "-KILL"] {
+            let _ = std::process::Command::new("kill")
+                .args([signal, &group])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
     }
 }
 
@@ -211,6 +228,8 @@ async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid:
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -295,5 +314,23 @@ async fn pump<R: AsyncRead + Unpin>(mut reader: R, is_stderr: bool, tx: Unbounde
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn low_lane_overflow_is_reported_on_the_high_lane() {
+        let (high_tx, mut high_rx) = mpsc::unbounded_channel();
+        let (low_tx, _low_rx) = mpsc::channel(1);
+        let out = Out::new(high_tx, low_tx);
+        out.send_low("queued".into());
+        out.send_low("dropped".into());
+        let line = high_rx.try_recv().expect("overflow notification");
+        let value: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(value["method"], "output.overflow");
+        assert_eq!(value["params"]["dropped"], 1);
     }
 }
