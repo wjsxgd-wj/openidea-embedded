@@ -401,14 +401,7 @@ impl DebugManager {
             if device.is_empty() {
                 return Err((-32602, "debug.start needs 'device' (J-Link device name, e.g. HC32F460xE)".into()));
             }
-            server_args.extend([
-                "-select".into(), "USB".into(),
-                "-device".into(), device,
-                "-if".into(), protocol.clone(),
-                "-speed".into(), speed.to_string(),
-                "-port".into(), port.to_string(),
-                "-nogui".into(),
-            ]);
+            server_args = jlink_gdbserver_args(&device, &protocol, speed, port);
         }
 
         // probe-rs with load+reset_halt: flash natively before launching the
@@ -1210,6 +1203,27 @@ fn pick_free_port(preferred: u16) -> Option<u16> {
 /// machine-specific path. Prefers environment hints, then the official Windows
 /// installer registry values (`HKLM/HKCU \ SOFTWARE \ SEGGER \ J-Link \ InstallPath`),
 /// then standard install folders.
+/// Arguments for `JLinkGDBServerCL`. `-LocalhostOnly 1` makes the server bind
+/// loopback only (SEGGER otherwise listens on all interfaces on Linux/macOS),
+/// matching the Agent's own GDB client which connects to `127.0.0.1`.
+fn jlink_gdbserver_args(device: &str, protocol: &str, speed: u64, port: u16) -> Vec<String> {
+    vec![
+        "-select".into(),
+        "USB".into(),
+        "-device".into(),
+        device.into(),
+        "-if".into(),
+        protocol.into(),
+        "-speed".into(),
+        speed.to_string(),
+        "-port".into(),
+        port.to_string(),
+        "-LocalhostOnly".into(),
+        "1".into(),
+        "-nogui".into(),
+    ]
+}
+
 pub fn find_jlink_install_dir() -> Option<std::path::PathBuf> {
     if let Ok(path) = std::env::var("JLINK_INSTALL_PATH") {
         let path = std::path::PathBuf::from(path.trim());
@@ -1922,6 +1936,15 @@ mod tests {
             2331
         ));
         assert!(!probe_rs_server_ready("waiting for probe", 2331));
+    }
+
+    #[test]
+    fn jlink_gdbserver_binds_to_loopback_only() {
+        let args = jlink_gdbserver_args("HC32F460xE", "SWD", 4000, 2331);
+        assert!(args.windows(2).any(|pair| pair[0] == "-LocalhostOnly" && pair[1] == "1"));
+        assert!(args.windows(2).any(|pair| pair[0] == "-device" && pair[1] == "HC32F460xE"));
+        assert!(args.windows(2).any(|pair| pair[0] == "-port" && pair[1] == "2331"));
+        assert!(args.iter().any(|arg| arg == "-nogui"));
     }
 
     #[test]

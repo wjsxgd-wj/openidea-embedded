@@ -1,6 +1,6 @@
 id = "wjsxgd.embedded"
 name = "OpenIDEA Embedded"
-version = "0.2.1"
+version = "0.2.2"
 description = "Cortex-M embedded development: CMake, ARM GCC, J-Link/probe-rs debugging and serial tools."
 description-file = "README.md"
 authors = ["wjsxgd"]

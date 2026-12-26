@@ -6,7 +6,7 @@ exclude = ["plugin"]
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.2.1"
+version = "0.2.2"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
