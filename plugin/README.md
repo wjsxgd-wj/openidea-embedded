@@ -13,10 +13,11 @@ No debug adapter scripts or native `.openidea/run.toml` entries are required in 
 
 ## Features
 
-- Main toolbar: Build, Clean, Flash, Debug; debugging controls expand only during a session.
+- Main toolbar: Build, Clean, Flash, Debug and state-dependent debug controls (Halt, Step Over/Into/Out, Reset, Stop).
 - Plugin breakpoints: add in Debug tab or at cursor via editor right-click / `Ctrl+Alt+F8`; persisted per project and marked with a red `● BP` at line end.
 - Debug backends: **J-Link** (JLinkGDBServerCL) and **probe-rs** (`probe-rs gdb`), both driven by Agent's GDB/MI engine, with breakpoints (condition/log/disable), stepping, stack/variables/registers, Watch, memory, read-only disassembly, Run to Cursor, Halt and reset-to-main.
 - Flash: **J-Link Commander** and **probe-rs download** are executed directly by the Agent (ELF/HEX/BIN, load address, erase/reset/run); legacy projects can keep their custom flash command. probe-rs download has one combined `--reset` option (reset/run applied together); J-Link handles them separately. Temporary J-Link scripts are removed automatically.
+- Tool discovery: J-Link GDBServer and Commander are located from `JLINK_GDBSERVER` / `JLINK` / `JLINK_INSTALL_PATH`, the SEGGER Windows registry or standard install directories, or the configured GDBServer directory; `probe-rs` uses the configured path or `PATH`.
 - Target profiles: common Cortex-M targets plus external target packs loaded at runtime (HC32F460 9 variants and CIU32L0 series including CIU32L051). Add a folder with `target.json` + optional probe-rs YAML to the target-pack directory and click Refresh targets; no rebuild is needed. Selecting a target fills J-Link device, probe-rs chip, core and flash/RAM; values stay editable. See repository `targets/README.md`.
 - Serial: ANSI colours, timestamps, pause/filter/save, quick commands, per-command ending, multi-line TX, configurable TX gap / RX-idle pacing.
 - Build/diagnostics: clickable GCC/Clang problems, compile_commands location detection, ELF/HEX/BIN artifact list, optional Build-before-Debug.

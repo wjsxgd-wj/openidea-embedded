@@ -7,7 +7,9 @@
 自带工程自动探测，不依赖某个具体工程。
 
 - 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 上运行验证）
+- 当前版本：**0.2.0**（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
+- 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
 
 ---
 
@@ -34,8 +36,9 @@
 - 调试按钮随状态启用/禁用：`Debug`（开始会话）→ `Continue`（停止后继续）→ `Halt`（运行中暂停）→
   `Step Over / Step Into / Step Out`（暂停时单步）→ `Reset`（复位并暂停）→ `Stop`（结束调试会话）。
 - IDE **主工具栏**也注册了命令按钮（带彩色包内 SVG 图标）：
-  `Build`、`Clean`、`Flash`、`Debug`、`Halt`、`Reset`、`Stop`；命令面板里可搜索 `Embedded: …`。
-  主工具栏菜单 API 不支持插入独立分隔符控件，因此用图标颜色区分功能组（构建=蓝、清理=灰、
+  `Build`、`Clean`、`Flash`、`Debug`、`Halt`、`Step Over`、`Step Into`、`Step Out`、`Reset`、`Stop`（执行控制按钮仅在
+  对应当前调试状态下显示）；命令面板里可搜索 `Embedded: …`。
+  主工具栏菜单 API 不支持插入独立分隔符控件，因此用图标颜色区分功能组（构建/单步=蓝、清理=灰、
   烧录=橙、调试=绿、暂停=黄、复位=紫、停止=红）。
 
 ### 1.2 工程配置（Config 标签页）
@@ -75,6 +78,11 @@
   `probe-rs download` 烧录（自动解析外置目标包 YAML），不向工程写入 CMake flash target 或调试脚本。
 - 构建输出中的 GCC/Clang `file:line[:col]: error|warning|note` 会解析为可点击 Problems；
   Config 会提示检测到的 `compile_commands.json` 位置。
+- J-Link 工具自动发现：`JLinkGDBServerCL` 与 J-Link Commander（`JLink.exe` / `JLinkExe`）会自动从
+  `JLINK_GDBSERVER` / `JLINK` / `JLINK_INSTALL_PATH`、SEGGER Windows 注册表
+  `SOFTWARE\SEGGER\J-Link\InstallPath`（`HKLM`/`HKCU`，含 `WOW6432Node`）、标准
+  `Program Files/SEGGER/JLink*` 目录，或已配置 `JLinkGDBServerCL` 所在目录查找；无需把 SEGGER 加入 `PATH`。
+  `probe-rs` 使用配置路径或 `PATH`。
 
 ### 1.4 插件内调试（GDB/MI）
 
@@ -141,7 +149,8 @@
 │  ├─ src/lib.rs               # 插件逻辑：会话、Agent 桥、任务/调试/串口操作、配置存储
 │  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ scripts/                    # verify.ps1 / stress_agent.py / update-local.ps1
+├─ docs/                       # 规格、验证记录（U01–U66）与计划
+├─ scripts/                    # verify.ps1/.bat、update-local.ps1、stress_agent.py、check_workbench.py
 └─ README.md / README.zh-CN.md
 ```
 
@@ -155,6 +164,8 @@
 - `wasm32-wasip2` target（`rustup target add wasm32-wasip2`）。
 - 原生工具（按需）：`arm-none-eabi-gcc`、`cmake`、`ninja`（构建用）；`arm-none-eabi-gdb`、
   `JLinkGDBServerCL.exe` 或 `probe-rs`（调试用）；串口驱动（串口用）。
+- Debian/Linux 上 Agent 还需要 `build-essential pkg-config libudev-dev`（`serialport` 依赖）和 Rust ≥ 1.88
+  （代码使用 let-chains；Debian 13 的 `trixie-backports` rustc 1.99 可用）。
 
 ### 3.2 SDK 依赖与本地构建环境
 
@@ -174,6 +185,14 @@
 cargo test --workspace
 cargo build --release -p openidea-embedded-agent
 # 产物：target\release\openidea-embedded-agent.exe
+```
+
+在 Debian/Linux 上（已在 WSL Debian 13 + rustc 1.99.1 验证）：
+
+```sh
+apt-get install -y build-essential pkg-config libudev-dev cargo rustc
+CARGO_TARGET_DIR=/tmp/embedded-target-linux cargo build --release -p openidea-embedded-agent
+# 产物：/tmp/embedded-target-linux/release/openidea-embedded-agent
 ```
 
 ### 3.4 构建插件
@@ -197,11 +216,16 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 插件 id 为 `wjsxgd.embedded`（发布者 `wjsxgd`）。插件包（`.oiplugin`）里只有 WASM 插件和页面，
 **不含 Agent**；Agent 作为同仓库 GitHub Release 的配套二进制单独下载。
 
-1. **获取 Agent 可执行文件与目标包**：从 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
-   下载 `openidea-embedded-agent`（Windows x86-64 或 Linux x86-64）及 `openidea-embedded-targets-<version>.zip`，
-   解压到固定目录（把 `targets/` 放在 Agent 可执行文件旁，或把目标包目录复制到
-   `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / 工程 `.openidea/embedded-targets`）。
-   目标包 zip 是 HC32F460/CIU32L0 目标配置与 probe-rs 芯片描述所必需的；也可自行从源码编译 Agent（见 3.3）并复制仓库 `targets/` 到其旁。
+1. **获取 Agent 可执行文件与目标包**：从当前版本的 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）下载：
+   - `openidea-embedded-agent-windows-x86_64.exe`（Windows x86-64）或 `openidea-embedded-agent-linux-x86_64`（Linux x86-64）；
+   - `openidea-embedded-targets-<version>.zip`（例如 `openidea-embedded-targets-0.2.0.zip`）；
+   - `SHA256SUMS.txt`，用于校验下载文件（`Get-FileHash -Algorithm SHA256` / `sha256sum`）。
+
+   将 Agent 解压到固定目录（Windows 可改名为 `openidea-embedded-agent.exe` 以便通过 `PATH` 解析），并把 `targets/` 解压到其旁，
+   或把目标包目录复制到 `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / 工程
+   `.openidea/embedded-targets`（完整查找顺序与 `OPENIDEA_EMBEDDED_TARGET_DIRS` 见
+   [`targets/README.md`](targets/README.md)）。目标包 zip 是 HC32F460/CIU32L0 目标配置与 probe-rs 芯片描述所必需的；
+   也可自行从源码编译 Agent（见 3.3）并复制仓库 `targets/` 到其旁。
 2. **安装/加载插件**：
    - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`；
    - 开发模式：在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本仓库 `plugin` 目录的绝对路径
@@ -283,7 +307,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 | `toolchain.detect` | `{}` | 异步检测（每个工具 5 秒超时）：`{armGcc, cmake, ninja, gdb, probeRs, jlinkGdbserver, ready}`，每项 `{available, program, version?/error?}` |
 | `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`；加载外置目标包与 probe-rs 芯片表 |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}`（有界诊断环） |
-| `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, ...}` | 启动 Agent 原生烧录任务 `{jobId}`；J-Link 临时脚本自动清理 |
+| `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | 启动 Agent 原生烧录任务 `{jobId}`；J-Link 临时脚本自动清理；省略路径时自动发现 J-Link 工具 |
 | `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`，只读当前工作目录 |
 | `file.stat` | `{path}` | `{exists, path, size?, modifiedMs?}` |
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}`（按修改时间倒序，最多 50；支持每段 `*`/`?`，拒绝 `..`/绝对路径） |
@@ -357,7 +381,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 - **主工具栏无分隔符 API**：`mainToolbar` 只支持命令 + 图标，组间用颜色区分，没有独立分隔符控件。
 - **调试真机依赖外部工具**：需要 `arm-none-eabi-gdb` 与 `JLinkGDBServerCL.exe`（或 `probe-rs`）；
   probe-rs 0.32 官方芯片表未包含 HC32F460/CIU32L051，使用外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML）自动提供 `--chip-description-path`；新增家族只需把目标包目录放入目标包目录并刷新目标（见 `targets/README.md`）；
-  板子有软电源开关时需先按住再点 Debug。调试功能目前只验证了 MI 解析、进程编排与错误回传，真机单步/变量需按实际板卡验证。
+  板子有软电源开关时需先按住再点 Debug。自动化测试覆盖 MI 解析、进程编排与错误处理；Windows 上真机 J-Link/probe-rs
+  烧录/调试与串口延迟已由用户验证（见 [`docs/VERIFICATION.md`](docs/VERIFICATION.md) U61–U66），干净机器安装、SmartX/RTxx 回归、
+  Linux 真机与浸泡/T01–T12 验收仍记录在该文档中。具体行为仍取决于实际板卡、探针与固件。
 - **调试范围**：已支持运行控制、断点（条件/日志/禁用）、调用栈、局部变量、原始寄存器、GDB 控制台、Watch、
   Memory、只读反汇编、Run to Cursor 与复位到 main；暂不支持 SVD 外设寄存器视图、Live Watch，以及编辑器行号栏断点红点
   （插件在行尾显示 `● BP`；OpenIDEA 原生 DAP 断点与插件断点相互独立）。
@@ -372,7 +398,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；最多 64 个断点、32 个 Watch 表达式；串口终端显示最多 4000 行。
 - **平台**：插件 UI 是跨平台的；0.2.0 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
   真机调试和串口尚未在 Linux 上验证）；macOS 需要另行构建 Agent。
-- **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` 由用户自行安装，插件不自动下载；`probe-rs` 可在 Config → `probe-rs program` 填绝对路径，默认走 PATH 中的 `probe-rs`。
+- **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` / J-Link Commander 由用户自行安装，插件不自动下载。
+  J-Link 工具会自动从环境变量、SEGGER 注册表/标准安装目录或已配置的 GDB Server 路径查找（见 1.3 节）；`probe-rs` 可在
+  Config → `probe-rs program` 填绝对路径，默认走 PATH 中的 `probe-rs`。
 
 ---
 

@@ -8,6 +8,7 @@ an ANSI serial terminal** live in one `Embedded` tool window. Project settings a
 auto-detected and nothing is tied to a specific firmware project.
 
 - Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62)
+- Current release: **0.2.0** (<https://github.com/wjsxgd-wj/openidea-embedded/releases>)
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -35,9 +36,10 @@ auto-detected and nothing is tied to a specific firmware project.
 - Always-available buttons: `Cancel` (abort the current job), `Flash`, `Build + Flash` (flashes only after a successful build), `menuconfig` (shown only when a template is configured).
 - Debug buttons enable/disable with state: `Debug` (start session) -> `Continue` -> `Halt` -> `Step Over / Step Into / Step Out` -> `Reset` (reset and halt) -> `Stop` (end the session).
 - The IDE **main toolbar** also gets command buttons with coloured in-package SVG icons:
-  `Build`, `Clean`, `Flash`, `Debug`, `Halt`, `Reset`, `Stop`; command palette entries are under `Embedded: ...`.
+  `Build`, `Clean`, `Flash`, `Debug`, `Halt`, `Step Over`, `Step Into`, `Step Out`, `Reset`, `Stop` (execution
+  controls appear only in the matching debug state); command palette entries are under `Embedded: ...`.
   The main-toolbar menu API has no separator widget, so function groups are distinguished by icon
-  colour (build=blue, clean=gray, flash=orange, debug=green, halt=yellow, reset=purple, stop=red).
+  colour (build/step=blue, clean=gray, flash=orange, debug=green, halt=yellow, reset=purple, stop=red).
 
 ### 1.2 Project configuration (Config tab)
 
@@ -80,6 +82,11 @@ automatically extended with new fields. `Detect toolchain` calls `toolchain.dete
   CMake flash target or debug scripts into the project.
 - Build output is parsed for GCC/Clang `file:line[:col]: error|warning|note` diagnostics shown above the log;
   `compile_commands.json` locations are detected and reported in Config.
+- J-Link tool auto-discovery: `JLinkGDBServerCL` and J-Link Commander (`JLink.exe` / `JLinkExe`) are located from
+  `JLINK_GDBSERVER` / `JLINK` / `JLINK_INSTALL_PATH`, the SEGGER Windows registry
+  `SOFTWARE\SEGGER\J-Link\InstallPath` (`HKLM`/`HKCU`, including `WOW6432Node`), standard
+  `Program Files/SEGGER/JLink*` directories, or the directory of the configured `JLinkGDBServerCL`; adding SEGGER
+  to `PATH` is not required. `probe-rs` uses the configured path or `PATH`.
 
 ### 1.4 In-IDE debugging (GDB/MI)
 
@@ -146,7 +153,8 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
 │  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ scripts/                    # verify.ps1 / stress_agent.py / update-local.ps1
+├─ docs/                       # specification, verification (U01–U66), plans
+├─ scripts/                    # verify.ps1/.bat, update-local.ps1, stress_agent.py, check_workbench.py
 └─ README.md / README.zh-CN.md
 ```
 
@@ -169,7 +177,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
   `openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61" }`.
   The first build needs access to GitHub (Cargo caches the git dependency in `~/.cargo/git`).
 - Windows machines with MSVC Build Tools, and macOS/Linux machines, can use the default toolchain directly.
-- The development machine used for 0.1.0 has no MSVC linker and builds with TDM-GCC (`stable-x86_64-pc-windows-gnu`) plus a
+- The development machine used for 0.1.0/0.2.0 has no MSVC linker and builds with TDM-GCC (`stable-x86_64-pc-windows-gnu`) plus a
   local `.cargo/config.toml` pointing `LIBRARY_PATH` at a copy of `libgcc_eh.a`. Those machine-specific files are **not
   committed** (see `.gitignore`); other machines do not need them.
 
@@ -212,12 +220,17 @@ See [`PUBLISHING.md`](PUBLISHING.md) (Chinese) for the full release, signing and
 The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package contains the WASM plugin and web page only;
 **it does not contain the Agent** — the Agent is a companion binary published in the same repository's GitHub Releases.
 
-1. **Get the Agent executable and target packs**: download `openidea-embedded-agent` (Windows x86-64 or Linux x86-64)
-   and `openidea-embedded-targets-<version>.zip` from the GitHub Release
-   (<https://github.com/wjsxgd-wj/openidea-embedded/releases>) and unpack both to a permanent location (keep the
-   `targets/` folder next to `openidea-embedded-agent`, or copy its pack folders into
-   `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / the project's
-   `.openidea/embedded-targets`). The target pack zip is required for HC32F460/CIU32L0 profiles and probe-rs chip
+1. **Get the Agent executable and target packs**: download the assets for the current release from the GitHub Release
+   (<https://github.com/wjsxgd-wj/openidea-embedded/releases>):
+   - `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or `openidea-embedded-agent-linux-x86_64` (Linux x86-64);
+   - `openidea-embedded-targets-<version>.zip` (e.g. `openidea-embedded-targets-0.2.0.zip`);
+   - `SHA256SUMS.txt` to verify the downloads (`Get-FileHash -Algorithm SHA256` / `sha256sum`).
+
+   Unpack the Agent to a permanent location (optionally rename the Windows download to
+   `openidea-embedded-agent.exe` so it can be found on `PATH`) and unpack `targets/` next to it, or copy its pack
+   folders into `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / the project's
+   `.openidea/embedded-targets` (see [`targets/README.md`](targets/README.md), including
+   `OPENIDEA_EMBEDDED_TARGET_DIRS`). The target pack zip is required for HC32F460/CIU32L0 profiles and probe-rs chip
    descriptions; alternatively build Agent from source (section 3.3) and copy this repository's `targets/` beside it.
 2. **Install/load the plugin**:
    - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`;
@@ -304,7 +317,7 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 | `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, cmake, ninja, gdb, probeRs, jlinkGdbserver, ready}`, each `{available, program, version?/error?}` |
 | `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads external target packs and probe-rs chip list |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}` (bounded diagnostic ring) |
-| `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, ...}` | starts Agent-native flash job: `{jobId}`; creates/cleans J-Link temp scripts |
+| `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | starts Agent-native flash job: `{jobId}`; creates/cleans J-Link temp scripts; J-Link tools are auto-discovered when omitted |
 | `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`, read-only over the current working directory |
 | `file.stat` | `{path}` | `{exists, path, size?, modifiedMs?}` |
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}` (newest first, max 50; `*`/`?` per segment; rejects `..`/absolute paths) |
@@ -380,8 +393,10 @@ Examples:
 - **No main-toolbar separator API**: `mainToolbar` accepts commands + icons only; groups are distinguished by colour.
 - **Real-hardware debugging depends on external tools**: `arm-none-eabi-gdb` plus `JLinkGDBServerCL.exe` (or `probe-rs`);
   probe-rs 0.32's built-in chip table lacks HC32F460/CIU32L051, so external target packs (`targets/<id>/target.json` + optional probe-rs YAML) supply `--chip-description-path` automatically; add a family by dropping a pack folder into the target-pack directory and refreshing targets (see `targets/README.md`);
-  hold soft power switches before clicking Debug. Debugging currently validates MI parsing, process orchestration and error
-  reporting; real-hardware stepping/variables depend on the actual board.
+  hold soft power switches before clicking Debug. Automated tests cover MI parsing, process orchestration and error
+  reporting; real-hardware J-Link/probe-rs flash/debug and serial latency have been user-verified on Windows (U61–U66 in
+  [`docs/VERIFICATION.md`](docs/VERIFICATION.md)), while clean-machine install, SmartX/RTxx regression, Linux hardware and
+  soak/T01–T12 acceptance remain tracked there. Board-specific behavior still depends on the actual board, probe and firmware.
 - **Debug scope**: run control, breakpoints (condition/log/disable), call stack, local variables, raw registers, GDB console,
   Watch, Memory, read-only Disassembly, Run to Cursor and reset-to-main are supported. SVD peripheral register view, Live Watch,
   and a line-number gutter dot (the plugin draws end-of-line `● BP` markers) are not implemented; native OpenIDEA DAP
@@ -400,8 +415,10 @@ Examples:
   expressions; serial terminal shows up to 4000 lines.
 - **Platforms**: the plugin UI is cross-platform; 0.2.0 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
-- **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb` and `JLinkGDBServerCL` are user-installed and not downloaded by
-  the plugin; `probe-rs` can be set to an absolute path in Config -> `probe-rs program`, defaulting to `probe-rs` on `PATH`.
+- **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
+  not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard
+  directories, or the configured GDB server path (section 1.3); `probe-rs` can be set to an absolute path in
+  Config -> `probe-rs program`, defaulting to `probe-rs` on `PATH`.
 
 ---
 

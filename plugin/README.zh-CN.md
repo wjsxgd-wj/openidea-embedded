@@ -13,10 +13,11 @@
 
 ## 功能
 
-- 主工具栏：Build、Clean、Flash、Debug；调试控件只在调试会话中展开。
+- 主工具栏：Build、Clean、Flash、Debug，以及按调试状态显示的 Halt、Step Over/Into/Out、Reset、Stop 控件。
 - 插件断点：Debug 页添加，或在编辑器右键 / `Ctrl+Alt+F8` 在光标处切换；按工程保存，行尾显示红色 `● BP`。
 - 调试后端：**J-Link**（JLinkGDBServerCL）与 **probe-rs**（`probe-rs gdb`），均由 Agent 的 GDB/MI 引擎驱动，支持断点（条件/日志/禁用）、单步、调用栈/变量/寄存器、Watch、内存查看、只读反汇编、Run to Cursor、Halt 和复位回 main。
 - 烧录：**J-Link Commander** 与 **probe-rs download** 由 Agent 直接执行（支持 ELF/HEX/BIN、加载地址、擦除/复位/运行）；已有工程可保留自定义 Flash 命令；probe-rs download 只有一个合并的 `--reset` 选项（Reset/Run 一起生效），J-Link 分别处理；J-Link 临时脚本自动清理。
+- 工具发现：J-Link GDBServer 与 Commander 会自动从 `JLINK_GDBSERVER` / `JLINK` / `JLINK_INSTALL_PATH`、SEGGER Windows 注册表或标准安装目录，或已配置的 GDBServer 所在目录查找；`probe-rs` 使用配置路径或 `PATH`。
 - 目标配置：常用 Cortex-M 目标 + 运行时加载的**外置目标包**（含 HC32F460 9 型号、CIU32L0 系列含 CIU32L051 等 18 型号）。把带 `target.json` 和可选 probe-rs YAML 的目录放入目标包目录后点“刷新目标”即可，无需重编译；选择后自动填充 J-Link device、probe-rs chip、内核与 Flash/RAM，所有值可手动覆盖。说明见仓库 `targets/README.md`。
 - 串口：ANSI 颜色、时间戳、暂停/过滤/保存、快捷命令、每条结束符、多行 TX、可配置 TX 间隔和 RX 静默等待。
 - 构建/诊断：可点击的 GCC/Clang 问题、compile_commands.json 位置提示、ELF/HEX/BIN 多产物选择、可选 Debug 前自动 Build。

@@ -38,7 +38,7 @@ cargo build --release -p openidea-embedded-agent
 # Linux 产物：target/release/openidea-embedded-agent
 ```
 
-Debian 13（含 WSL Debian）构建 Linux Agent 的前置与命令（已验证可编译，12 个单元测试通过）：
+Debian 13（含 WSL Debian）构建 Linux Agent 的前置与命令（已验证可编译并通过 `cargo test --workspace`）：
 
 ```sh
 apt-get install -y build-essential pkg-config libudev-dev cargo rustc
@@ -91,8 +91,8 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 本次 v0.2.0 已在 WSL 中执行并通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.2.0.oiplugin`（314,549 字节，已签名 by `wjsxgd`）
-- 插件包 SHA-256：`794e9e46d0ace2125f55a1d81bb785e750416299f71a9f10f46c0af951c87572`
+- `release-out/wjsxgd.embedded-0.2.0.oiplugin`（314,847 字节，已签名 by `wjsxgd`）
+- 插件包 SHA-256：`68fb03761d3982a7205d798cf5e9ca2395bb0dfcf55b709b63b3beb556aecf11`
 - `release-out/openidea-embedded-targets-0.2.0.zip`（8,710 字节，包含 `targets/` 下 HC32F460/CIU32L0 及说明）
 - 目标包 SHA-256：`1640cb3fda3ccf3b5462a50dd1bdec79ac6b3d00759be34db7067c00dbeb8a39`
 - `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,891,951 字节）
@@ -152,7 +152,7 @@ suggest = ["CMakePresets.json", "mcu-tools.toml", "*.ioc", "*.uvprojx"]
 [[versions]]
 version = "0.2.0"
 package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.0/wjsxgd.embedded-0.2.0.oiplugin"
-sha256 = "794e9e46d0ace2125f55a1d81bb785e750416299f71a9f10f46c0af951c87572"
+sha256 = "68fb03761d3982a7205d798cf5e9ca2395bb0dfcf55b709b63b3beb556aecf11"
 ```
 
 提交 PR 后，登记仓库 CI 会：
