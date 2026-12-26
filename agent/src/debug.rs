@@ -332,9 +332,13 @@ impl DebugManager {
             let chip = param_str(params, "chip");
             if !chip.is_empty() {
                 server_args.push("--chip".into());
-                server_args.push(chip);
+                server_args.push(chip.clone());
             }
-            let chip_yaml = param_str(params, "chip_yaml");
+            let mut chip_yaml = param_str(params, "chip_yaml");
+            if chip_yaml.is_empty() && !chip.is_empty() {
+                chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "")
+                    .map_err(|error| (-32000, format!("debug: {error}")))?;
+            }
             if !chip_yaml.is_empty() {
                 server_args.push("--chip-description-path".into());
                 server_args.push(chip_yaml);

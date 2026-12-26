@@ -54,7 +54,7 @@
 |---|---|---|---|---|
 | C01 | 每工程配置持久化 | 串口默认值、映射、调试后端等按工程保存；重启后恢复；默认值可清理 | 自动：配置 sanitize/往返单测；手动：RTxx/SmartX 切换 | 待复验 |
 | C02 | 不引入原生配置依赖/高权限 | 保持现有权限集合，不新增 `ide.commands`；Agent 进程权限与说明一致；拒绝权限时明确提示 | 自动：manifest/权限单测；手动：拒绝授权后按钮行为 | 待复验 |
-| C03 | 插件与 Agent 不含项目硬编码 | 不写死 SmartX/HC32/SS10/RTxx 的值；项目差异来自配置/探测 | 自动：代码搜索 + 单测；评审 | 待复验 |
+| C03 | 插件/Agent 不含项目硬编码 | 不写死 SmartX/RTxx 的工程路径/专用配置；允许内置通用公开 MCU 目标目录（如 STM32/nRF/HC32F460 全系列）；项目差异仍来自配置/探测 | 自动：目录/解析单测 + 评审 | 已调整（自动单测通过） |
 
 ## Agent 并发与隔离
 
@@ -74,7 +74,7 @@
 | N01 | 空白文件夹打开后给出清晰引导 | 未检测到 CMake/ELF 时显示引导：使用已有 ELF、导入已有工程、生成最小固件工程；不直接展示不可用的 Build/Debug 状态 | 手动：空目录/只有源码目录分别打开；自动：空工程 inspect 单测 | 已实现（自动通过；真板/手动待用户验收） |
 | N02 | 使用已有 ELF 无需工程调试文件 | 选择 ELF + 设备/芯片即可调试；不要求 CMake、Python 脚本或工程内调试配置 | 手动：临时目录只放 ELF 启动 J-Link/probe-rs；硬件 | 已实现（自动通过；真板/手动待用户验收） |
 | N03 | 一键生成最小可构建/可调试工程 | 空目录生成标准 CMake + Arm GCC 工具链 + 最小 Cortex-M 启动/链接脚本 + main；自动检测预设/ELF/调试目标；首建、Flash、J-Link/probe-rs Debug 可用；不生成工程内调试脚本 | 自动：模板生成/构建测试；手动+硬件：空目录全流程；至少一个 Cortex-M 目标 | 已实现（自动通过；真板/手动待用户验收） |
-| N04 | 生成前确认、可覆盖、无厂商硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自 probe-rs target 数据或用户输入的 Flash/RAM；不含 SmartX/HC32/SS10 硬编码；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 已实现（自动通过；真板/手动待用户验收） |
+| N04 | 生成前确认、可覆盖、无项目硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自内置通用 MCU 目录、probe-rs target 数据或用户输入的 Flash/RAM；不内置 SmartX/RTxx 工程专用值；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 已实现（自动通过；真板/手动待用户验收） |
 | N05 | 生成/导入过程与权限降级 | `project.write` 未授权或用户拒绝时给出可手工照做的步骤；不阻塞已有工程检测/调试；写文件失败有明确原因 | 自动：权限分支单测；手动：拒绝权限后走引导 | 已实现（自动通过；真板/手动待用户验收） |
 
 ## 简化与发布
@@ -300,9 +300,9 @@
 
 - 用户确认：**J-Link 与 probe-rs 两条调试链路均正常**（主流程、断点、主工具栏状态按钮与守卫、断点同步等）。
 - 已据此生成 0.1.0 发布候选：
-  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,269 字节，SHA-256 `7f71601b20eaa79bff7eec52a36fae48da66938c475a4823066ef5841c68bcb4`）
-  - Windows Agent：4,769,352 字节，SHA-256 `321ba7d52ec717e998fcca1ac7507fc075b7cbfe90b9b8c5814ea82a1ad91bee`
-  - Linux Agent：2,991,976 字节，SHA-256 `7cafe1b46dbf196f90420e89e97cd9455276f102c105d94d3b76948396664e18`
+  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,571 字节，SHA-256 `39fe1046c1d8ddafb8a60b180c4e7b6d3b2a47ff6599ea4250339fd506721724`）
+  - Windows Agent：4,790,309 字节，SHA-256 `93a596bae41b8408077f80e94eeea4648e237a895d53ca33831cc42cd06375f9`
+  - Linux Agent：3,026,072 字节，SHA-256 `6ca732d1b9adffcacafd49a5349496acf5c3e5c995b102ea56cced8d5bb4bb28`
   - `release-out/SHA256SUMS.txt` 已更新；插件包通过 `openidea-plugin check`。
 - 尚未由用户逐项确认的硬件项：串口发送间隔压测、新工程生成后的真实 Flash/Debug 全流程、Flash J-Link 目标连接（此前 VTref/目标 attach 失败）、长时间浸泡；发布说明中不得宣称这些项已验证。
 
@@ -323,6 +323,8 @@
 | U39 | 反汇编 + 控制台噪声修复 | Debug 页按需展开 Disassembly（地址范围只读展示，范围上限 0x400）；Agent 使用 `-data-disassemble ... -- 0` 解析指令；默认使用当前 stop PC 作为起点；过滤 Windows 上无意义的 host CP1252 转换警告；启动/中间 stop 查询竞争保持既有修复 | 自动：disassembly MI 解析/编码警告过滤单测；手动真板：显示当前函数指令（待用户） |
 | U40 | 构建体验与多产物 | Debug · target 增加“Build before Debug”（默认关）：构建成功→刷新 ELF 列表→再启动 Debug，失败/取消不启动并提示；Agent `project.inspect` 搜索 `compile_commands.json` 并在 Config 显示位置；`file.glob` 支持扩展名过滤；Config Flash 区增加 ELF/HEX/BIN 检测产物下拉与输入补全，构建完成后自动刷新 | 自动：配置/工作流/诊断解析（含中文路径）/编译数据库检测/扩展名过滤单测；手动：制造编译错误点击跳转、多产物选择、Build before Debug（待用户） |
 | U41 | 工具链/探针提示补全 | `toolchain.detect` 增加 JLinkGDBServer 路径检测并在 Config 显示/提示缺失；保留 gdb/probe-rs 版本显示；native flash 选择 J-Link/probe-rs 时校验 device/chip 与 .bin 地址 | 自动：verify smoke/单测；手动：缺工具提示（待用户） |
+
+| U42 | 内置 HC32F460 全系列目标 + probe-rs 目标描述 | 通用 MCU 目录增加 HC32F460 全部 9 个型号（JCTA/JETA/JEUA/KCTA/KETA/KEUA/PCTB/PEHB/PETB）：Cortex-M4、Flash `0x00000000`（256KB/512KB 按型号）、系统 SRAM `0x1FFF8000` 188KB、J-Link device `HC32F460xC`/`HC32F460xE`、probe-rs chip 同名；Agent 内置 probe-rs master 的 `HC32F460-Series.yaml` 与 256K/512K/OTP flash 算法，未配置 YAML 时自动写入临时缓存并传给 probe-rs，显式配置 YAML 仍优先；Config/新工程向导选择目标后自动填 J-Link device、probe-rs chip、内核与 Flash/RAM | 自动：9 型号目录/内存/YAML 全 variant/解析/自动路径/flash 参数单测；`verify.ps1` 通过；手动真板：新工程选 HC32F460KETA 后 J-Link/probe-rs Flash+Debug（待用户） |
 
 ### P0 收尾待用户验收清单
 

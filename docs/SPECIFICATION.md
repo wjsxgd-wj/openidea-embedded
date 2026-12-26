@@ -106,7 +106,7 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
   probe-rs、GDB、CMake 目标、调试芯片/设备、串口默认值。
 - 检测结果只读；工程提示文件可作 fallback，但不得成为运行必需依赖。
 - 所有尺寸/路径/设备名通过每工程配置保存（sanitize 后），支持“恢复默认/清除”。
-- 不含 SmartX/HC32/SS10/RTxx 等硬编码；测试数据只出现在测试 fixture 中。
+- 不内置 SmartX/RTxx 的工程路径和专用配置；允许内置通用公开 MCU 目标目录（如 STM32/nRF/HC32F460 全系列），用户仍可覆盖全部字段。
 - 冲突或缺失时在 UI 明确提示并允许手工覆盖。
 
 ### 5.2 主工具栏、构建、烧录
@@ -295,7 +295,7 @@ Output writer:
 ## 11. P0 产品化补充（2026-12-25）
 
 - **Agent 原生烧录**：新增 `flash.start`，J-Link Commander 使用临时脚本（`loadfile`/`loadbin` + erase/reset/run），probe-rs 使用 `download`（ELF/HEX/BIN、地址、verify/chip-erase/reset）；任务完成/取消/启动失败自动清理临时文件。`ProjectConfig.flash_backend` 默认 `command`，旧工程保留 `flash_cmd`，新工程默认使用 Agent 原生后端。
-- **目标数据**：Agent `device.list` 提供常用 Cortex-M 目标、可选 `probe-rs chip list` 名称与 chip YAML 内存布局解析；插件 Config/新工程向导使用目标选择器填充设备/芯片和 Flash/RAM，仍保留手动覆盖。
+- **目标数据**：Agent `device.list` 提供常用 Cortex-M 目标、HC32F460 全系列 9 个型号、可选 `probe-rs chip list` 名称与 chip YAML 内存布局解析；Agent 内置 HC32F460 probe-rs target YAML（含 flash 算法），未配置 YAML 时自动缓存并传给 probe-rs；插件 Config/新工程向导使用目标选择器填充设备/芯片和 Flash/RAM，仍保留手动覆盖。
 - **调试工具**：Debug 页按需展开 Watch（`debug.watch`）、Memory（`debug.read_memory`）与只读 Disassembly（`debug.disassemble`）；支持栈帧切换、条件/日志/禁用断点（`debug.break_update`）以及 Run to Cursor（`embedded.debug.run-to-cursor` / `debug.run_to`）。
 - **构建体验**：Debug 前自动 Build（默认关）、`project.inspect.compileCommands` 检测、`file.glob` 的 `.elf/.hex/.bin` 扩展名过滤与产物选择。
 - **安全边界**：探针/板卡/真实串口验证仍由用户执行；未验证的硬件项在 `docs/VERIFICATION.md` 中明确标注。

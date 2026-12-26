@@ -866,8 +866,8 @@
     const target = Number.isFinite(index) ? deviceTargets[index] : null;
     if (!target) return;
     cfg = collectConfig();
-    cfg.jlink_device = target.name || "";
-    cfg.probe_rs_chip = target.name || "";
+    cfg.jlink_device = target.jlinkDevice || target.name || "";
+    cfg.probe_rs_chip = target.probeRsChip || target.name || "";
     if (target.yamlPath) cfg.probe_rs_chip_yaml = target.yamlPath;
     else if (target.source === "builtin") cfg.probe_rs_chip_yaml = "";
     saveConfig();
@@ -882,8 +882,8 @@
       $("onb-core").value = target.core;
     }
     if (target.name) {
-      $("onb-device").value = target.name;
-      $("onb-chip").value = target.name;
+      $("onb-device").value = target.jlinkDevice || target.name;
+      $("onb-chip").value = target.probeRsChip || target.name;
     }
     const hex = (value) => "0x" + Number(value).toString(16).toUpperCase().padStart(8, "0");
     if (target.flashStart) $("onb-flash-start").value = target.flashStart;

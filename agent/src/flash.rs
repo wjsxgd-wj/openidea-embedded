@@ -137,7 +137,11 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
             if value.is_empty() { "probe-rs".to_string() } else { value }
         };
         let chip = string(params, "chip");
-        let chip_yaml = string(params, "chip_yaml");
+        let mut chip_yaml = string(params, "chip_yaml");
+        if chip_yaml.is_empty() && !chip.is_empty() {
+            chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "")
+                .map_err(|error| (-32000, error))?;
+        }
         let mut args: Vec<String> = vec!["download".into()];
         if !chip.is_empty() {
             args.push("--chip".into());
@@ -276,6 +280,28 @@ mod tests {
         assert!(!args.contains(&"--binary-format".to_string()));
         assert!(!args.contains(&"--chip-erase".to_string()));
         assert_eq!(args.last().unwrap(), &file.to_string_lossy());
+
+        // HC32F460 is not built into probe-rs; Agent automatically supplies
+        // the embedded family YAML when the user did not configure one.
+        let yaml_pos = args.iter().position(|arg| arg == "--chip-description-path").unwrap();
+        let yaml_path = &args[yaml_pos + 1];
+        assert!(yaml_path.ends_with("HC32F460-Series.yaml"), "{yaml_path}");
+        assert!(std::path::Path::new(yaml_path).is_file(), "{yaml_path}");
+    }
+
+    #[test]
+    fn probe_rs_uses_explicit_chip_yaml_over_embedded_description() {
+        let file = temp_file("app_explicit.elf", b"ELF");
+        let built = build_command(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "HC32F460KETA",
+            "chip_yaml": "custom/chip.yaml"
+        }))
+        .unwrap();
+        let args = args_of(&built);
+        let pos = args.iter().position(|arg| arg == "--chip-description-path").unwrap();
+        assert_eq!(args[pos + 1], "custom/chip.yaml");
     }
 
     #[test]

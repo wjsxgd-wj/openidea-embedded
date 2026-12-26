@@ -247,7 +247,7 @@
 
 ### Sprint 2（WP2 已实现，自动门禁通过；真板待用户验收）
 
-- Agent：`device.list`（内置常用 Cortex-M 目标、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；
+- Agent：`device.list`（内置常用 Cortex-M 目标 + HC32F460 全系列 9 个型号、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；probe-rs 自动使用内置 HC32F460 target YAML；
 - 插件：`ProjectConfig` 增加 `flash_backend/flash_file/flash_address/flash_erase/flash_reset/flash_run`，默认 `flash_backend=command` 保证已有工程行为不变；Config 增加目标选择/刷新和 Flash 配置区；
 - 新工程向导：目标选择器、自动 Configure（可关闭）、自动写入 native Flash 配置与 ELF 产物；工程内仍不生成调试脚本；
 - 验证：Agent 新增 flash/device/job cleanup 单测；插件新增 native flash 参数/旧配置迁移/命令回退/配置单测；`verify.ps1` 通过。
@@ -261,4 +261,5 @@
 ### P0 当前状态
 
 - 代码与自动测试：WP0–WP4 已实现并通过 `pwsh -File scripts\verify.ps1`。
-- 尚待用户执行的真实验证：新工程真板 Flash→Debug（J-Link/probe-rs 各一次）、条件/日志断点与 Run to Cursor、Watch/内存/反汇编、SmartX/RTxx R03 回归、串口与长时间浸泡、干净环境安装；完成前不得宣称这些项硬件通过。
+- 补充（2026-12-26）：内置 HC32F460 全系列目标与 probe-rs target YAML（含 256K/512K flash 算法），新工程选择目标即可自动填 J-Link/probe-rs 参数；自动测试通过。
+- 尚待用户执行的真实验证：新工程真板 Flash→Debug（J-Link/probe-rs 各一次，含 HC32F460KETA 新工程）、条件/日志断点与 Run to Cursor、Watch/内存/反汇编、SmartX/RTxx R03 回归、串口与长时间浸泡、干净环境安装；完成前不得宣称这些项硬件通过。

@@ -582,15 +582,24 @@ impl SessionState {
     }
 
     fn request_devices(&mut self) -> Result<(), String> {
-        let (program, chip_yaml) = self
+        let (program, chip_yaml, chip) = self
             .config
             .as_ref()
-            .map(|c| (c.probe_rs_program.clone(), c.probe_rs_chip_yaml.clone()))
-            .unwrap_or_else(|| ("probe-rs".to_string(), String::new()));
+            .map(|c| {
+                (
+                    c.probe_rs_program.clone(),
+                    c.probe_rs_chip_yaml.clone(),
+                    c.probe_rs_chip.clone(),
+                )
+            })
+            .unwrap_or_else(|| ("probe-rs".to_string(), String::new(), String::new()));
         let program = if program.trim().is_empty() { "probe-rs".to_string() } else { program };
         let mut params = json!({ "probe_rs": program });
         if !chip_yaml.trim().is_empty() {
             params["chip_yaml"] = json!(chip_yaml.trim());
+        }
+        if !chip.trim().is_empty() {
+            params["chip"] = json!(chip.trim());
         }
         self.agent_request("device.list", params, Pending::DeviceList)
     }
