@@ -72,6 +72,19 @@ fn jlink_commander(params: &Value, gdbserver: &str) -> String {
     name.into()
 }
 
+/// Rejects values that could break out of a line-oriented J-Link Commander
+/// command (line breaks, other control characters, or the `"` delimiter used
+/// for quoted file paths).
+fn validate_jlink_token(value: &str, field: &str) -> Result<(), (i32, String)> {
+    if value.chars().any(|ch| ch.is_control() || ch == '"') {
+        return Err((
+            -32602,
+            format!("J-Link {field} must not contain line breaks, control characters or quotes"),
+        ));
+    }
+    Ok(())
+}
+
 fn jlink_script(
     file: &Path,
     format: &str,
@@ -82,7 +95,11 @@ fn jlink_script(
     reset: bool,
     run: bool,
     erase: bool,
-) -> String {
+) -> Result<String, (i32, String)> {
+    validate_jlink_token(device, "device")?;
+    let path = file.to_string_lossy();
+    validate_jlink_token(&path, "artifact path")?;
+    let path = path.replace('\\', "/");
     let mut lines = vec![
         format!("si {protocol}"),
         format!("speed {speed}"),
@@ -94,7 +111,6 @@ fn jlink_script(
     if erase {
         lines.push("erase".to_string());
     }
-    let path = file.to_string_lossy().replace('\\', "/");
     if format == "bin" {
         let addr = address.unwrap_or(0x0800_0000);
         lines.push(format!("loadbin \"{path}\" 0x{addr:X}"));
@@ -108,7 +124,7 @@ fn jlink_script(
         lines.push("g".to_string());
     }
     lines.push("exit".to_string());
-    lines.join("\n") + "\n"
+    Ok(lines.join("\n") + "\n")
 }
 
 /// Returns params for `JobManager::start`: program/args/kind/label/cleanup.
@@ -232,7 +248,7 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
         reset,
         run,
         erase,
-    );
+    )?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let script_path = std::env::temp_dir()
         .join(format!("openidea-embedded-flash-{}-{stamp}.jlink", std::process::id()));
@@ -475,6 +491,27 @@ mod tests {
         assert!(script.contains("g\n"));
         assert!(script.contains("exit"));
         let _ = std::fs::remove_file(script_path);
+    }
+
+    #[test]
+    fn jlink_rejects_unsafe_artifact_path_and_device_fields() {
+        for bad in ["bad\npath.elf", "bad\rpath.elf", "bad\"path.elf", "bad\0path.elf"] {
+            assert!(validate_jlink_token(bad, "artifact path").is_err(), "accepted {bad:?}");
+            assert!(validate_jlink_token(bad, "device").is_err(), "accepted {bad:?}");
+        }
+        assert!(validate_jlink_token("build/app.elf", "artifact path").is_ok());
+        assert!(validate_jlink_token("HC32F460xE", "device").is_ok());
+
+        let file = temp_file("app_jlink_safe.elf", b"ELF");
+        for bad_device in ["HC32F460xE\nrun", "HC32F460xE\r\nrun", "HC32F460xE\"run"] {
+            let result = build_command(&json!({
+                "tool": "jlink",
+                "file": file.to_string_lossy(),
+                "device": bad_device,
+                "jlink_commander": "JLink.exe"
+            }));
+            assert_eq!(result.unwrap_err().0, -32602, "accepted device {bad_device:?}");
+        }
     }
 
     #[test]

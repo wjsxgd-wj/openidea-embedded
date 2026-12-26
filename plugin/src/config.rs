@@ -414,12 +414,29 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
     config
 }
 
-/// Replaces `{name}` placeholders.
+/// Replaces `{name}` placeholders in a single pass (inserted values are never
+/// scanned again for placeholders).
 pub fn substitute(template: &str, vars: &[(&str, &str)]) -> String {
-    let mut out = template.to_owned();
-    for (name, value) in vars {
-        out = out.replace(&format!("{{{name}}}"), value);
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(open) = rest.find('{') {
+        out.push_str(&rest[..open]);
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find('}') {
+            let name = &after[..close];
+            if let Some((_, value)) = vars.iter().find(|(key, _)| *key == name) {
+                out.push_str(value);
+                rest = &after[close + 1..];
+                continue;
+            }
+            out.push('{');
+            rest = after;
+        } else {
+            out.push('{');
+            rest = after;
+        }
     }
+    out.push_str(rest);
     out
 }
 
@@ -463,9 +480,16 @@ pub fn split_command(line: &str) -> Result<Vec<String>, String> {
 }
 
 /// Expands placeholders and splits into `(program, args)` for `job.start`.
+///
+/// The template is split into words **before** values are substituted, so a
+/// value taken from project data (for example a CMake preset name containing
+/// spaces and quotes) always stays inside a single argument and can never add
+/// extra arguments.
 pub fn build_command(template: &str, vars: &[(&str, &str)]) -> Result<(String, Vec<String>), String> {
-    let expanded = substitute(template.trim(), vars);
-    let mut words = split_command(&expanded)?;
+    let mut words: Vec<String> = split_command(template.trim())?
+        .into_iter()
+        .map(|word| substitute(&word, vars))
+        .collect();
     if words.is_empty() {
         return Err("Command is empty; fill it in under Project configuration".to_string());
     }
@@ -561,6 +585,43 @@ mod tests {
             build_command("cmake --build --preset \"{preset}\" --target flash", &[("preset", "SS10")]).unwrap();
         assert_eq!(program, "cmake");
         assert_eq!(args, ["--build", "--preset", "SS10", "--target", "flash"]);
+    }
+
+    #[test]
+    fn preset_names_with_spaces_and_quotes_stay_one_argument() {
+        let preset = "evil\" --fresh --toolchain other";
+        let vars = [("preset", preset), ("build_dir", "build"), ("elf", "build/app.elf")];
+        let (configure, build, rebuild, clean, flash) = preset_commands();
+
+        let (program, args) = build_command(configure, &vars).unwrap();
+        assert_eq!(program, "cmake");
+        assert_eq!(args, ["--preset", preset]);
+
+        let (_, args) = build_command(build, &vars).unwrap();
+        assert_eq!(args, ["--build", "--preset", preset]);
+
+        let (_, args) = build_command(rebuild, &vars).unwrap();
+        assert_eq!(args, ["--build", "--preset", preset, "--clean-first"]);
+
+        let (_, args) = build_command(clean, &vars).unwrap();
+        assert_eq!(args, ["--build", "--preset", preset, "--target", "clean"]);
+
+        let (_, args) = build_command(flash, &vars).unwrap();
+        assert_eq!(args, ["--build", "--preset", preset, "--target", "flash"]);
+
+        let spaced = "name with spaces and \"quotes\"";
+        let (_, args) = build_command("cmake --preset {preset}", &[("preset", spaced)]).unwrap();
+        assert_eq!(args, ["--preset", spaced]);
+    }
+
+    #[test]
+    fn substituted_values_are_not_expanded_again() {
+        let (_, args) = build_command(
+            "cmake --preset {preset}",
+            &[("preset", "name-{build_dir}"), ("build_dir", "build")],
+        )
+        .unwrap();
+        assert_eq!(args, ["--preset", "name-{build_dir}"]);
     }
 
     #[test]

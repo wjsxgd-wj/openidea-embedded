@@ -8,7 +8,7 @@ an ANSI serial terminal** live in one `Embedded` tool window. Project settings a
 auto-detected and nothing is tied to a specific firmware project.
 
 - Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62)
-- Current release: **0.2.0** (<https://github.com/wjsxgd-wj/openidea-embedded/releases>)
+- Current release: **0.2.1** (<https://github.com/wjsxgd-wj/openidea-embedded/releases>)
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -223,7 +223,7 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
 1. **Get the Agent executable and target packs**: download the assets for the current release from the GitHub Release
    (<https://github.com/wjsxgd-wj/openidea-embedded/releases>):
    - `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or `openidea-embedded-agent-linux-x86_64` (Linux x86-64);
-   - `openidea-embedded-targets-<version>.zip` (e.g. `openidea-embedded-targets-0.2.0.zip`);
+   - `openidea-embedded-targets-<version>.zip` (e.g. `openidea-embedded-targets-0.2.1.zip`);
    - `SHA256SUMS.txt` to verify the downloads (`Get-FileHash -Algorithm SHA256` / `sha256sum`).
 
    Unpack the Agent to a permanent location (optionally rename the Windows download to
@@ -372,12 +372,12 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 52 tests): toolchain/unknown method, inspect/glob/stat, job run/cancel/ordering and
+- Agent (`cargo test --workspace`, 53 tests): toolchain/unknown method, inspect/glob/stat, job run/cancel/ordering and
   overflow notices, serial ring/UTF-8/overflow, external target-pack loading/validation and J-Link defaults, native flash
-  command construction/cleanup, GDB/MI parsing (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/
+  command construction/cleanup and J-Link field validation, GDB/MI parsing (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/
   console/error/escapes), backend reset/halt commands and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 55 tests): response parsing, config defaults/detection merge/sanitize/template
-  expansion and command splitting, ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity,
+- Plugin (`cd plugin; cargo test --release`, 57 tests): response parsing, config defaults/detection merge/sanitize/template
+  expansion and argv-safe command splitting/substitution, ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity,
   scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
 - Pure-software gate: `pwsh -File scripts/verify.ps1` (unit tests, wasm build, manifest/package files, target assets,
@@ -413,7 +413,7 @@ Examples:
   buffer with explicit overflow notices.
 - **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
   expressions; serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.2.0 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+- **Platforms**: the plugin UI is cross-platform; 0.2.1 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
   not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard
