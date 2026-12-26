@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "id": "hc32f460",
+  "name": "HC32F460 Series",
+  "vendor": "HDSC/XHSC",
+  "description": "HC32F460 family (9 variants, 256/512 KB flash, 188 KB system SRAM). probe-rs target YAML from probe-rs master.",
+  "probe_rs_yaml": "HC32F460-Series.yaml",
+  "jlink_devices": {
+    "HC32F460JCTA": "HC32F460xC",
+    "HC32F460JETA": "HC32F460xE",
+    "HC32F460JEUA": "HC32F460xE",
+    "HC32F460KCTA": "HC32F460xC",
+    "HC32F460KETA": "HC32F460xE",
+    "HC32F460KEUA": "HC32F460xE",
+    "HC32F460PCTB": "HC32F460xC",
+    "HC32F460PEHB": "HC32F460xE",
+    "HC32F460PETB": "HC32F460xE"
+  }
+}

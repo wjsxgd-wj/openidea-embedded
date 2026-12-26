@@ -1,0 +1,583 @@
+name: CIU32L0 Series
+generated_from_pack: true
+pack_file_release: 1.2.6
+variants:
+- name: CIU32L040K5Px
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20002000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_64
+- name: CIU32L040M5Rx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20002000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_64
+- name: CIU32L041J5Sx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20002000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_64
+- name: CIU32L041K5Px
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20002000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_64
+- name: CIU32L041M5Rx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20002000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_64
+- name: CIU32L051C8Tx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l051_64
+- name: CIU32L051E8Mx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l051_64
+- name: CIU32L051K8Ux
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l051_64
+- name: CIU32L051R8Tx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8010000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l051_64
+- name: CIU32L061K8Px
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8020000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_128
+- name: CIU32L061M8Rx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8020000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_128
+- name: CIU32L061N8Px
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8020000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20004000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l0xx_128
+- name: CIU32L071CBTx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8020000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20007000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l071_128
+- name: CIU32L071CCTx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8040000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20007000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l071_256
+- name: CIU32L071MBTx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8020000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20007000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l071_128
+- name: CIU32L071MCTx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8040000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20007000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l071_256
+- name: CIU32L071RBTx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8020000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20007000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l071_128
+- name: CIU32L071RCTx
+  cores:
+  - name: main
+    type: armv6m
+    core_access_options: !Arm
+      ap: !v1 0
+  memory_map:
+  - !Nvm
+    name: IROM1
+    range:
+      start: 0x8000000
+      end: 0x8040000
+    cores:
+    - main
+    access:
+      write: false
+      boot: true
+  - !Ram
+    name: IRAM1
+    range:
+      start: 0x20000000
+      end: 0x20007000
+    cores:
+    - main
+  flash_algorithms:
+  - ciu32l071_256
+flash_algorithms:
+- name: ciu32l0xx_64
+  description: CIU32L041 64KB Flash
+  default: true
+  instructions: QLpwR8C6cEcBItIHkUIC00gAQAhwR0BoQB4IQEAKcEcwtQ5LACJLRBQBHVmNQgzY5BhkaIxCCNkRAckYymgCYIloQWAAIYFgML1SHAQq69sAIclDAWAAIDC9AAAEAAAA+LUfRhVGDkYAJBjgKGgwYADwPfmQSAFpyQP81I5IAPAR+QAoAdABIPi9i0gBackB/NUBIQkGAWEkHS0dNh28QuTTACD4vXC1AWgFKQHRASEBYAMlAikB0AQpANECJX5MIEYA8Nb4ACgQ0SlGIEYA8OD4YGkIIQhDYGEgacAD/NQgRgDw3/gAKAHQASBwvSBGAWnJAfzVASEJBgFhQWkGIpFDQWEAIQDwxPgAIHC9AWgFKQHRASEBYGdIAWnJA/zUQWkBItIHEUNBYQAgcEcBaAEiBSkC0AYpD9AA4AJgAWhdSAJp0gP81FxKAmEBKQbQAikE0AQpAtAI4AEh8OdYSVhKgWCCYEFpACn82wAgcEdwtQRGAGgFKAHRASAgYCBG//dC/yFoTEwFRiBGAPBx+AAoGdEBISBGAPB7+GBpfyEJAohDYGFgaSkCCENgYWBpCCEIQ2BhIGnAA/zUIEYA8HH4ACgB0AEgcL0gRgFpyQH81QEhCQYBYUFpBiKRQ0FhACEA8Fb4ACBwvf+1BkaBsB1GD0aIBwPRAC0B0KgHAtABIAWw8L0xaAUpF9AqTCBGAPAv+AAo9NFhaQEiEUNhYTFoBikF0CtGOUYgRgOa//cX/2FpSQhJAGFh4uc5RjBGA5oA8EP43OcQtf/3zv8QvRC1gRwK0AEhyQeIQgbSAUYZSEhE//fc/gAoAdAWSEhEEL0CKQHQBCkB0QEigmEBKQPQAykB0AYpAdEAIYFhACBwR0JpBiOaQ0JhQmlJAApDQmFwRwFpyQYC1ABpAAcB1QEgcEcAIHBHACACQPgAAA2FGnrlkYNufEQAAAD4tR9GFUYORgAkBuAoaDBgAPAH+CQdLR02HbxC9tMAIPi9v/NPj3BHACBwRwAgcEdwtRRG//em/wUACdAgRv/38/8GAAXRASwE0AIsAtAE4AEgcL0oRv/3BP8wRnC9ELUERgEoAdACLAXRASDAQ//3if//9+b+IEb/99j/EL0QtQEgwEP/937///en/hC9ELUERv/3d/8AKAPQIUb/9wL/EL0BIBC9cLUWRgxGBUb/92n/ACgF0CNGMkYpRv/3Xv9wvQEgcL0AAAAAAAAAAAAIAAABCAAAAQABAAAAAAAAAAAAAQAAAAEAAQAAACAgAkBMIAJALAAAAAYAAAAAAAAgACAAIAAgAAAFAAAAAQAAAAAAAAAAAAAA
+  load_address: 0x20000008
+  pc_init: 0x2fd
+  pc_uninit: 0x32b
+  pc_program_page: 0x373
+  pc_erase_sector: 0x35b
+  pc_erase_all: 0x34b
+  data_section_offset: 0x394
+  flash_properties:
+    address_range:
+      start: 0x8000000
+      end: 0x8010000
+    page_size: 0x200
+    erased_byte_value: 0xff
+    program_page_timeout: 400
+    erase_sector_timeout: 400
+    sectors:
+    - size: 0x200
+      address: 0x0
+- name: ciu32l051_64
+  description: CIU32L051 64KB Flash
+  default: true
+  instructions: QLpwR8C6cEcBItIHkUIC00gAQAhwR0BoQB4IQEAKcEcwtQ5MACJMRBMB5ViNQgzYGxlbaItCCNkRAQkZymgCYIloQWAAIYFgML1SHAQq69sAIclDAWAAIDC9AAAEAAAA/7UMRoGwH0YVRskFA9H5H/85+jkB0AAmPuBZCAInBJEBmEBpICEIQwGZSGEAJg7gKGggYADwY/miSAFpyQP81ADwM/kAKBrRJB0tHTYdBJiGQu3TAZhAaYAG+9R/HgAv3twb4ChoIGAA8En5lUgBackD/NSTSADwGPkAKALQASAFsPC9j0gBackB/NUBIQkGAWEkHS0dNh2+QuPTACDv53C1AWgFKQHRASEBYAMkAikB0AQpANECJIJNKEYA8Nz4ACgR0SFGLEYoRgDw5fhhaQgiEUNhYSFpyQP81CBGAPDk+AAoAdABIHC9IWnJAfzVASEJBiBGIWFhaQYikUNhYQAhAPDJ+AAgcL0BaAUpAdEBIQFga0gBackD/NRBaQEi0gcRQ0FhACBwRwFoBSkC0AYpFdAB4AEhAWAIRmFJCmnSA/zUYEoKYQAiE0YBKAnQAigH0AQoBdABIAAoC9EF4AEg6+dZSlpLACD254pgi2BIaQAo/NsAIHBHcLUERgBoBSgB0QEgIGAgRv/3Df8haExMBUYgRgDwb/gAKBjRASEgRgDwefhgaUpJCEBgYWBpKQIIQ2BhYGkIIQhDYGEhackD/NQgRgDwcPgAKAHQASBwvSFpyQH81QEgAAYgYWBpBiGIQ2BhACEgRgDwVfgAIHC9/7UFRoGwHEYORogHA9EALAHQoAcB0AEgOecpaAUpF9AsTzhGAPAv+AAo9dF5aQEiEUN5YSloBikF0CNGMUY4RgOa//fk/nlpSQhJAHlhHucxRihGA5oA8Ej4GOcQtf/3z/8QvRC1gRwK0AEhyQeIQgbSAUYcSEhE//ep/gAoAdAZSEhEEL0CKQHQBCkB0QEigmEBKQPQAykB0AYpAdEAIYFhACBwR0JpBiOaQ0JhQmlJAApDQmFwRwFpyQYF1AFpCQcC1ABpQAcB1QEgcEcAIHBHACACQBwAAAGFGnrlkYNufP8A/v9EAAAA+LUfRhVGDkYAJAbgKGgwYADwB/gkHS0dNh28QvbTACD4vb/zT49wRwAgcEcAIHBHcLUVRv/3of8GAAnQKEb/9/P/BAAF0QEtBNACLQLQBOABIHC9MEb/9/r+IEZwvRC1BEYBKAHQAiwF0QEgwEP/94T///fc/iBG//fY/xC9ELUBIMBD//d5///3nP4QvRC1BEb/93L/ACgD0CFG//f//hC9ASAQvXC1FkYMRgVG//dk/wAoBdAjRjJGKUb/91n/cL0BIHC9AAAAAAAAAAAACAAAAQgAAAEAAQAAAAAAAAAAAAEAAAABAAEAAAAAAP8fAAL/HwACAAAGAAAAAAAAIABAACAAQAAABQAAAAEAAAAAAAAAAAAAAA==
+  load_address: 0x20000008
+  pc_init: 0x36d
+  pc_uninit: 0x39b
+  pc_program_page: 0x3e3
+  pc_erase_sector: 0x3cb
+  pc_erase_all: 0x3bb
+  data_section_offset: 0x404
+  flash_properties:
+    address_range:
+      start: 0x8000000
+      end: 0x8010000
+    page_size: 0x200
+    erased_byte_value: 0xff
+    program_page_timeout: 400
+    erase_sector_timeout: 400
+    sectors:
+    - size: 0x200
+      address: 0x0
+- name: ciu32l0xx_128
+  description: CIU32L061 128KB Flash
+  default: true
+  instructions: QLpwR8C6cEcBItIHkUIC00gAQAhwR0BoQB4IQEAKcEcwtQ5LACJLRBQBHVmNQgzY5BhkaIxCCNkRAckYymgCYIloQWAAIYFgML1SHAQq69sAIclDAWAAIDC9AAAEAAAA+LUfRhVGDkYAJBbgKGgwYADwL/mJSAFpyQP81AFpiQHJDwHQASD4vQFpyQH81QEhCQYBYSQdLR02HbxC5tMAIPi9cLUBaAUpAdEBIQFgAyUCKQHQBCkA0QIleEwgRgDw1PgAKA/RKUYgRgDw3vhgaQghCENgYSBpwAP81CBpgAHADwHQASBwvSBGAWnJAfzVASEJBgFhQWkGIpFDQWEAIQDww/gAIHC9AWgFKQHRASEBYGJIAWnJA/zUQWkBItIHEUNBYQAgcEcBaAEiBSkC0AYpD9AA4AJgAWhYSAJp0gP81FdKAmEBKQbQAikE0AQpAtAI4AEh8OdSSVNKgWCCYEFpACn82wAgcEdwtQRGAGgFKAHRASAgYCBG//dF/yFoRkwFRiBGAPBw+AAoGdEBISBGAPB6+GBp/yEJAohDYGFgaSkCCENgYWBpCCEIQ2BhIGnAA/zUIWkgRokByQ8B0AEgcL0BackB/NUBIQkGAWFBaQYikUNBYQAhAPBW+AAgcL3/tQZGgbAdRg9GiAcD0QAtAdCoBwLQASAFsPC9MWgFKRfQJUwgRgDwL/gAKPTRYWkBIhFDYWExaAYpBdArRjlGIEYDmv/3G/9haUkISQBhYeLnOUYwRgOaAPA5+NznELX/987/EL0QtYEcCtABIckHiEIG0gFGFEhIRP/34P4AKAHQEUhIRBC9AikB0AQpAdEBIoJhASkD0AMpAdAGKQHRACGBYQAgcEdCaQYjmkNCYUJpSQAKQ0JhcEcAIAJA+AAADYUaeuWRg258RAAAAPi1H0YVRg5GACQG4ChoMGAA8Af4JB0tHTYdvEL20wAg+L2/80+PcEcAIHBHACBwR3C1FEb/97D/BQAJ0CBG//fz/wYABdEBLATQAiwC0ATgASBwvShG//cP/zBGcL0QtQRGASgB0AIsBdEBIMBD//eT///38f4gRv/32P8QvRC1ASDAQ//3iP//97P+EL0QtQRG//eB/wAoA9AhRv/3Df8QvQEgEL1wtRZGDEYFRv/3c/8AKAXQI0YyRilG//do/3C9ASBwvQAAAAAAAAAAAAgAAAIIAAACAAEAAAAAAAAAAAACAAAAAgABAAAAICACQEwgAkAsAAAABgAAAAAAACAAIAAgACAAAAUAAAABAAAAAAAAAAAAAAA=
+  load_address: 0x20000008
+  pc_init: 0x2e1
+  pc_uninit: 0x30f
+  pc_program_page: 0x357
+  pc_erase_sector: 0x33f
+  pc_erase_all: 0x32f
+  data_section_offset: 0x378
+  flash_properties:
+    address_range:
+      start: 0x8000000
+      end: 0x8020000
+    page_size: 0x200
+    erased_byte_value: 0xff
+    program_page_timeout: 400
+    erase_sector_timeout: 400
+    sectors:
+    - size: 0x200
+      address: 0x0
+- name: ciu32l071_128
+  description: CIU32L071 128KB Flash
+  default: true
+  instructions: QLpwR8C6cEcBItIHkUIC00gAQAhwR0BoQB4IQEAKcEcwtQ5MACJMRBMB5ViNQgzYGxlbaItCCNkRAQkZymgCYIloQWAAIYFgML1SHAQq69sAIclDAWAAIDC9AAAEAAAA/7UMRoGwH0YVRskFA9H5H/85+jkB0AAmPuBZCAInBJEBmEBpICEIQwGZSGEAJg7gKGggYADwY/miSAFpyQP81ADwM/kAKBrRJB0tHTYdBJiGQu3TAZhAaYAG+9R/HgAv3twb4ChoIGAA8En5lUgBackD/NSTSADwGPkAKALQASAFsPC9j0gBackB/NUBIQkGAWEkHS0dNh2+QuPTACDv53C1AWgFKQHRASEBYAMkAikB0AQpANECJIJNKEYA8Nz4ACgR0SFGLEYoRgDw5fhhaQgiEUNhYSFpyQP81CBGAPDk+AAoAdABIHC9IWnJAfzVASEJBiBGIWFhaQYikUNhYQAhAPDJ+AAgcL0BaAUpAdEBIQFga0gBackD/NRBaQEi0gcRQ0FhACBwRwFoBSkC0AYpFdAB4AEhAWAIRmFJCmnSA/zUYEoKYQAiE0YBKAnQAigH0AQoBdABIAAoC9EF4AEg6+dZSlpLACD254pgi2BIaQAo/NsAIHBHcLUERgBoBSgB0QEgIGAgRv/3Df8haExMBUYgRgDwb/gAKBjRASEgRgDwefhgaUpJCEBgYWBpKQIIQ2BhYGkIIQhDYGEhackD/NQgRgDwcPgAKAHQASBwvSFpyQH81QEgAAYgYWBpBiGIQ2BhACEgRgDwVfgAIHC9/7UFRoGwHEYORogHA9EALAHQoAcB0AEgOecpaAUpF9AsTzhGAPAv+AAo9dF5aQEiEUN5YSloBikF0CNGMUY4RgOa//fk/nlpSQhJAHlhHucxRihGA5oA8Ej4GOcQtf/3z/8QvRC1gRwK0AEhyQeIQgbSAUYcSEhE//ep/gAoAdAZSEhEEL0CKQHQBCkB0QEigmEBKQPQAykB0AYpAdEAIYFhACBwR0JpBiOaQ0JhQmlJAApDQmFwRwFpyQYF1AFpCQcC1ABpQAcB1QEgcEcAIHBHACACQBwAAAGFGnrlkYNufP8A/v9EAAAA+LUfRhVGDkYAJAbgKGgwYADwB/gkHS0dNh28QvbTACD4vb/zT49wRwAgcEcAIHBHcLUVRv/3of8GAAnQKEb/9/P/BAAF0QEtBNACLQLQBOABIHC9MEb/9/r+IEZwvRC1BEYBKAHQAiwF0QEgwEP/94T///fc/iBG//fY/xC9ELUBIMBD//d5///3nP4QvRC1BEb/93L/ACgD0CFG//f//hC9ASAQvXC1FkYMRgVG//dk/wAoBdAjRjJGKUb/91n/cL0BIHC9AAAAAAAAAAAACAAAAggAAAIAAQAAAAAAAAAAAAIAAAACAAEAAAAAAP8fAAL/HwACAAAGAAAAAAAAIABwACAAcAAABQAAAAEAAAAAAAAAAAAAAA==
+  load_address: 0x20000008
+  pc_init: 0x36d
+  pc_uninit: 0x39b
+  pc_program_page: 0x3e3
+  pc_erase_sector: 0x3cb
+  pc_erase_all: 0x3bb
+  data_section_offset: 0x404
+  flash_properties:
+    address_range:
+      start: 0x8000000
+      end: 0x8020000
+    page_size: 0x200
+    erased_byte_value: 0xff
+    program_page_timeout: 400
+    erase_sector_timeout: 400
+    sectors:
+    - size: 0x200
+      address: 0x0
+- name: ciu32l071_256
+  description: CIU32L071 256KB Flash
+  default: true
+  instructions: QLpwR8C6cEcBItIHkUIC00gAQAhwR0BoQB4IQEAKcEcwtQ5MACJMRBMB5ViNQgzYGxlbaItCCNkRAQkZymgCYIloQWAAIYFgML1SHAQq69sAIclDAWAAIDC9AAAEAAAA/7UMRoGwH0YVRskFA9H5H/85+jkB0AAmPuBZCAInBJEBmEBpICEIQwGZSGEAJg7gKGggYADwY/miSAFpyQP81ADwM/kAKBrRJB0tHTYdBJiGQu3TAZhAaYAG+9R/HgAv3twb4ChoIGAA8En5lUgBackD/NSTSADwGPkAKALQASAFsPC9j0gBackB/NUBIQkGAWEkHS0dNh2+QuPTACDv53C1AWgFKQHRASEBYAMkAikB0AQpANECJIJNKEYA8Nz4ACgR0SFGLEYoRgDw5fhhaQgiEUNhYSFpyQP81CBGAPDk+AAoAdABIHC9IWnJAfzVASEJBiBGIWFhaQYikUNhYQAhAPDJ+AAgcL0BaAUpAdEBIQFga0gBackD/NRBaQEi0gcRQ0FhACBwRwFoBSkC0AYpFdAB4AEhAWAIRmFJCmnSA/zUYEoKYQAiE0YBKAnQAigH0AQoBdABIAAoC9EF4AEg6+dZSlpLACD254pgi2BIaQAo/NsAIHBHcLUERgBoBSgB0QEgIGAgRv/3Df8haExMBUYgRgDwb/gAKBjRASEgRgDwefhgaUpJCEBgYWBpKQIIQ2BhYGkIIQhDYGEhackD/NQgRgDwcPgAKAHQASBwvSFpyQH81QEgAAYgYWBpBiGIQ2BhACEgRgDwVfgAIHC9/7UFRoGwHEYORogHA9EALAHQoAcB0AEgOecpaAUpF9AsTzhGAPAv+AAo9dF5aQEiEUN5YSloBikF0CNGMUY4RgOa//fk/nlpSQhJAHlhHucxRihGA5oA8Ej4GOcQtf/3z/8QvRC1gRwK0AEhyQeIQgbSAUYcSEhE//ep/gAoAdAZSEhEEL0CKQHQBCkB0QEigmEBKQPQAykB0AYpAdEAIYFhACBwR0JpBiOaQ0JhQmlJAApDQmFwRwFpyQYF1AFpCQcC1ABpQAcB1QEgcEcAIHBHACACQBwAAAGFGnrlkYNufP8A/v9EAAAA+LUfRhVGDkYAJAbgKGgwYADwB/gkHS0dNh28QvbTACD4vb/zT49wRwAgcEcAIHBHcLUVRv/3of8GAAnQKEb/9/P/BAAF0QEtBNACLQLQBOABIHC9MEb/9/r+IEZwvRC1BEYBKAHQAiwF0QEgwEP/94T///fc/iBG//fY/xC9ELUBIMBD//d5///3nP4QvRC1BEb/93L/ACgD0CFG//f//hC9ASAQvXC1FkYMRgVG//dk/wAoBdAjRjJGKUb/91n/cL0BIHC9AAAAAAAAAAAACAAABAgAAAQAAQAAAAAAAAAAAAQAAAAEAAEAAAAAAP8fAAL/HwACAAAGAAAAAAAAIABwACAAcAAABQAAAAEAAAAAAAAAAAAAAA==
+  load_address: 0x20000008
+  pc_init: 0x36d
+  pc_uninit: 0x39b
+  pc_program_page: 0x3e3
+  pc_erase_sector: 0x3cb
+  pc_erase_all: 0x3bb
+  data_section_offset: 0x404
+  flash_properties:
+    address_range:
+      start: 0x8000000
+      end: 0x8040000
+    page_size: 0x200
+    erased_byte_value: 0xff
+    program_page_timeout: 400
+    erase_sector_timeout: 400
+    sectors:
+    - size: 0x200
+      address: 0x0

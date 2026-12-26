@@ -336,7 +336,7 @@ impl DebugManager {
             }
             let mut chip_yaml = param_str(params, "chip_yaml");
             if chip_yaml.is_empty() && !chip.is_empty() {
-                chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "")
+                chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "", Some(params))
                     .map_err(|error| (-32000, format!("debug: {error}")))?;
             }
             if !chip_yaml.is_empty() {

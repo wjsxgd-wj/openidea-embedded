@@ -261,5 +261,5 @@
 ### P0 当前状态
 
 - 代码与自动测试：WP0–WP4 已实现并通过 `pwsh -File scripts\verify.ps1`。
-- 补充（2026-12-26）：内置 HC32F460 全系列目标与 probe-rs target YAML（含 256K/512K flash 算法），新工程选择目标即可自动填 J-Link/probe-rs 参数；自动测试通过。
+- 补充（2026-12-26）：目标数据改为**外置目标包**（`targets/<id>/target.json` + 可选 probe-rs YAML），Agent 不再打包厂商 YAML；已提供 HC32F460（9 型号）和 CIU32L0（含 CIU32L051 全 4 型号，共 18 型号）两个独立目标包，新增家族只需放入目标包目录并刷新目标；自动测试通过。
 - 尚待用户执行的真实验证：新工程真板 Flash→Debug（J-Link/probe-rs 各一次，含 HC32F460KETA 新工程）、条件/日志断点与 Run to Cursor、Watch/内存/反汇编、SmartX/RTxx R03 回归、串口与长时间浸泡、干净环境安装；完成前不得宣称这些项硬件通过。

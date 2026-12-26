@@ -638,6 +638,7 @@
   let lastArtifacts = [];
   let deviceTargets = [];
   let probeRsChips = [];
+  let devicePacks = [];
   let deviceWarnings = [];
   let buildDiagnostics = [];
   let quickEditing = -1;
@@ -816,7 +817,8 @@
   function targetSummary(t) {
     const flash = t.flashStart && t.flashSize != null ? `Flash ${t.flashStart} ${fmtSize(t.flashSize)}` : "";
     const ram = t.ramStart && t.ramSize != null ? `RAM ${t.ramStart} ${fmtSize(t.ramSize)}` : "";
-    return [t.name || "(unnamed)", t.core || "", flash, ram].filter(Boolean).join(" · ");
+    const tool = t.jlinkDevice && t.jlinkDevice !== t.name ? `J-Link ${t.jlinkDevice}` : "";
+    return [t.name || "(unnamed)", t.core || "", flash, ram, tool].filter(Boolean).join(" · ");
   }
 
   function fillTargetSelect(sel, placeholder) {
@@ -855,9 +857,14 @@
     fillDatalist("jlink-devices", targetNames);
     fillDatalist("probe-chips", [...targetNames, ...probeRsChips]);
     const warnings = deviceWarnings.filter(Boolean);
+    const packNames = devicePacks.map((pack) => pack.name || pack.id || "").filter(Boolean);
     $("device-info").textContent = `${deviceTargets.length} target profile(s)` +
       (probeRsChips.length ? `, ${probeRsChips.length} probe-rs chip(s)` : "") +
+      (packNames.length ? ` · target packs: ${packNames.join(", ")}` : " · target packs: none loaded") +
       (warnings.length ? ` · ${warnings[0]}` : "");
+    $("device-info").title = devicePacks
+      .map((pack) => `${pack.name || pack.id} (${pack.variantCount || 0} variants): ${pack.dir}`)
+      .join("\n");
   }
 
   function applyTargetToConfig() {
@@ -869,7 +876,7 @@
     cfg.jlink_device = target.jlinkDevice || target.name || "";
     cfg.probe_rs_chip = target.probeRsChip || target.name || "";
     if (target.yamlPath) cfg.probe_rs_chip_yaml = target.yamlPath;
-    else if (target.source === "builtin") cfg.probe_rs_chip_yaml = "";
+    else if (target.source === "builtin" || target.source === "pack") cfg.probe_rs_chip_yaml = "";
     saveConfig();
     renderConfig();
   }
@@ -1884,6 +1891,7 @@
       case "devices":
         deviceTargets = Array.isArray(msg.devices && msg.devices.targets) ? msg.devices.targets : [];
         probeRsChips = Array.isArray(msg.devices && msg.devices.probeRsChips) ? msg.devices.probeRsChips : [];
+        devicePacks = Array.isArray(msg.devices && msg.devices.packs) ? msg.devices.packs : [];
         deviceWarnings = Array.isArray(msg.devices && msg.devices.warnings) ? msg.devices.warnings : [];
         renderDeviceOptions();
         break;

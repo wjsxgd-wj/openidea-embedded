@@ -1,38 +1,17 @@
 //! Target/device metadata for the workbench and the new-project wizard.
 //!
-//! The built-in catalogue covers common Cortex-M targets so a fresh project
-//! can be created without any local project files. When probe-rs is installed
-//! its local `chip list` is merged in (names only), and an optional probe-rs
-//! chip description YAML can supply a custom memory map. HC32F460 includes an
-//! embedded family description so probe-rs works without a per-project YAML.
-//! Nothing here touches a probe or target.
+//! Agent keeps only a small fallback catalogue and a generic **external target
+//! pack** loader. A pack is a directory with `target.json` plus an optional
+//! probe-rs chip description YAML; adding a new MCU family means dropping a
+//! pack into a pack directory, not rebuilding Agent. Nothing here touches a
+//! probe or target.
 
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::toolpath;
-
-/// probe-rs target description from `probe-rs/probe-rs` master
-/// (`probe-rs/targets/HC32F460-Series.yaml`), covering all 9 variants and
-/// their flash algorithms.
-const HC32F460_TARGET_YAML: &str = include_str!("../resources/targets/HC32F460-Series.yaml");
-const HC32F460_TARGET_FILE_STEM: &str = "HC32F460-Series";
-
-/// All HC32F460 ordering codes carried by the embedded probe-rs description.
-/// 512 KB parts map to the `HC32F460xE` J-Link device name; 256 KB parts to
-/// `HC32F460xC`.
-const HC32F460_VARIANTS: &[(&str, u64, &str)] = &[
-    ("HC32F460JCTA", 256 * 1024, "HC32F460xC"),
-    ("HC32F460JETA", 512 * 1024, "HC32F460xE"),
-    ("HC32F460JEUA", 512 * 1024, "HC32F460xE"),
-    ("HC32F460KCTA", 256 * 1024, "HC32F460xC"),
-    ("HC32F460KETA", 512 * 1024, "HC32F460xE"),
-    ("HC32F460KEUA", 512 * 1024, "HC32F460xE"),
-    ("HC32F460PCTB", 256 * 1024, "HC32F460xC"),
-    ("HC32F460PEHB", 512 * 1024, "HC32F460xE"),
-    ("HC32F460PETB", 512 * 1024, "HC32F460xE"),
-];
 
 fn target(
     name: &str,
@@ -57,28 +36,11 @@ fn target(
     })
 }
 
-fn hc32f460_target(name: &str, flash_size: u64, jlink_device: &str) -> Value {
-    let mut value = target(
-        name,
-        "cortex-m4",
-        0x0000_0000,
-        flash_size,
-        0x1FFF_8000,
-        0x2F000,
-    );
-    value["jlinkDevice"] = json!(jlink_device);
-    value["probeRsChip"] = json!(name);
-    value["hasBuiltinTarget"] = json!(true);
-    value["builtinTarget"] = json!("hc32f460");
-    value["vendor"] = json!("HDSC/XHSC");
-    value
-}
-
-/// Common Cortex-M devices. Kept generic: these are public MCU names, not
-/// values from any particular user project. Vendor catalogue entries carry
-/// their own tool names/memory layout; user overrides still win.
+/// Small generic fallback catalogue. Vendor-specific families (HC32F460,
+/// CIU32L0, ...) live in external target packs under `targets/` or the user's
+/// pack directory.
 pub fn catalog() -> Vec<Value> {
-    let mut targets = vec![
+    vec![
         target("STM32F030F4", "cortex-m0", 0x0800_0000, 16 * 1024, 0x2000_0000, 4 * 1024),
         target("STM32F103C8", "cortex-m3", 0x0800_0000, 64 * 1024, 0x2000_0000, 20 * 1024),
         target("STM32F407VG", "cortex-m4", 0x0800_0000, 1024 * 1024, 0x2000_0000, 128 * 1024),
@@ -93,56 +55,388 @@ pub fn catalog() -> Vec<Value> {
         target("LPC1768", "cortex-m3", 0x0000_0000, 512 * 1024, 0x1000_0000, 64 * 1024),
         target("GD32F303RC", "cortex-m4", 0x0800_0000, 256 * 1024, 0x2000_0000, 48 * 1024),
         target("ATSAM3X8E", "cortex-m3", 0x0008_0000, 512 * 1024, 0x2000_0000, 96 * 1024),
-    ];
-    for (name, flash_size, jlink_device) in HC32F460_VARIANTS {
-        targets.push(hc32f460_target(name, *flash_size, jlink_device));
-    }
-    targets
+    ]
 }
 
-/// Returns the embedded probe-rs target description for a supported chip.
-pub fn embedded_target_yaml_for_chip(chip: &str) -> Option<(&'static str, &'static str)> {
-    let chip = chip.trim();
-    if HC32F460_VARIANTS
-        .iter()
-        .any(|(name, _, _)| name.eq_ignore_ascii_case(chip))
+fn forward_slashes(text: &str) -> String {
+    text.replace('\\', "/")
+}
+
+fn user_target_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
     {
-        Some((HC32F460_TARGET_FILE_STEM, HC32F460_TARGET_YAML))
-    } else {
+        std::env::var_os("APPDATA")
+            .filter(|value| !value.is_empty())
+            .map(|value| PathBuf::from(value).join("openidea-embedded").join("targets"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                PathBuf::from(value)
+                    .join("Library")
+                    .join("Application Support")
+                    .join("openidea-embedded")
+                    .join("targets")
+            })
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+            return Some(PathBuf::from(xdg).join("openidea-embedded").join("targets"));
+        }
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                PathBuf::from(value)
+                    .join(".config")
+                    .join("openidea-embedded")
+                    .join("targets")
+            })
+    }
+    #[cfg(not(any(windows, unix)))]
+    {
         None
     }
 }
 
-/// Writes the embedded target YAML to a stable temp cache when needed and
-/// returns its path. Used for probe-rs commands when the user did not supply
-/// `probe_rs_chip_yaml`. The cache is content-compared, so concurrent jobs and
-/// debug sessions share the same file safely.
-pub fn materialize_embedded_target(chip: &str) -> Result<Option<String>, String> {
-    let Some((stem, yaml)) = embedded_target_yaml_for_chip(chip) else {
-        return Ok(None);
-    };
-    let dir = std::env::temp_dir().join("openidea-embedded-targets");
-    std::fs::create_dir_all(&dir)
-        .map_err(|error| format!("cannot create embedded target cache `{}`: {error}", dir.display()))?;
-    let path = dir.join(format!("{stem}.yaml"));
-    let needs_write = std::fs::read_to_string(&path)
-        .map(|existing| existing != yaml)
-        .unwrap_or(true);
-    if needs_write {
-        std::fs::write(&path, yaml)
-            .map_err(|error| format!("cannot write embedded target `{}`: {error}", path.display()))?;
+/// Collects target-pack directories in priority order: request `pack_dirs`,
+/// env `OPENIDEA_EMBEDDED_TARGET_DIRS`, project-local `.openidea/embedded-targets`,
+/// user config directory, and `targets/` next to the Agent executable.
+pub fn pack_dirs_from_params(params: &Value) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Some(list) = params.get("pack_dirs").and_then(Value::as_array) {
+        for item in list {
+            if let Some(path) = item
+                .as_str()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                dirs.push(PathBuf::from(path));
+            }
+        }
     }
-    Ok(Some(path.to_string_lossy().into_owned()))
+    if let Ok(value) = std::env::var("OPENIDEA_EMBEDDED_TARGET_DIRS") {
+        for path in std::env::split_paths(&value) {
+            if !path.as_os_str().is_empty() {
+                dirs.push(path);
+            }
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        dirs.push(cwd.join(".openidea").join("embedded-targets"));
+    }
+    if let Some(dir) = user_target_dir() {
+        dirs.push(dir);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        dirs.push(dir.join("targets"));
+    }
+    let mut seen = HashSet::new();
+    dirs.retain(|dir| {
+        let key = dir.to_string_lossy().to_ascii_lowercase();
+        seen.insert(key)
+    });
+    dirs
 }
 
-/// Resolves the probe-rs `--chip-description-path` value: an explicit user
-/// YAML wins; otherwise supported built-in chips fall back to embedded data.
-pub fn resolve_probe_rs_chip_yaml(chip: &str, provided: &str) -> Result<String, String> {
+fn variant_names_from_yaml(text: &str) -> Vec<String> {
+    let mut in_variants = false;
+    let mut item_indent: Option<usize> = None;
+    let mut names = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let indent = line.len() - line.trim_start().len();
+        if trimmed == "variants:" {
+            in_variants = true;
+            continue;
+        }
+        if !in_variants || trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if indent == 0 && trimmed == "flash_algorithms:" {
+            break;
+        }
+        if let Some(rest) = trimmed.strip_prefix("- name:") {
+            let expected = *item_indent.get_or_insert(indent);
+            if indent == expected {
+                let name = rest.trim().trim_matches(['"', '\'']);
+                if !name.is_empty() {
+                    names.push(name.to_string());
+                }
+            }
+        }
+    }
+    names
+}
+
+fn manifest_jlink_device(manifest: &Value, variant: &str) -> String {
+    if let Some(map) = manifest.get("jlink_devices").and_then(Value::as_object) {
+        for (key, value) in map {
+            if key.eq_ignore_ascii_case(variant)
+                && let Some(device) = value.as_str().map(str::trim).filter(|v| !v.is_empty())
+            {
+                return device.to_string();
+            }
+        }
+    }
+    variant.to_string()
+}
+
+fn pitch(value: &Value, key: &str) -> Option<String> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn pack_target(
+    manifest: &Value,
+    pack_id: &str,
+    pack_name: &str,
+    pack_vendor: &str,
+    pack_dir: &Path,
+    variant: &str,
+    parsed: &Value,
+    yaml_path: Option<&Path>,
+) -> Value {
+    let jlink = manifest_jlink_device(manifest, variant);
+    json!({
+        "id": variant.to_ascii_lowercase(),
+        "name": variant,
+        "core": parsed["core"].as_str().unwrap_or(""),
+        "flashStart": parsed["flashStart"],
+        "flashSize": parsed["flashSize"],
+        "ramStart": parsed["ramStart"],
+        "ramSize": parsed["ramSize"],
+        "jlinkDevice": jlink,
+        "probeRsChip": variant,
+        "hasBuiltinTarget": false,
+        "source": "pack",
+        "pack": {
+            "id": pack_id,
+            "name": pack_name,
+            "vendor": pack_vendor,
+            "dir": forward_slashes(&pack_dir.to_string_lossy()),
+        },
+        "packYamlPath": yaml_path
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default(),
+    })
+}
+
+fn apply_variant_overrides(target: &mut Value, overrides: &Value) {
+    for field in [
+        "core",
+        "flashStart",
+        "flashSize",
+        "ramStart",
+        "ramSize",
+        "jlinkDevice",
+        "probeRsChip",
+    ] {
+        if let Some(value) = overrides.get(field)
+            && !value.is_null()
+        {
+            target[field] = value.clone();
+        }
+    }
+}
+
+fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
+    let manifest_path = dir.join("target.json");
+    let text = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("cannot read `{}`: {error}", manifest_path.display()))?;
+    let manifest: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("invalid target.json: {error}"))?;
+    let pack_id = pitch(&manifest, "id").ok_or("target.json needs a non-empty `id`")?;
+    let pack_name = pitch(&manifest, "name").unwrap_or_else(|| pack_id.clone());
+    let pack_vendor = pitch(&manifest, "vendor").unwrap_or_default();
+
+    let yaml_rel = pitch(&manifest, "probe_rs_yaml").unwrap_or_default();
+    let mut yaml_path: Option<PathBuf> = None;
+    let mut yaml_text = String::new();
+    if !yaml_rel.is_empty() {
+        let relative = Path::new(&yaml_rel);
+        if relative.is_absolute()
+            || relative
+                .components()
+                .any(|part| matches!(part, Component::ParentDir))
+        {
+            return Err("probe_rs_yaml must stay inside the pack directory".into());
+        }
+        let path = dir.join(relative);
+        yaml_text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("cannot read `{}`: {error}", path.display()))?;
+        yaml_path = Some(path);
+    }
+
+    let mut targets: Vec<Value> = Vec::new();
+    if !yaml_text.is_empty() {
+        for variant in variant_names_from_yaml(&yaml_text) {
+            let parsed = parse_chip_yaml_for(&yaml_text, Some(&variant));
+            targets.push(pack_target(
+                &manifest,
+                &pack_id,
+                &pack_name,
+                &pack_vendor,
+                dir,
+                &variant,
+                &parsed,
+                yaml_path.as_deref(),
+            ));
+        }
+    }
+
+    if let Some(list) = manifest.get("variants").and_then(Value::as_array) {
+        for item in list {
+            let Some(variant) = pitch(item, "name") else {
+                continue;
+            };
+            if let Some(existing) = targets.iter_mut().find(|target| {
+                target["name"]
+                    .as_str()
+                    .map(|name| name.eq_ignore_ascii_case(&variant))
+                    .unwrap_or(false)
+            }) {
+                apply_variant_overrides(existing, item);
+            } else {
+                let parsed = json!({
+                    "core": item.get("core").cloned().unwrap_or(Value::Null),
+                    "flashStart": item.get("flashStart").cloned().unwrap_or(Value::Null),
+                    "flashSize": item.get("flashSize").cloned().unwrap_or(Value::Null),
+                    "ramStart": item.get("ramStart").cloned().unwrap_or(Value::Null),
+                    "ramSize": item.get("ramSize").cloned().unwrap_or(Value::Null),
+                });
+                let mut target = pack_target(
+                    &manifest,
+                    &pack_id,
+                    &pack_name,
+                    &pack_vendor,
+                    dir,
+                    &variant,
+                    &parsed,
+                    yaml_path.as_deref(),
+                );
+                apply_variant_overrides(&mut target, item);
+                targets.push(target);
+            }
+        }
+    }
+
+    if targets.is_empty() {
+        return Err("target pack defines no variants (need probe_rs_yaml or variants[])".into());
+    }
+
+    let summary = json!({
+        "id": pack_id,
+        "name": pack_name,
+        "vendor": pack_vendor,
+        "dir": forward_slashes(&dir.to_string_lossy()),
+        "yaml": yaml_path
+            .as_ref()
+            .map(|path| forward_slashes(&path.to_string_lossy()))
+            .unwrap_or_default(),
+        "variantCount": targets.len(),
+    });
+    Ok((targets, summary))
+}
+
+/// Scans pack directories (each immediate subdirectory with `target.json`) and
+/// returns `(targets, pack summaries, warnings)`.
+pub fn scan_packs(pack_dirs: &[PathBuf]) -> (Vec<Value>, Vec<Value>, Vec<String>) {
+    let mut targets: Vec<Value> = Vec::new();
+    let mut packs: Vec<Value> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut seen_ids: HashSet<String> = HashSet::new();
+
+    for root in pack_dirs {
+        if !root.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(root) else {
+            warnings.push(format!("cannot read target pack directory `{}`", root.display()));
+            continue;
+        };
+        let mut children: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir() && path.join("target.json").is_file())
+            .collect();
+        children.sort();
+        for dir in children {
+            match read_target_pack(&dir) {
+                Ok((pack_targets, summary)) => {
+                    let id = summary["id"].as_str().unwrap_or("").to_ascii_lowercase();
+                    if !id.is_empty() && !seen_ids.insert(id) {
+                        warnings.push(format!(
+                            "target pack `{}` in `{}` is ignored (same id already loaded)",
+                            summary["id"].as_str().unwrap_or("?"),
+                            forward_slashes(&dir.to_string_lossy())
+                        ));
+                        continue;
+                    }
+                    targets.extend(pack_targets);
+                    packs.push(summary);
+                }
+                Err(error) => warnings.push(format!(
+                    "target pack `{}`: {error}",
+                    forward_slashes(&dir.to_string_lossy())
+                )),
+            }
+        }
+    }
+    (targets, packs, warnings)
+}
+
+/// Resolves a probe-rs `--chip-description-path`: explicit user YAML wins;
+/// otherwise look for a variant in loaded target packs and return the pack's
+/// YAML path. Built-in probe-rs targets return an empty string.
+pub fn resolve_probe_rs_chip_yaml(
+    chip: &str,
+    provided: &str,
+    params: Option<&Value>,
+) -> Result<String, String> {
     let provided = provided.trim();
     if !provided.is_empty() {
         return Ok(provided.to_string());
     }
-    Ok(materialize_embedded_target(chip)?.unwrap_or_default())
+    let chip = chip.trim();
+    if chip.is_empty() {
+        return Ok(String::new());
+    }
+    let dirs = if let Some(params) = params {
+        pack_dirs_from_params(params)
+    } else {
+        pack_dirs_from_params(&json!({}))
+    };
+    let (targets, _, _) = scan_packs(&dirs);
+    for target in targets {
+        if target["name"]
+            .as_str()
+            .map(|name| name.eq_ignore_ascii_case(chip))
+            .unwrap_or(false)
+        {
+            if let Some(path) = target["packYamlPath"]
+                .as_str()
+                .filter(|path| !path.trim().is_empty())
+            {
+                if Path::new(path).is_file() {
+                    return Ok(path.to_string());
+                }
+                return Err(format!(
+                    "target pack YAML for `{chip}` is missing: {path}"
+                ));
+            }
+            return Ok(String::new());
+        }
+    }
+    Ok(String::new())
 }
 
 /// Parses the output of `probe-rs chip list` (indented variant names under
@@ -212,8 +506,7 @@ fn core_from_type(value: &str) -> Option<&'static str> {
 }
 
 /// Extracts one variant block from a probe-rs target family YAML so files with
-/// multiple variants (for example HC32F460-Series.yaml) report the requested
-/// part's memory map rather than the first variant.
+/// multiple variants report the requested part's memory map.
 fn extract_variant_block<'a>(text: &'a str, chip: &str) -> Option<String> {
     let mut in_variants = false;
     let mut capturing = false;
@@ -491,6 +784,22 @@ pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
     let mut targets = catalog();
     let mut probe_rs_chips = Vec::new();
     let mut warnings = Vec::new();
+    let pack_dirs = pack_dirs_from_params(params);
+    let (pack_targets, packs, pack_warnings) = scan_packs(&pack_dirs);
+    warnings.extend(pack_warnings);
+    for pack_target in pack_targets {
+        let name = pack_target["name"].as_str().unwrap_or("").to_string();
+        if let Some(existing) = targets.iter_mut().find(|target| {
+            target["name"]
+                .as_str()
+                .map(|candidate| candidate.eq_ignore_ascii_case(&name))
+                .unwrap_or(false)
+        }) {
+            *existing = pack_target;
+        } else {
+            targets.push(pack_target);
+        }
+    }
 
     let program = params
         .get("probe_rs")
@@ -523,6 +832,7 @@ pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
     Ok(json!({
         "targets": targets,
         "probeRsChips": probe_rs_chips,
+        "packs": packs,
         "warnings": warnings,
     }))
 }
@@ -530,6 +840,10 @@ pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn repo_targets_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("targets")
+    }
 
     #[test]
     fn builtin_catalog_has_common_cortex_m_targets_with_memory() {
@@ -546,73 +860,106 @@ mod tests {
     }
 
     #[test]
-    fn hc32f460_family_is_built_in_with_all_nine_variants() {
-        let list = catalog();
-        for (name, flash_size, jlink_device) in HC32F460_VARIANTS {
-            let item = list
-                .iter()
-                .find(|item| item["name"] == *name)
-                .unwrap_or_else(|| panic!("missing HC32F460 profile {name}"));
-            assert_eq!(item["core"], "cortex-m4");
-            assert_eq!(item["flashStart"], "0x00000000");
-            assert_eq!(item["flashSize"], *flash_size);
-            assert_eq!(item["ramStart"], "0x1FFF8000");
-            assert_eq!(item["ramSize"], 0x2F000);
-            assert_eq!(item["jlinkDevice"], *jlink_device);
-            assert_eq!(item["probeRsChip"], *name);
-            assert_eq!(item["hasBuiltinTarget"], true);
-        }
-        assert_eq!(
-            list.iter().filter(|item| item["builtinTarget"] == "hc32f460").count(),
-            9
-        );
+    fn external_packs_load_hc32f460_and_ciu32l0_families() {
+        let (targets, packs, warnings) = scan_packs(&[repo_targets_dir()]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let ids: Vec<&str> = packs.iter().filter_map(|pack| pack["id"].as_str()).collect();
+        assert!(ids.contains(&"hc32f460"), "{ids:?}");
+        assert!(ids.contains(&"ciu32l0"), "{ids:?}");
+        assert_eq!(targets.len(), 9 + 18);
+
+        let hc = targets.iter().find(|item| item["name"] == "HC32F460KETA").unwrap();
+        assert_eq!(hc["source"], "pack");
+        assert_eq!(hc["core"], "cortex-m4");
+        assert_eq!(hc["flashStart"], "0x00000000");
+        assert_eq!(hc["flashSize"], 0x80000);
+        assert_eq!(hc["ramStart"], "0x1FFF8000");
+        assert_eq!(hc["ramSize"], 0x2F000);
+        assert_eq!(hc["jlinkDevice"], "HC32F460xE");
+        assert_eq!(hc["probeRsChip"], "HC32F460KETA");
+        assert!(Path::new(hc["packYamlPath"].as_str().unwrap()).is_file());
+
+        let small = targets.iter().find(|item| item["name"] == "HC32F460KCTA").unwrap();
+        assert_eq!(small["flashSize"], 0x40000);
+        assert_eq!(small["jlinkDevice"], "HC32F460xC");
+
+        let ciu = targets.iter().find(|item| item["name"] == "CIU32L051K8Ux").unwrap();
+        assert_eq!(ciu["source"], "pack");
+        assert_eq!(ciu["core"], "cortex-m0plus");
+        assert_eq!(ciu["flashStart"], "0x08000000");
+        assert_eq!(ciu["flashSize"], 0x10000);
+        assert_eq!(ciu["ramStart"], "0x20000000");
+        assert_eq!(ciu["ramSize"], 0x4000);
+        assert_eq!(ciu["jlinkDevice"], "CIU32L051K8Ux");
+        assert!(ciu["packYamlPath"].as_str().unwrap().ends_with("CIU32L0_Series.yaml"));
+
+        let l071 = targets.iter().find(|item| item["name"] == "CIU32L071CCTx").unwrap();
+        assert_eq!(l071["flashSize"], 0x40000);
+        assert_eq!(l071["ramSize"], 0x7000);
     }
 
     #[test]
-    fn serializes_all_variants_from_the_embedded_target_yaml() {
-        let mut found = Vec::new();
-        for (name, _, _) in HC32F460_VARIANTS {
-            assert!(
-                extract_variant_block(HC32F460_TARGET_YAML, name).is_some(),
-                "embedded YAML missing variant {name}"
-            );
-            found.push(*name);
-        }
-        assert_eq!(found.len(), 9);
-        assert!(HC32F460_TARGET_YAML.contains("hc32f460_512k"));
-        assert!(HC32F460_TARGET_YAML.contains("hc32f460_256k"));
-    }
-
-    #[test]
-    fn embedded_yaml_resolves_for_hc32f460_only_and_caches_file() {
-        let path = materialize_embedded_target("HC32F460KETA").unwrap().unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("name: HC32F460KETA"));
-        assert!(text.contains("hc32f460_512k"));
+    fn resolves_probe_rs_yaml_from_packs_and_prefers_explicit_path() {
+        let params = json!({ "pack_dirs": [repo_targets_dir()] });
+        let hc = resolve_probe_rs_chip_yaml("HC32F460KETA", "", Some(&params)).unwrap();
+        assert!(hc.ends_with("HC32F460-Series.yaml"), "{hc}");
+        assert!(Path::new(&hc).is_file());
+        let ciu = resolve_probe_rs_chip_yaml("CIU32L051R8Tx", "", Some(&params)).unwrap();
+        assert!(ciu.ends_with("CIU32L0_Series.yaml"), "{ciu}");
         assert_eq!(
-            resolve_probe_rs_chip_yaml("HC32F460KETA", "").unwrap(),
-            path
-        );
-        assert_eq!(
-            resolve_probe_rs_chip_yaml("HC32F460KETA", "custom.yaml").unwrap(),
+            resolve_probe_rs_chip_yaml("HC32F460KETA", "custom.yaml", Some(&params)).unwrap(),
             "custom.yaml"
         );
-        assert!(materialize_embedded_target("STM32F407VG").unwrap().is_none());
+        assert!(resolve_probe_rs_chip_yaml("STM32F407VG", "", Some(&params)).unwrap().is_empty());
     }
 
     #[test]
-    fn parses_hc32f460_variant_memory_and_core() {
-        let parsed = parse_chip_yaml_for(HC32F460_TARGET_YAML, Some("HC32F460KETA"));
-        assert_eq!(parsed["name"], "HC32F460KETA");
-        assert_eq!(parsed["core"], "cortex-m4");
-        assert_eq!(parsed["flashStart"], "0x00000000");
-        assert_eq!(parsed["flashSize"], 0x80000);
-        assert_eq!(parsed["ramStart"], "0x1FFF8000");
-        assert_eq!(parsed["ramSize"], 0x2F000);
+    fn manifest_variants_can_override_or_add_targets_without_yaml() {
+        let dir = std::env::temp_dir().join(format!("openidea-pack-test-{}", std::process::id()));
+        let pack_dir = dir.join("demo");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&pack_dir).unwrap();
+        std::fs::write(
+            pack_dir.join("target.json"),
+            r#"{
+              "schema": 1,
+              "id": "demo",
+              "name": "Demo Family",
+              "vendor": "Demo",
+              "variants": [
+                {"name": "DEMO128", "core": "cortex-m0plus", "flashStart": "0x08000000", "flashSize": 131072, "ramStart": "0x20000000", "ramSize": 16384, "jlinkDevice": "DEMOx"}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let (targets, packs, warnings) = scan_packs(&[dir.clone()]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(packs[0]["id"], "demo");
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["name"], "DEMO128");
+        assert_eq!(targets[0]["flashSize"], 131072);
+        assert_eq!(targets[0]["jlinkDevice"], "DEMOx");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
-        let small = parse_chip_yaml_for(HC32F460_TARGET_YAML, Some("HC32F460KCTA"));
-        assert_eq!(small["flashSize"], 0x40000);
-        assert_eq!(small["ramSize"], 0x2F000);
+    #[test]
+    fn invalid_packs_produce_warnings_without_stopping_other_packs() {
+        let dir = std::env::temp_dir().join(format!("openidea-pack-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bad = dir.join("bad");
+        std::fs::create_dir_all(&bad).unwrap();
+        std::fs::write(bad.join("target.json"), "{ not json").unwrap();
+        std::fs::create_dir_all(dir.join("good")).unwrap();
+        std::fs::write(
+            dir.join("good").join("target.json"),
+            r#"{"id":"good","variants":[{"name":"GOOD","flashSize":1024}]}"#,
+        )
+        .unwrap();
+        let (targets, packs, warnings) = scan_packs(&[dir.clone()]);
+        assert_eq!(packs.len(), 1);
+        assert_eq!(targets.len(), 1);
+        assert!(warnings.iter().any(|warning| warning.contains("invalid target.json")), "{warnings:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -649,6 +996,29 @@ variants:
         assert_eq!(parsed["flashSize"], 0x0010_0000);
         assert_eq!(parsed["ramStart"], "0x20000000");
         assert_eq!(parsed["ramSize"], 0x0002_0000);
+    }
+
+    #[test]
+    fn parses_generated_yaml_variant_memory_and_core() {
+        let path = repo_targets_dir().join("hc32f460").join("HC32F460-Series.yaml");
+        let yaml = std::fs::read_to_string(path).unwrap();
+        let parsed = parse_chip_yaml_for(&yaml, Some("HC32F460KETA"));
+        assert_eq!(parsed["name"], "HC32F460KETA");
+        assert_eq!(parsed["core"], "cortex-m4");
+        assert_eq!(parsed["flashStart"], "0x00000000");
+        assert_eq!(parsed["flashSize"], 0x80000);
+        assert_eq!(parsed["ramStart"], "0x1FFF8000");
+        assert_eq!(parsed["ramSize"], 0x2F000);
+
+        let path = repo_targets_dir().join("ciu32l0").join("CIU32L0_Series.yaml");
+        let yaml = std::fs::read_to_string(path).unwrap();
+        let parsed = parse_chip_yaml_for(&yaml, Some("CIU32L051C8Tx"));
+        assert_eq!(parsed["name"], "CIU32L051C8Tx");
+        assert_eq!(parsed["core"], "cortex-m0plus");
+        assert_eq!(parsed["flashStart"], "0x08000000");
+        assert_eq!(parsed["flashSize"], 0x10000);
+        assert_eq!(parsed["ramStart"], "0x20000000");
+        assert_eq!(parsed["ramSize"], 0x4000);
     }
 
     #[test]

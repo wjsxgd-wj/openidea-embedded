@@ -92,6 +92,9 @@ Check "Manifest + package files" {
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
     }
+    foreach ($packFile in @("targets\README.md", "targets\hc32f460\target.json", "targets\hc32f460\HC32F460-Series.yaml", "targets\ciu32l0\target.json", "targets\ciu32l0\CIU32L0_Series.yaml")) {
+        if (-not (Test-Path (Join-Path $repo $packFile))) { throw "missing $packFile" }
+    }
     $iconSize = (Get-Item (Join-Path $pluginDir "icons\embedded.svg")).Length
     if ($iconSize -gt 16384) { throw "icon exceeds 16 KiB" }
     $desc = Get-Content (Join-Path $pluginDir "README.md") -Raw

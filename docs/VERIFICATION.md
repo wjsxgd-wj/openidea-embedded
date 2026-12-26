@@ -54,7 +54,7 @@
 |---|---|---|---|---|
 | C01 | 每工程配置持久化 | 串口默认值、映射、调试后端等按工程保存；重启后恢复；默认值可清理 | 自动：配置 sanitize/往返单测；手动：RTxx/SmartX 切换 | 待复验 |
 | C02 | 不引入原生配置依赖/高权限 | 保持现有权限集合，不新增 `ide.commands`；Agent 进程权限与说明一致；拒绝权限时明确提示 | 自动：manifest/权限单测；手动：拒绝授权后按钮行为 | 待复验 |
-| C03 | 插件/Agent 不含项目硬编码 | 不写死 SmartX/RTxx 的工程路径/专用配置；允许内置通用公开 MCU 目标目录（如 STM32/nRF/HC32F460 全系列）；项目差异仍来自配置/探测 | 自动：目录/解析单测 + 评审 | 已调整（自动单测通过） |
+| C03 | 插件/Agent 不含项目硬编码 | 不写死 SmartX/RTxx 的工程路径/专用配置；通用 MCU 目标数据放在外置目标包 `targets/`（可按家族单独加入，Agent 不含厂商 YAML 常量）；项目差异仍来自配置/探测 | 自动：目标包加载/解析单测 + 评审 | 已调整（自动单测通过） |
 
 ## Agent 并发与隔离
 
@@ -74,7 +74,7 @@
 | N01 | 空白文件夹打开后给出清晰引导 | 未检测到 CMake/ELF 时显示引导：使用已有 ELF、导入已有工程、生成最小固件工程；不直接展示不可用的 Build/Debug 状态 | 手动：空目录/只有源码目录分别打开；自动：空工程 inspect 单测 | 已实现（自动通过；真板/手动待用户验收） |
 | N02 | 使用已有 ELF 无需工程调试文件 | 选择 ELF + 设备/芯片即可调试；不要求 CMake、Python 脚本或工程内调试配置 | 手动：临时目录只放 ELF 启动 J-Link/probe-rs；硬件 | 已实现（自动通过；真板/手动待用户验收） |
 | N03 | 一键生成最小可构建/可调试工程 | 空目录生成标准 CMake + Arm GCC 工具链 + 最小 Cortex-M 启动/链接脚本 + main；自动检测预设/ELF/调试目标；首建、Flash、J-Link/probe-rs Debug 可用；不生成工程内调试脚本 | 自动：模板生成/构建测试；手动+硬件：空目录全流程；至少一个 Cortex-M 目标 | 已实现（自动通过；真板/手动待用户验收） |
-| N04 | 生成前确认、可覆盖、无项目硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自内置通用 MCU 目录、probe-rs target 数据或用户输入的 Flash/RAM；不内置 SmartX/RTxx 工程专用值；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 已实现（自动通过；真板/手动待用户验收） |
+| N04 | 生成前确认、可覆盖、无项目硬编码 | 明确列出将创建的文件；不覆盖已有文件；目标内存布局来自外置目标包、probe-rs target 数据或用户输入的 Flash/RAM；不内置 SmartX/RTxx 工程专用值；不提供板级外设初始化时不冒充完整 BSP | 自动：覆盖保护/模板测试；评审 | 已实现（自动通过；真板/手动待用户验收） |
 | N05 | 生成/导入过程与权限降级 | `project.write` 未授权或用户拒绝时给出可手工照做的步骤；不阻塞已有工程检测/调试；写文件失败有明确原因 | 自动：权限分支单测；手动：拒绝权限后走引导 | 已实现（自动通过；真板/手动待用户验收） |
 
 ## 简化与发布
@@ -300,9 +300,9 @@
 
 - 用户确认：**J-Link 与 probe-rs 两条调试链路均正常**（主流程、断点、主工具栏状态按钮与守卫、断点同步等）。
 - 已据此生成 0.1.0 发布候选：
-  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,571 字节，SHA-256 `39fe1046c1d8ddafb8a60b180c4e7b6d3b2a47ff6599ea4250339fd506721724`）
-  - Windows Agent：4,790,309 字节，SHA-256 `93a596bae41b8408077f80e94eeea4648e237a895d53ca33831cc42cd06375f9`
-  - Linux Agent：3,026,072 字节，SHA-256 `6ca732d1b9adffcacafd49a5349496acf5c3e5c995b102ea56cced8d5bb4bb28`
+  - 插件包：`wjsxgd.embedded-0.1.0.oiplugin`（310,825 字节，SHA-256 `6acea7d54f611e88b84805c984d1e80fac17edc46e732141a10dde654ca1052c`）
+  - Windows Agent：4,839,295 字节，SHA-256 `0f2e9cb72408642543fc964ed15b4617503f6e509bf4f8dc6d478db98c84605e`
+  - Linux Agent：3,050,432 字节，SHA-256 `d8f64acb4349e0bdad3f0e26497ddb95ff179f9d30b47632b6e02d0e28b652e2`
   - `release-out/SHA256SUMS.txt` 已更新；插件包通过 `openidea-plugin check`。
 - 尚未由用户逐项确认的硬件项：串口发送间隔压测、新工程生成后的真实 Flash/Debug 全流程、Flash J-Link 目标连接（此前 VTref/目标 attach 失败）、长时间浸泡；发布说明中不得宣称这些项已验证。
 
@@ -324,7 +324,8 @@
 | U40 | 构建体验与多产物 | Debug · target 增加“Build before Debug”（默认关）：构建成功→刷新 ELF 列表→再启动 Debug，失败/取消不启动并提示；Agent `project.inspect` 搜索 `compile_commands.json` 并在 Config 显示位置；`file.glob` 支持扩展名过滤；Config Flash 区增加 ELF/HEX/BIN 检测产物下拉与输入补全，构建完成后自动刷新 | 自动：配置/工作流/诊断解析（含中文路径）/编译数据库检测/扩展名过滤单测；手动：制造编译错误点击跳转、多产物选择、Build before Debug（待用户） |
 | U41 | 工具链/探针提示补全 | `toolchain.detect` 增加 JLinkGDBServer 路径检测并在 Config 显示/提示缺失；保留 gdb/probe-rs 版本显示；native flash 选择 J-Link/probe-rs 时校验 device/chip 与 .bin 地址 | 自动：verify smoke/单测；手动：缺工具提示（待用户） |
 
-| U42 | 内置 HC32F460 全系列目标 + probe-rs 目标描述 | 通用 MCU 目录增加 HC32F460 全部 9 个型号（JCTA/JETA/JEUA/KCTA/KETA/KEUA/PCTB/PEHB/PETB）：Cortex-M4、Flash `0x00000000`（256KB/512KB 按型号）、系统 SRAM `0x1FFF8000` 188KB、J-Link device `HC32F460xC`/`HC32F460xE`、probe-rs chip 同名；Agent 内置 probe-rs master 的 `HC32F460-Series.yaml` 与 256K/512K/OTP flash 算法，未配置 YAML 时自动写入临时缓存并传给 probe-rs，显式配置 YAML 仍优先；Config/新工程向导选择目标后自动填 J-Link device、probe-rs chip、内核与 Flash/RAM | 自动：9 型号目录/内存/YAML 全 variant/解析/自动路径/flash 参数单测；`verify.ps1` 通过；手动真板：新工程选 HC32F460KETA 后 J-Link/probe-rs Flash+Debug（待用户） |
+| U42 | HC32F460 全系列目标包（外置） | 外置目标包 `targets/hc32f460/`：`target.json` + `HC32F460-Series.yaml`（probe-rs master，9 个型号、256K/512K Flash 算法）；Config/新工程向导选择目标后自动填 J-Link device `HC32F460xC`/`HC32F460xE`、probe-rs chip、内核与 Flash/RAM；Agent 按 chip 从外置包解析 `--chip-description-path`，显式 YAML 仍优先 | 自动：目标包加载/9 型号内存/J-Link 映射/YAML 解析/flash 参数单测；手动真板：新工程选 HC32F460KETA 后 J-Link/probe-rs Flash+Debug（待用户） |
+| U43 | 外置目标包机制 + CIU32L0 系列（CIU32L051） | Agent 移除内置厂商 YAML，改为运行时扫描目标包目录（请求 `pack_dirs`、`OPENIDEA_EMBEDDED_TARGET_DIRS`、项目 `.openidea/embedded-targets`、用户 `%APPDATA%/openidea-embedded/targets` 或 `~/.config/openidea-embedded/targets`、Agent 可执行文件旁 `targets/`）；新增 `targets/ciu32l0/`（HED.CIU32L0xx_DFP 1.2.6，CIU32L051R8Tx/C8Tx/K8Ux/E8Mx + L040/L041/L061/L071，共 18 型号）；Config 显示已加载目标包，刷新目标即可新增家族，无需重编译；`update-local.ps1` 同步 `targets/` 到 Agent 旁 | 自动：外置包扫描/合并/覆盖/非法包告警/CIU32L051 内存与 Flash 参数单测；`verify.ps1` 通过；手动真板：新工程选 CIU32L051 后 J-Link/probe-rs Flash+Debug（待用户）；注：公开 HED 选型表未找到 CIU32L031（相近为 CIU32L030/CIU32F031） |
 
 ### P0 收尾待用户验收清单
 

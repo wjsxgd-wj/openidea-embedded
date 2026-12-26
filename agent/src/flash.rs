@@ -139,7 +139,7 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
         let chip = string(params, "chip");
         let mut chip_yaml = string(params, "chip_yaml");
         if chip_yaml.is_empty() && !chip.is_empty() {
-            chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "")
+            chip_yaml = crate::device::resolve_probe_rs_chip_yaml(&chip, "", Some(params))
                 .map_err(|error| (-32000, error))?;
         }
         let mut args: Vec<String> = vec!["download".into()];
@@ -256,6 +256,14 @@ mod tests {
         built["args"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect()
     }
 
+    fn repo_targets_dir() -> String {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("targets")
+            .to_string_lossy()
+            .into_owned()
+    }
+
     #[test]
     fn probe_rs_elf_builds_download_command() {
         let file = temp_file("app.elf", b"ELF");
@@ -263,6 +271,7 @@ mod tests {
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "HC32F460KETA",
+            "pack_dirs": [repo_targets_dir()],
             "protocol": "swd",
             "speed": 4000,
             "reset": true,
@@ -281,11 +290,29 @@ mod tests {
         assert!(!args.contains(&"--chip-erase".to_string()));
         assert_eq!(args.last().unwrap(), &file.to_string_lossy());
 
-        // HC32F460 is not built into probe-rs; Agent automatically supplies
-        // the embedded family YAML when the user did not configure one.
+        // HC32F460 comes from an external target pack; Agent resolves its YAML
+        // automatically when the user did not configure one.
         let yaml_pos = args.iter().position(|arg| arg == "--chip-description-path").unwrap();
         let yaml_path = &args[yaml_pos + 1];
         assert!(yaml_path.ends_with("HC32F460-Series.yaml"), "{yaml_path}");
+        assert!(std::path::Path::new(yaml_path).is_file(), "{yaml_path}");
+    }
+
+    #[test]
+    fn probe_rs_resolves_ciu32l051_from_external_pack() {
+        let file = temp_file("app_ciu32.elf", b"ELF");
+        let built = build_command(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "CIU32L051K8Ux",
+            "pack_dirs": [repo_targets_dir()],
+            "speed": 1000
+        }))
+        .unwrap();
+        let args = args_of(&built);
+        let yaml_pos = args.iter().position(|arg| arg == "--chip-description-path").unwrap();
+        let yaml_path = &args[yaml_pos + 1];
+        assert!(yaml_path.ends_with("CIU32L0_Series.yaml"), "{yaml_path}");
         assert!(std::path::Path::new(yaml_path).is_file(), "{yaml_path}");
     }
 

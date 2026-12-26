@@ -329,7 +329,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 - **悬浮工具窗口不可用**：OpenIDEA 0.1.62 中插件 web 视图在浮动工具窗口里无法正常收发 `openMessage` 消息，请保持停靠。
 - **主工具栏无分隔符 API**：`mainToolbar` 只支持命令 + 图标，组间用颜色区分，没有独立分隔符控件。
 - **调试真机依赖外部工具**：需要 `arm-none-eabi-gdb` 与 `JLinkGDBServerCL.exe`（或 `probe-rs`）；
-  probe-rs 0.32 官方芯片表未包含 HC32F460，需要使用工程自带的芯片 YAML（`--chip-description-path`，已自动探测）；
+  probe-rs 0.32 官方芯片表未包含 HC32F460/CIU32L051，使用外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML）自动提供 `--chip-description-path`；新增家族只需把目标包目录放入目标包目录并刷新目标（见 `targets/README.md`）；
   板子有软电源开关时需先按住再点 Debug。调试功能目前只验证了 MI 解析、进程编排与错误回传，真机单步/变量需按实际板卡验证。
 - **调试范围**：运行控制、断点、调用栈、局部变量、原始寄存器、GDB 控制台；暂不支持监视表达式、内存查看、
   SVD 外设视图、在编辑器行号上点断点（需在 Debug 页输入 `file:line`）。

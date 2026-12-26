@@ -349,7 +349,7 @@ Examples:
   `openMessage` messages; keep the Embedded window docked.
 - **No main-toolbar separator API**: `mainToolbar` accepts commands + icons only; groups are distinguished by colour.
 - **Real-hardware debugging depends on external tools**: `arm-none-eabi-gdb` plus `JLinkGDBServerCL.exe` (or `probe-rs`);
-  probe-rs 0.32's built-in chip table lacks HC32F460, so the project's chip YAML is needed (`--chip-description-path`, auto-detected);
+  probe-rs 0.32's built-in chip table lacks HC32F460/CIU32L051, so external target packs (`targets/<id>/target.json` + optional probe-rs YAML) supply `--chip-description-path` automatically; add a family by dropping a pack folder into the target-pack directory and refreshing targets (see `targets/README.md`);
   hold soft power switches before clicking Debug. Debugging currently validates MI parsing, process orchestration and error
   reporting; real-hardware stepping/variables depend on the actual board.
 - **Debug scope**: run control, breakpoints, call stack, local variables, raw registers, GDB console; watch expressions, memory

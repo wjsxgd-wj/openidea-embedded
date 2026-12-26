@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "id": "ciu32l0",
+  "name": "CIU32L0 Series",
+  "vendor": "HED",
+  "description": "CIU32L0 family generated from HED.CIU32L0xx_DFP 1.2.6, including CIU32L051 (R8T/C8T/K8U/E8M), CIU32L040/L041/L061/L071. J-Link device names match variant names (HED J-Link device package).",
+  "probe_rs_yaml": "CIU32L0_Series.yaml"
+}

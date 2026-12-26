@@ -17,7 +17,7 @@
 - 插件断点：Debug 页添加，或在编辑器右键 / `Ctrl+Alt+F8` 在光标处切换；按工程保存，行尾显示红色 `● BP`。
 - 调试后端：**J-Link**（JLinkGDBServerCL）与 **probe-rs**（`probe-rs gdb`），均由 Agent 的 GDB/MI 引擎驱动，支持断点（条件/日志/禁用）、单步、调用栈/变量/寄存器、Watch、内存查看、只读反汇编、Run to Cursor、Halt 和复位回 main。
 - 烧录：**J-Link Commander** 与 **probe-rs download** 由 Agent 直接执行（支持 ELF/HEX/BIN、加载地址、擦除/复位/运行）；已有工程可保留自定义 Flash 命令；J-Link 临时脚本自动清理。
-- 目标配置：内置常用 Cortex-M 目标及 HC32F460 全系列（9 个型号，256/512 KB Flash），支持 probe-rs chip list 与可选 chip YAML 内存布局；选择后自动填充 J-Link device、probe-rs chip、内核与 Flash/RAM；HC32F460 的 probe-rs target YAML 与 Flash 算法已内置，新工程无需复制 chip YAML；所有值仍可手动覆盖。
+- 目标配置：常用 Cortex-M 目标 + 运行时加载的**外置目标包**（含 HC32F460 9 型号、CIU32L0 系列含 CIU32L051 等 18 型号）。把带 `target.json` 和可选 probe-rs YAML 的目录放入目标包目录后点“刷新目标”即可，无需重编译；选择后自动填充 J-Link device、probe-rs chip、内核与 Flash/RAM，所有值可手动覆盖。说明见仓库 `targets/README.md`。
 - 串口：ANSI 颜色、时间戳、暂停/过滤/保存、快捷命令、每条结束符、多行 TX、可配置 TX 间隔和 RX 静默等待。
 - 构建/诊断：可点击的 GCC/Clang 问题、compile_commands.json 位置提示、ELF/HEX/BIN 多产物选择、可选 Debug 前自动 Build。
 - 新工程：选择目标配置后可生成最小 Cortex-M CMake 工程（通用启动/链接脚本，不写调试脚本）；不覆盖已有文件；生成后自动 Configure（可关闭）。

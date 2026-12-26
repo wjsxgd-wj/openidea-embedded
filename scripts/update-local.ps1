@@ -70,6 +70,15 @@ $binDir = Split-Path $agentDst
 New-Item -ItemType Directory -Force $binDir | Out-Null
 Copy-Item $agentSrc $agentDst -Force
 
+Write-Host "== Syncing external target packs =="
+$targetsSrc = Join-Path $repo "targets"
+$targetsDst = Join-Path $binDir "targets"
+if (Test-Path $targetsSrc) {
+    if (Test-Path $targetsDst) { Remove-Item $targetsDst -Recurse -Force }
+    Copy-Item $targetsSrc $targetsDst -Recurse -Force
+    Write-Host "Target packs: $targetsDst"
+}
+
 $srcHash = (Get-FileHash $agentSrc -Algorithm SHA256).Hash.ToLower()
 $dstHash = (Get-FileHash $agentDst -Algorithm SHA256).Hash.ToLower()
 if ($srcHash -ne $dstHash) { throw "Agent hash mismatch after copy: $srcHash != $dstHash" }
