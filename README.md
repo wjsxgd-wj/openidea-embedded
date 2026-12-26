@@ -233,7 +233,7 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
    `OPENIDEA_EMBEDDED_TARGET_DIRS`). The target pack zip is required for HC32F460/CIU32L0 profiles and probe-rs chip
    descriptions; alternatively build Agent from source (section 3.3) and copy this repository's `targets/` beside it.
 2. **Install/load the plugin**:
-   - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`;
+   - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`; a signed package is checked against the configured marketplace index, so an unlisted publisher needs a self-hosted index with its public key (or an unsigned test package) until the registry entry is live (see `PUBLISHING.md`);
    - Development mode: add the absolute path of this repository's `plugin` directory to the `paths` list in
      `%APPDATA%\ai.l0ng.openidea\plugins\links.json` (what `openidea-plugin link` does); then Settings -> Plugins -> Reload.
 3. **Grant permissions** (Settings -> Plugins -> OpenIDEA Embedded -> Permissions):

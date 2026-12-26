@@ -128,6 +128,10 @@ shasum -a 256 wjsxgd.embedded-0.2.0.oiplugin openidea-embedded-targets-0.2.0.zip
   若加平台后缀，用户下载后重命名或在权限页手动选择该文件即可；
 - 发布前在一台干净机器上验证：安装 `.oiplugin` → 下载 Agent → 授权并选定 Agent →
   打开 Embedded → 构建/串口/调试。
+- 带 `SIGNATURE.json` 的包在本地安装时，IDE 会用当前 `market-index.json` 校验发布者公钥；
+  如果发布者尚未出现在市场索引中（首次上架 PR 未合并前），`从插件包文件安装…` 会拒绝该签名包。
+  首次上架前可用本地/自建 index（`openidea-plugin index ... --key ...`）或临时未签名包做验证；
+  registry PR 合并、官方索引更新后，用户即可直接安装 Release 里的签名包。
 
 ## 5. 向社区登记仓库提交 PR
 
@@ -146,8 +150,8 @@ revoked-keys = []
 
 ```toml
 repository = "https://github.com/wjsxgd-wj/openidea-embedded"
-# 可选：在“为当前项目推荐”中出现，最多 8 项
-suggest = ["CMakePresets.json", "mcu-tools.toml", "*.ioc", "*.uvprojx"]
+# 可选：在“为当前项目推荐”中出现，最多 8 项（项目相对路径/目录，不支持通配符）
+suggest = ["CMakePresets.json", "mcu-tools.toml", "Kconfig", "chips"]
 
 [[versions]]
 version = "0.2.0"

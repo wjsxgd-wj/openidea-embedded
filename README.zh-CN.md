@@ -227,7 +227,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
    [`targets/README.md`](targets/README.md)）。目标包 zip 是 HC32F460/CIU32L0 目标配置与 probe-rs 芯片描述所必需的；
    也可自行从源码编译 Agent（见 3.3）并复制仓库 `targets/` 到其旁。
 2. **安装/加载插件**：
-   - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`；
+   - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`；带签名的包会用当前市场索引校验发布者公钥，未登记的发布者在 registry 生效前需使用包含其公钥的自建索引（或临时未签名测试包），详见 `PUBLISHING.md`；
    - 开发模式：在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本仓库 `plugin` 目录的绝对路径
      （CLI 的 `openidea-plugin link` 做的就是这件事）；然后 设置 → 插件 → 重新加载。
 3. **授权**（设置 → 插件 → OpenIDEA Embedded → 权限）：
