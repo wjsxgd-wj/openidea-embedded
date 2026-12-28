@@ -622,4 +622,62 @@ mod tests {
         let page = ring.read(0, 1, 1024);
         assert_eq!(page["nextSeq"], 1);
     }
+
+    #[test]
+    fn simulated_high_throughput_serial_ring_stays_bounded_and_ordered() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::thread;
+
+        let ring = Arc::new(Mutex::new(RingBuffer::new(64 * 1024)));
+        let done = Arc::new(AtomicBool::new(false));
+        let producer = {
+            let ring = ring.clone();
+            let done = done.clone();
+            thread::spawn(move || {
+                for index in 0..4000 {
+                    ring.lock()
+                        .unwrap()
+                        .push(format!("chunk-{index:05}-{}\n", "x".repeat(256)));
+                }
+                done.store(true, Ordering::SeqCst);
+            })
+        };
+        let mut cursor = 0u64;
+        let mut chunks_seen = 0usize;
+        let mut last_seq = 0u64;
+        loop {
+            let page = {
+                let guard = ring.lock().unwrap();
+                guard.read(cursor, 128, 64 * 1024)
+            };
+            let chunks = page["chunks"].as_array().unwrap();
+            for chunk in chunks {
+                let seq = chunk["seq"].as_u64().unwrap();
+                assert!(seq > last_seq, "sequence must never repeat or go backwards");
+                let text = chunk["text"].as_str().unwrap();
+                assert!(text.starts_with("chunk-"), "unexpected chunk text: {text}");
+                assert!(text.ends_with('\n'));
+                last_seq = seq;
+                cursor = seq;
+                chunks_seen += 1;
+            }
+            if chunks.is_empty() && done.load(Ordering::SeqCst) {
+                break;
+            }
+            if chunks.is_empty() {
+                thread::yield_now();
+            }
+        }
+        producer.join().unwrap();
+        let final_page = ring.lock().unwrap().read(cursor, 128, 64 * 1024);
+        assert_eq!(final_page["chunks"].as_array().unwrap().len(), 0);
+        assert!(chunks_seen > 0);
+        assert!(chunks_seen <= 4000);
+        assert!(
+            final_page["droppedBytes"].as_u64().unwrap_or(0) > 0,
+            "64 KiB ring should overflow under 4000 x ~270 B chunks"
+        );
+        assert_eq!(final_page["overflow"], true);
+    }
 }

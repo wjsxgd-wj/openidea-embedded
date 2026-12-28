@@ -214,6 +214,8 @@ fn pack_target(
         "flashSize": parsed["flashSize"],
         "ramStart": parsed["ramStart"],
         "ramSize": parsed["ramSize"],
+        "flashRegions": parsed.get("flashRegions").cloned().unwrap_or(Value::Null),
+        "ramRegions": parsed.get("ramRegions").cloned().unwrap_or(Value::Null),
         "jlinkDevice": jlink,
         "probeRsChip": variant,
         "hasBuiltinTarget": false,
@@ -230,22 +232,204 @@ fn pack_target(
     })
 }
 
-fn apply_variant_overrides(target: &mut Value, overrides: &Value) {
-    for field in [
-        "core",
-        "flashStart",
-        "flashSize",
-        "ramStart",
-        "ramSize",
-        "jlinkDevice",
-        "probeRsChip",
-    ] {
+fn apply_variant_overrides(
+    target: &mut Value,
+    overrides: &Value,
+    schema: u64,
+) -> Result<(), String> {
+    let variant = overrides
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .unwrap_or("?")
+        .to_string();
+    for field in ["core", "jlinkDevice", "probeRsChip"] {
         if let Some(value) = overrides.get(field)
             && !value.is_null()
         {
             target[field] = value.clone();
         }
     }
+    for (regions_key, start_key, size_key) in [
+        ("flashRegions", "flashStart", "flashSize"),
+        ("ramRegions", "ramStart", "ramSize"),
+    ] {
+        let regions_override = overrides.get(regions_key).filter(|value| !value.is_null());
+        let start_override = overrides.get(start_key).filter(|value| !value.is_null());
+        let size_override = overrides.get(size_key).filter(|value| !value.is_null());
+        if regions_override.is_some() && schema < 2 {
+            return Err(format!(
+                "variant `{variant}` uses `{regions_key}`, which requires target pack schema 2"
+            ));
+        }
+        if let Some(regions) = regions_override {
+            target[regions_key] = regions.clone();
+            if start_override.is_none() {
+                target[start_key] = Value::Null;
+            }
+            if size_override.is_none() {
+                target[size_key] = Value::Null;
+            }
+        } else if start_override.is_some() || size_override.is_some() {
+            // Scalar overrides without an explicit region list update the
+            // primary region in place; normalize_target_regions canonicalizes it.
+            let has_primary_region = target[regions_key]
+                .as_array()
+                .map(|regions| !regions.is_empty())
+                .unwrap_or(false);
+            if has_primary_region {
+                if let Some(start) = start_override {
+                    target[regions_key][0]["start"] = start.clone();
+                }
+                if let Some(size) = size_override {
+                    target[regions_key][0]["size"] = size.clone();
+                }
+            }
+        }
+        if let Some(start) = start_override {
+            target[start_key] = start.clone();
+        }
+        if let Some(size) = size_override {
+            target[size_key] = size.clone();
+        }
+    }
+    Ok(())
+}
+
+fn parse_num_value(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => parse_num(text),
+        _ => None,
+    }
+}
+
+fn parse_region_list(
+    value: &Value,
+    kind: &str,
+    min_size: u64,
+    variant: &str,
+) -> Result<Vec<Value>, String> {
+    let (label, default_prefix) = if kind == "flash" {
+        ("flashRegions", "Flash")
+    } else {
+        ("ramRegions", "RAM")
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("variant `{variant}` `{label}` must be an array"))?;
+    if items.is_empty() {
+        return Err(format!("variant `{variant}` `{label}` must not be empty"));
+    }
+    let mut regions: Vec<Value> = Vec::with_capacity(items.len());
+    let mut ranges: Vec<(u64, u64)> = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let object = item
+            .as_object()
+            .ok_or_else(|| format!("variant `{variant}` `{label}[{index}]` must be an object"))?;
+        let name = object
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("{default_prefix}{}", index + 1));
+        if name.chars().any(char::is_control) || name.len() > 64 {
+            return Err(format!("variant `{variant}` `{label}[{index}]` has an invalid name"));
+        }
+        let start = object
+            .get("start")
+            .and_then(parse_num_value)
+            .ok_or_else(|| format!("variant `{variant}` `{label}[{index}]` needs a valid `start`"))?;
+        let size = object
+            .get("size")
+            .and_then(parse_num_value)
+            .filter(|size| *size >= min_size)
+            .ok_or_else(|| {
+                format!("variant `{variant}` `{label}[{index}]` needs a valid `size` (>= {min_size})")
+            })?;
+        let end = start
+            .checked_add(size)
+            .ok_or_else(|| format!("variant `{variant}` `{label}[{index}]` overflows the address space"))?;
+        ranges.push((start, end));
+        regions.push(json!({
+            "name": name,
+            "start": format!("0x{start:08X}"),
+            "size": size,
+        }));
+    }
+    ranges.sort_unstable();
+    for pair in ranges.windows(2) {
+        if pair[0].1 > pair[1].0 {
+            return Err(format!("variant `{variant}` `{label}` regions overlap"));
+        }
+    }
+    Ok(regions)
+}
+
+/// Validates/canonicalises one memory type for a target. Region arrays are the
+/// source of truth when present; legacy scalar fields must agree with region 0
+/// (or are derived from it). Without a region array a single region is built
+/// from the scalar fields, preserving schema-1 packs.
+fn normalize_target_regions(target: &mut Value, kind: &str) -> Result<(), String> {
+    let name = target["name"].as_str().unwrap_or("?").to_string();
+    let (regions_key, start_key, size_key, min_size) = if kind == "flash" {
+        ("flashRegions", "flashStart", "flashSize", 1024u64)
+    } else {
+        ("ramRegions", "ramStart", "ramSize", 256u64)
+    };
+    let regions_present = target.get(regions_key).map(|value| !value.is_null()).unwrap_or(false);
+    let start_present = target.get(start_key).map(|value| !value.is_null()).unwrap_or(false);
+    let size_present = target.get(size_key).map(|value| !value.is_null()).unwrap_or(false);
+    if regions_present {
+        // Secondary regions can be small (e.g. OTP/backup blocks), so each
+        // region only needs a positive size; the primary region keeps the
+        // legacy minimum enforced below.
+        let canonical = parse_region_list(&target[regions_key], kind, 1, &name)?;
+        let first = &canonical[0];
+        let first_start = first["start"].as_str().and_then(parse_num).unwrap_or(0);
+        let first_size = first["size"].as_u64().unwrap_or(0);
+        if first_size < min_size {
+            return Err(format!("variant `{name}` has no valid {size_key} (>= {min_size})"));
+        }
+        if start_present {
+            let scalar_start = parse_num_value(&target[start_key])
+                .ok_or_else(|| format!("variant `{name}` has no valid {start_key}"))?;
+            if scalar_start != first_start {
+                return Err(format!("variant `{name}` `{start_key}` does not match `{regions_key}[0]`"));
+            }
+        }
+        if size_present {
+            let scalar_size = parse_num_value(&target[size_key])
+                .ok_or_else(|| format!("variant `{name}` has no valid {size_key} (>= {min_size})"))?;
+            if scalar_size != first_size {
+                return Err(format!("variant `{name}` `{size_key}` does not match `{regions_key}[0]`"));
+            }
+        }
+        target[start_key] = first["start"].clone();
+        target[size_key] = first["size"].clone();
+        target[regions_key] = Value::Array(canonical);
+        return Ok(());
+    }
+    let start = parse_num_value(&target[start_key])
+        .ok_or_else(|| format!("variant `{name}` has no valid {start_key}"))?;
+    let size = parse_num_value(&target[size_key])
+        .filter(|size| *size >= min_size)
+        .ok_or_else(|| format!("variant `{name}` has no valid {size_key} (>= {min_size})"))?;
+    if start.checked_add(size).is_none() {
+        return Err(format!("variant `{name}` memory range overflows"));
+    }
+    let prefix = if kind == "flash" { "Flash" } else { "RAM" };
+    let canonical = json!([{
+        "name": format!("{prefix}1"),
+        "start": format!("0x{start:08X}"),
+        "size": size,
+    }]);
+    target[start_key] = canonical[0]["start"].clone();
+    target[size_key] = canonical[0]["size"].clone();
+    target[regions_key] = canonical;
+    Ok(())
 }
 
 fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
@@ -254,14 +438,19 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
         .map_err(|error| format!("cannot read `{}`: {error}", manifest_path.display()))?;
     let manifest: Value = serde_json::from_str(&text)
         .map_err(|error| format!("invalid target.json: {error}"))?;
-    if let Some(schema) = manifest.get("schema")
-        && schema.as_u64() != Some(1)
-    {
-        return Err(format!(
-            "unsupported target pack schema {} (only schema 1 is supported)",
-            schema
-        ));
-    }
+    let schema = match manifest.get("schema") {
+        None | Some(Value::Null) => 1,
+        Some(value) => match value.as_u64() {
+            Some(1) => 1,
+            Some(2) => 2,
+            Some(other) => {
+                return Err(format!(
+                    "unsupported target pack schema {other} (supported: 1, 2)"
+                ));
+            }
+            None => return Err("target pack `schema` must be 1 or 2".into()),
+        },
+    };
     let pack_id = pitch(&manifest, "id").ok_or("target.json needs a non-empty `id`")?;
     let pack_name = pitch(&manifest, "name").unwrap_or_else(|| pack_id.clone());
     let pack_vendor = pitch(&manifest, "vendor").unwrap_or_default();
@@ -312,7 +501,7 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
                     .map(|name| name.eq_ignore_ascii_case(&variant))
                     .unwrap_or(false)
             }) {
-                apply_variant_overrides(existing, item);
+                apply_variant_overrides(existing, item, schema)?;
             } else {
                 let parsed = json!({
                     "core": item.get("core").cloned().unwrap_or(Value::Null),
@@ -320,6 +509,8 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
                     "flashSize": item.get("flashSize").cloned().unwrap_or(Value::Null),
                     "ramStart": item.get("ramStart").cloned().unwrap_or(Value::Null),
                     "ramSize": item.get("ramSize").cloned().unwrap_or(Value::Null),
+                    "flashRegions": item.get("flashRegions").cloned().unwrap_or(Value::Null),
+                    "ramRegions": item.get("ramRegions").cloned().unwrap_or(Value::Null),
                 });
                 let mut target = pack_target(
                     &manifest,
@@ -331,7 +522,7 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
                     &parsed,
                     yaml_path.as_deref(),
                 );
-                apply_variant_overrides(&mut target, item);
+                apply_variant_overrides(&mut target, item, schema)?;
                 targets.push(target);
             }
         }
@@ -344,41 +535,26 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
     // Reject incomplete/invalid variants instead of letting them appear in the
     // selector (where selecting one could silently keep a previous layout).
     let mut seen_variants: HashSet<String> = HashSet::new();
-    for target in &targets {
-        let name = target["name"].as_str().unwrap_or("").trim();
+    for target in &mut targets {
+        let name = target["name"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
         if name.is_empty() {
             return Err("target pack variant has an empty name".into());
         }
         if !seen_variants.insert(name.to_ascii_lowercase()) {
             return Err(format!("target pack defines duplicate variant `{name}`"));
         }
-        let core = target["core"].as_str().unwrap_or("").trim();
+        let core = target["core"].as_str().unwrap_or("").trim().to_string();
         if core.is_empty() {
             return Err(format!(
                 "variant `{name}` has no core (add a core in probe-rs YAML or target.json variants[])"
             ));
         }
-        let flash_start = target["flashStart"]
-            .as_str()
-            .and_then(|value| parse_num(value))
-            .ok_or_else(|| format!("variant `{name}` has no valid flashStart"))?;
-        let flash_size = target["flashSize"]
-            .as_u64()
-            .filter(|size| *size >= 1024)
-            .ok_or_else(|| format!("variant `{name}` has no valid flashSize (>= 1024)"))?;
-        let ram_start = target["ramStart"]
-            .as_str()
-            .and_then(|value| parse_num(value))
-            .ok_or_else(|| format!("variant `{name}` has no valid ramStart"))?;
-        let ram_size = target["ramSize"]
-            .as_u64()
-            .filter(|size| *size >= 256)
-            .ok_or_else(|| format!("variant `{name}` has no valid ramSize (>= 256)"))?;
-        if flash_start.checked_add(flash_size).is_none()
-            || ram_start.checked_add(ram_size).is_none()
-        {
-            return Err(format!("variant `{name}` memory range overflows"));
-        }
+        normalize_target_regions(target, "flash")?;
+        normalize_target_regions(target, "ram")?;
     }
 
     // Optional preferred chip per ambiguous J-Link device name. Every target
@@ -419,6 +595,7 @@ fn read_target_pack(dir: &Path) -> Result<(Vec<Value>, Value), String> {
         "id": pack_id,
         "name": pack_name,
         "vendor": pack_vendor,
+        "schema": schema,
         "dir": forward_slashes(&dir.to_string_lossy()),
         "yaml": yaml_path
             .as_ref()
@@ -661,6 +838,8 @@ fn parse_num(value: &str) -> Option<u64> {
 
 #[derive(Default, Clone)]
 struct MemoryEntry {
+    /// probe-rs YAML tag (`!Nvm` / `!Ram`), normalised to "nvm"/"ram" when present.
+    tag: String,
     name: String,
     origin: Option<u64>,
     end: Option<u64>,
@@ -784,6 +963,14 @@ pub fn parse_chip_yaml_for(text: &str, chip: Option<&str>) -> Value {
                 }
             }
             if let Some(entry) = current.as_mut() {
+                if let Some(rest) = trimmed.strip_prefix('-') {
+                    let token = rest.trim();
+                    if token.eq_ignore_ascii_case("!Nvm") {
+                        entry.tag = "nvm".into();
+                    } else if token.eq_ignore_ascii_case("!Ram") {
+                        entry.tag = "ram".into();
+                    }
+                }
                 if let Some((key, value)) = item.split_once(':') {
                     let key = key.trim();
                     let value = value.trim();
@@ -849,24 +1036,24 @@ pub fn parse_chip_yaml_for(text: &str, chip: Option<&str>) -> Value {
         .unwrap_or_default();
     let has_origin_len = |entry: &MemoryEntry| entry.origin.is_some() && entry.length.is_some();
     let lower_name = |entry: &MemoryEntry| entry.name.to_ascii_lowercase();
-    let flash = memory
+    let flash_index = memory
         .iter()
-        .find(|entry| {
+        .position(|entry| {
             has_origin_len(entry)
                 && (lower_name(entry).contains("flash") || lower_name(entry).contains("irom1"))
         })
-        .or_else(|| memory.iter().find(|entry| has_origin_len(entry) && entry.boot))
+        .or_else(|| memory.iter().position(|entry| has_origin_len(entry) && entry.boot))
         .or_else(|| {
-            memory.iter().find(|entry| {
+            memory.iter().position(|entry| {
                 has_origin_len(entry)
                     && !lower_name(entry).contains("ram")
                     && !lower_name(entry).contains("irom2")
                     && entry.access.to_ascii_lowercase().contains('x')
             })
         });
-    let ram = memory
+    let ram_index = memory
         .iter()
-        .find(|entry| {
+        .position(|entry| {
             has_origin_len(entry)
                 && (lower_name(entry).contains("iram1")
                     || lower_name(entry).contains("sram1")
@@ -874,12 +1061,96 @@ pub fn parse_chip_yaml_for(text: &str, chip: Option<&str>) -> Value {
                 && !lower_name(entry).contains("flash")
         })
         .or_else(|| {
-            memory.iter().find(|entry| {
+            memory.iter().position(|entry| {
                 has_origin_len(entry)
                     && !lower_name(entry).contains("flash")
                     && entry.access.to_ascii_lowercase().contains('w')
             })
         });
+    let flash = flash_index.and_then(|index| memory.get(index));
+    let ram = ram_index.and_then(|index| memory.get(index));
+
+    fn region_kind(entry: &MemoryEntry) -> Option<&'static str> {
+        match entry.tag.as_str() {
+            "nvm" => return Some("flash"),
+            "ram" => return Some("ram"),
+            _ => {}
+        }
+        let name = entry.name.to_ascii_lowercase();
+        if name.contains("flash") || name.contains("irom") {
+            return Some("flash");
+        }
+        if name.contains("iram") || name.contains("ram") || name.contains("dtcm") {
+            return Some("ram");
+        }
+        if entry.boot {
+            return Some("flash");
+        }
+        let access = entry.access.to_ascii_lowercase();
+        if access.contains('x') {
+            Some("flash")
+        } else if access.contains('w') {
+            Some("ram")
+        } else {
+            None
+        }
+    }
+
+    fn region_value(entry: &MemoryEntry, kind: &str, ordinal: usize) -> Option<Value> {
+        let origin = entry.origin?;
+        let length = entry.length.filter(|length| *length > 0)?;
+        let name = if entry.name.trim().is_empty() {
+            if kind == "flash" { format!("Flash{ordinal}") } else { format!("RAM{ordinal}") }
+        } else {
+            entry.name.trim().to_string()
+        };
+        Some(json!({
+            "name": name,
+            "start": format!("0x{origin:08X}"),
+            "size": length,
+        }))
+    }
+
+    fn push_region(
+        entry: &MemoryEntry,
+        kind: &str,
+        regions: &mut Vec<Value>,
+        seen: &mut Vec<(u64, u64)>,
+    ) {
+        let Some(origin) = entry.origin else { return };
+        let Some(length) = entry.length else { return };
+        if length == 0
+            || seen.iter().any(|(seen_origin, seen_len)| *seen_origin == origin && *seen_len == length)
+        {
+            return;
+        }
+        let Some(value) = region_value(entry, kind, regions.len() + 1) else { return };
+        seen.push((origin, length));
+        regions.push(value);
+    }
+
+    let collect_regions = |kind: &str, primary: Option<usize>| -> Vec<Value> {
+        let mut regions = Vec::new();
+        let mut seen: Vec<(u64, u64)> = Vec::new();
+        if let Some(index) = primary {
+            if let Some(entry) = memory.get(index) {
+                // Keep the primary region first so flashRegions[0]/ramRegions[0]
+                // always matches the legacy scalar fields.
+                push_region(entry, kind, &mut regions, &mut seen);
+            }
+        }
+        for (index, entry) in memory.iter().enumerate() {
+            if Some(index) == primary {
+                continue;
+            }
+            if region_kind(entry) == Some(kind) {
+                push_region(entry, kind, &mut regions, &mut seen);
+            }
+        }
+        regions
+    };
+    let flash_regions = collect_regions("flash", flash_index);
+    let ram_regions = collect_regions("ram", ram_index);
 
     json!({
         "name": name,
@@ -888,6 +1159,8 @@ pub fn parse_chip_yaml_for(text: &str, chip: Option<&str>) -> Value {
         "flashSize": flash.and_then(|entry| entry.length),
         "ramStart": ram.and_then(|entry| entry.origin).map(|v| format!("0x{v:08X}")),
         "ramSize": ram.and_then(|entry| entry.length),
+        "flashRegions": flash_regions,
+        "ramRegions": ram_regions,
     })
 }
 
@@ -1082,6 +1355,21 @@ mod tests {
         assert_eq!(hc["jlinkDevice"], "HC32F460xE");
         assert_eq!(hc["probeRsChip"], "HC32F460KETA");
         assert!(Path::new(hc["packYamlPath"].as_str().unwrap()).is_file());
+        let flash_regions = hc["flashRegions"].as_array().unwrap();
+        assert_eq!(flash_regions.len(), 2);
+        assert_eq!(flash_regions[0]["name"], "IROM1");
+        assert_eq!(flash_regions[0]["start"], "0x00000000");
+        assert_eq!(flash_regions[0]["size"], 0x80000);
+        assert_eq!(flash_regions[1]["name"], "IROM2");
+        assert_eq!(flash_regions[1]["start"], "0x03000C00");
+        assert_eq!(flash_regions[1]["size"], 0x3FC);
+        let ram_regions = hc["ramRegions"].as_array().unwrap();
+        assert_eq!(ram_regions.len(), 2);
+        assert_eq!(ram_regions[0]["name"], "IRAM1");
+        assert_eq!(ram_regions[0]["size"], 0x2F000);
+        assert_eq!(ram_regions[1]["name"], "IRAM2");
+        assert_eq!(ram_regions[1]["start"], "0x200F0000");
+        assert_eq!(ram_regions[1]["size"], 0x1000);
 
         let small = targets.iter().find(|item| item["name"] == "HC32F460KCTA").unwrap();
         assert_eq!(small["flashSize"], 0x40000);
@@ -1096,6 +1384,12 @@ mod tests {
         assert_eq!(ciu["ramSize"], 0x4000);
         assert_eq!(ciu["jlinkDevice"], "CIU32L051K8Ux");
         assert!(ciu["packYamlPath"].as_str().unwrap().ends_with("CIU32L0_Series.yaml"));
+        let ciu_flash = ciu["flashRegions"].as_array().unwrap();
+        assert_eq!(ciu_flash.len(), 1);
+        assert_eq!(ciu_flash[0]["name"], "IROM1");
+        assert_eq!(ciu_flash[0]["start"], "0x08000000");
+        assert_eq!(ciu_flash[0]["size"], 0x10000);
+        assert_eq!(ciu["ramRegions"].as_array().unwrap().len(), 1);
 
         let l071 = targets.iter().find(|item| item["name"] == "CIU32L071CCTx").unwrap();
         assert_eq!(l071["flashSize"], 0x40000);
@@ -1192,6 +1486,98 @@ mod tests {
         assert_eq!(targets[0]["name"], "DEMO128");
         assert_eq!(targets[0]["flashSize"], 131072);
         assert_eq!(targets[0]["jlinkDevice"], "DEMOx");
+        let flash_regions = targets[0]["flashRegions"].as_array().unwrap();
+        assert_eq!(flash_regions.len(), 1);
+        assert_eq!(flash_regions[0]["name"], "Flash1");
+        assert_eq!(flash_regions[0]["start"], "0x08000000");
+        assert_eq!(flash_regions[0]["size"], 131072);
+        assert_eq!(targets[0]["ramRegions"].as_array().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn schema2_pack_supports_multi_region_flash_and_ram() {
+        let dir = std::env::temp_dir().join(format!("openidea-pack-multiregion-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pack = dir.join("multi");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(
+            pack.join("target.json"),
+            r#"{
+              "schema": 2,
+              "id": "multi",
+              "name": "Multi Region MCU",
+              "variants": [{
+                "name": "MULTI2048",
+                "core": "cortex-m4",
+                "flashRegions": [
+                  {"name": "BANK1", "start": "0x08000000", "size": 1048576},
+                  {"name": "BANK2", "start": "0x08100000", "size": 1048576}
+                ],
+                "ramRegions": [
+                  {"name": "SRAM1", "start": "0x20000000", "size": 131072},
+                  {"name": "SRAM2", "start": "0x30000000", "size": 65536}
+                ]
+              }]
+            }"#,
+        )
+        .unwrap();
+        let (targets, packs, warnings) = scan_packs(&[dir.clone()]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(packs[0]["schema"], 2);
+        assert_eq!(targets.len(), 1);
+        let target = &targets[0];
+        assert_eq!(target["flashStart"], "0x08000000");
+        assert_eq!(target["flashSize"], 1048576);
+        assert_eq!(target["ramStart"], "0x20000000");
+        assert_eq!(target["ramSize"], 131072);
+        let flash = target["flashRegions"].as_array().unwrap();
+        assert_eq!(flash.len(), 2);
+        assert_eq!(flash[0]["name"], "BANK1");
+        assert_eq!(flash[1]["name"], "BANK2");
+        assert_eq!(flash[1]["start"], "0x08100000");
+        assert_eq!(flash[1]["size"], 1048576);
+        let ram = target["ramRegions"].as_array().unwrap();
+        assert_eq!(ram.len(), 2);
+        assert_eq!(ram[1]["name"], "SRAM2");
+        assert_eq!(ram[1]["start"], "0x30000000");
+        assert_eq!(ram[1]["size"], 65536);
+
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Explicit scalar fields must agree with region 0; both are kept in
+        // sync and secondary regions are preserved.
+        let dir = std::env::temp_dir().join(format!("openidea-pack-override-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let pack = dir.join("override");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(
+            pack.join("target.json"),
+            r#"{
+              "schema": 2,
+              "id": "override",
+              "variants": [{
+                "name": "OVERRIDE",
+                "core": "cortex-m4",
+                "flashStart": "0x08000000",
+                "flashSize": 524288,
+                "ramStart": "0x20000000",
+                "ramSize": 65536,
+                "flashRegions": [
+                  {"name": "BANK1", "start": "0x08000000", "size": 524288},
+                  {"name": "BANK2", "start": "0x08080000", "size": 524288}
+                ]
+              }]
+            }"#,
+        )
+        .unwrap();
+        let (targets, _packs, warnings) = scan_packs(&[dir.clone()]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0]["flashSize"], 524288);
+        assert_eq!(targets[0]["flashRegions"].as_array().unwrap().len(), 2);
+        assert_eq!(targets[0]["ramRegions"].as_array().unwrap().len(), 1);
+        assert_eq!(targets[0]["ramRegions"][0]["size"], 65536);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1224,13 +1610,18 @@ mod tests {
             std::fs::create_dir_all(&pack).unwrap();
             std::fs::write(pack.join("target.json"), manifest).unwrap();
         };
-        write_pack("schema", r#"{"schema":2,"id":"s","variants":[{"name":"S","core":"cortex-m4","flashStart":"0x0","flashSize":1024,"ramStart":"0x20000000","ramSize":256}]}"#);
+        write_pack("schema", r#"{"schema":3,"id":"s","variants":[{"name":"S","core":"cortex-m4","flashStart":"0x0","flashSize":1024,"ramStart":"0x20000000","ramSize":256}]}"#);
         write_pack("partial", r#"{"id":"p","variants":[{"name":"P","core":"cortex-m4"}]}"#);
         let duplicate_yaml = "name: Dup\nvariants:\n- name: X\n  cores:\n  - name: main\n    type: armv7em\n  memory_map:\n  - name: FLASH\n    origin: 0x0\n    length: 0x400\n  - name: RAM\n    origin: 0x20000000\n    length: 0x100\n- name: x\n  cores:\n  - name: main\n    type: armv7em\n  memory_map:\n  - name: FLASH\n    origin: 0x0\n    length: 0x400\n  - name: RAM\n    origin: 0x20000000\n    length: 0x100\n";
         std::fs::create_dir_all(dir.join("dup")).unwrap();
         std::fs::write(dir.join("dup").join("Demo.yaml"), duplicate_yaml).unwrap();
         write_pack("dup", r#"{"id":"d","probe_rs_yaml":"Demo.yaml"}"#);
         write_pack("default", r#"{"id":"b","jlink_defaults":{"JL":"MISSING"},"variants":[{"name":"B","core":"cortex-m4","flashStart":"0x0","flashSize":1024,"ramStart":"0x20000000","ramSize":256}]}"#);
+        // Region arrays require schema 2; overlapping regions and conflicting
+        // scalar/region-0 values are rejected instead of silently accepted.
+        write_pack("schema1regions", r#"{"schema":1,"id":"r1","variants":[{"name":"R1","core":"cortex-m4","flashRegions":[{"start":"0x08000000","size":1048576}],"ramRegions":[{"start":"0x20000000","size":65536}]}]}"#);
+        write_pack("overlap", r#"{"schema":2,"id":"r2","variants":[{"name":"R2","core":"cortex-m4","flashRegions":[{"start":"0x08000000","size":1048576},{"start":"0x08080000","size":1048576}],"ramRegions":[{"start":"0x20000000","size":65536}]}]}"#);
+        write_pack("mismatch", r#"{"schema":2,"id":"r3","variants":[{"name":"R3","core":"cortex-m4","flashStart":"0x08000000","flashSize":524288,"ramStart":"0x20000000","ramSize":65536,"flashRegions":[{"start":"0x08000000","size":1048576}],"ramRegions":[{"start":"0x20000000","size":65536}]}]}"#);
         let (targets, packs, warnings) = scan_packs(&[dir.clone()]);
         assert!(targets.is_empty(), "{targets:?}");
         assert!(packs.is_empty(), "{packs:?}");
@@ -1238,6 +1629,9 @@ mod tests {
         assert!(warnings.iter().any(|warning| warning.contains("no valid flashStart")), "{warnings:?}");
         assert!(warnings.iter().any(|warning| warning.contains("duplicate variant")), "{warnings:?}");
         assert!(warnings.iter().any(|warning| warning.contains("references unknown variant")), "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("requires target pack schema 2")), "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("regions overlap")), "{warnings:?}");
+        assert!(warnings.iter().any(|warning| warning.contains("does not match")), "{warnings:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1275,6 +1669,10 @@ variants:
         assert_eq!(parsed["flashSize"], 0x0010_0000);
         assert_eq!(parsed["ramStart"], "0x20000000");
         assert_eq!(parsed["ramSize"], 0x0002_0000);
+        assert_eq!(parsed["flashRegions"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["flashRegions"][0]["name"], "FLASH");
+        assert_eq!(parsed["ramRegions"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["ramRegions"][0]["name"], "RAM");
     }
 
     #[test]
@@ -1288,6 +1686,15 @@ variants:
         assert_eq!(parsed["flashSize"], 0x80000);
         assert_eq!(parsed["ramStart"], "0x1FFF8000");
         assert_eq!(parsed["ramSize"], 0x2F000);
+        let flash_regions = parsed["flashRegions"].as_array().unwrap();
+        assert_eq!(flash_regions.len(), 2);
+        assert_eq!(flash_regions[0]["name"], "IROM1");
+        assert_eq!(flash_regions[1]["name"], "IROM2");
+        assert_eq!(flash_regions[1]["size"], 0x3FC);
+        let ram_regions = parsed["ramRegions"].as_array().unwrap();
+        assert_eq!(ram_regions.len(), 2);
+        assert_eq!(ram_regions[0]["name"], "IRAM1");
+        assert_eq!(ram_regions[1]["name"], "IRAM2");
 
         let path = repo_targets_dir().join("ciu32l0").join("CIU32L0_Series.yaml");
         let yaml = std::fs::read_to_string(path).unwrap();
@@ -1298,6 +1705,8 @@ variants:
         assert_eq!(parsed["flashSize"], 0x10000);
         assert_eq!(parsed["ramStart"], "0x20000000");
         assert_eq!(parsed["ramSize"], 0x4000);
+        assert_eq!(parsed["flashRegions"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["ramRegions"].as_array().unwrap().len(), 1);
     }
 
     #[test]

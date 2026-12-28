@@ -127,42 +127,45 @@ fn jlink_script(
     Ok(lines.join("\n") + "\n")
 }
 
-/// Returns params for `JobManager::start`: program/args/kind/label/cleanup.
-pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
-    let tool = string(params, "tool").to_ascii_lowercase();
-    let tool = if tool == "jlink" || tool == "probe-rs" {
-        tool
-    } else {
-        return Err((-32602, "flash.start needs tool 'jlink' or 'probe-rs'".into()));
-    };
-    let file_text = string(params, "file");
-    if file_text.is_empty() {
-        return Err((-32602, "flash.start needs 'file'".into()));
-    }
-    let file = PathBuf::from(&file_text);
-    if !file.is_file() {
-        return Err((-32000, format!("flash artifact not found: {file_text}")));
-    }
-    let format = format_kind(&file).map_err(|message| (-32602, message))?;
-    let address = match params.get("address") {
-        Some(Value::Number(n)) => n.as_u64(),
-        Some(Value::String(s)) => parse_address(s),
-        _ => None,
-    };
-    if format == "bin" && address.is_none() {
-        return Err((-32602, "Flashing a .bin needs an address (e.g. 0x08000000)".into()));
-    }
-    let protocol_raw = string(params, "protocol").to_ascii_lowercase();
-    let protocol = if protocol_raw == "jtag" { "jtag" } else { "swd" };
-    let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).clamp(100, 50_000);
-    // `reset_run` is kept for compatibility with older callers; the plugin now
-    // sends independent reset and run options.
-    let legacy_reset_run = params.get("reset_run").and_then(Value::as_bool).unwrap_or(true);
-    let reset = params.get("reset").and_then(Value::as_bool).unwrap_or(legacy_reset_run);
-    let run = params.get("run").and_then(Value::as_bool).unwrap_or(legacy_reset_run);
-    let erase = params.get("erase").and_then(Value::as_bool).unwrap_or(false);
+/// Parsed, backend-independent flash request shared by all flash backends.
+pub struct FlashRequest<'a> {
+    pub params: &'a Value,
+    pub file: &'a Path,
+    pub file_text: &'a str,
+    pub format: &'a str,
+    pub address: Option<u64>,
+    pub protocol: &'a str,
+    pub speed: u64,
+    pub reset: bool,
+    pub run: bool,
+    pub erase: bool,
+}
 
-    if tool == "probe-rs" {
+/// One flash implementation. `build_command` parses/validates the shared
+/// request once and dispatches to the backend selected by `tool`.
+pub trait FlashBackend: Send + Sync {
+    fn key(&self) -> &'static str;
+    fn build(&self, request: &FlashRequest<'_>) -> Result<Value, (i32, String)>;
+}
+
+pub struct JLinkFlashBackend;
+pub struct ProbeRsFlashBackend;
+
+pub fn flash_backend(tool: &str) -> Result<Box<dyn FlashBackend>, (i32, String)> {
+    match tool {
+        "jlink" => Ok(Box::new(JLinkFlashBackend)),
+        "probe-rs" => Ok(Box::new(ProbeRsFlashBackend)),
+        _ => Err((-32602, "flash.start needs tool 'jlink' or 'probe-rs'".into())),
+    }
+}
+
+impl FlashBackend for ProbeRsFlashBackend {
+    fn key(&self) -> &'static str {
+        "probe-rs"
+    }
+
+    fn build(&self, request: &FlashRequest<'_>) -> Result<Value, (i32, String)> {
+        let params = request.params;
         let program = {
             let value = string(params, "probe_rs");
             if value.is_empty() { "probe-rs".to_string() } else { value }
@@ -191,91 +194,146 @@ pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
         }
         args.extend([
             "--protocol".into(),
-            protocol.into(),
+            request.protocol.into(),
             "--speed".into(),
-            speed.to_string(),
+            request.speed.to_string(),
             "--non-interactive".into(),
             "--verify".into(),
         ]);
-        if format == "bin" {
+        if request.format == "bin" {
             args.push("--binary-format".into());
             args.push("bin".into());
             args.push("--base-address".into());
-            args.push(format!("0x{:X}", address.unwrap_or(0)));
+            args.push(format!("0x{:X}", request.address.unwrap_or(0)));
         }
         // ELF and HEX are auto-detected by probe-rs from the file itself.
-        if erase {
+        if request.erase {
             args.push("--chip-erase".into());
         }
         // probe-rs `download` exposes only a single `--reset` flag (reset the
         // target after programming); it has no independent reset-vs-run pair.
         // Treat either requested option as `--reset` and document that mapping
         // in the Config hint / UI notice rather than pretending they differ.
-        if reset || run {
+        if request.reset || request.run {
             args.push("--reset".into());
         }
-        args.push(file_text.clone());
-        return Ok(json!({
+        args.push(request.file_text.to_string());
+        Ok(json!({
             "kind": "flash",
-            "label": format!("Flash ({tool})"),
+            "label": format!("Flash ({})", self.key()),
             "program": program,
             "args": args,
             "cleanup": [],
-        }));
+        }))
+    }
+}
+
+impl FlashBackend for JLinkFlashBackend {
+    fn key(&self) -> &'static str {
+        "jlink"
     }
 
-    let device = string(params, "device");
-    if device.is_empty() {
-        return Err((-32602, "J-Link flash needs 'device' (e.g. STM32F407VG)".into()));
+    fn build(&self, request: &FlashRequest<'_>) -> Result<Value, (i32, String)> {
+        let params = request.params;
+        let device = string(params, "device");
+        if device.is_empty() {
+            return Err((-32602, "J-Link flash needs 'device' (e.g. STM32F407VG)".into()));
+        }
+        let protocol_upper = if request.protocol == "jtag" { "JTAG" } else { "SWD" };
+        let program = jlink_commander(params, &string(params, "jlink_gdbserver"));
+        if (program.contains('/') || program.contains('\\')) && !Path::new(&program).is_file() {
+            return Err((
+                -32000,
+                format!(
+                    "J-Link Commander not found at `{program}`. Install SEGGER J-Link or set JLINK / JLINK_GDBSERVER, or configure the J-Link GDB Server path in Config > Debug."
+                ),
+            ));
+        }
+        let script = jlink_script(
+            request.file,
+            request.format,
+            request.address,
+            protocol_upper,
+            request.speed,
+            &device,
+            request.reset,
+            request.run,
+            request.erase,
+        )?;
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let script_path = std::env::temp_dir()
+            .join(format!("openidea-embedded-flash-{}-{stamp}.jlink", std::process::id()));
+        std::fs::write(&script_path, script)
+            .map_err(|error| (-32000, format!("cannot write J-Link flash script: {error}")))?;
+        let script_text = script_path.to_string_lossy().into_owned();
+        let args = vec![
+            "-device".to_string(),
+            device,
+            "-if".to_string(),
+            protocol_upper.to_string(),
+            "-speed".to_string(),
+            request.speed.to_string(),
+            "-autoconnect".to_string(),
+            "1".to_string(),
+            "-ExitOnError".to_string(),
+            "1".to_string(),
+            "-CommanderScript".to_string(),
+            script_text.clone(),
+        ];
+        Ok(json!({
+            "kind": "flash",
+            "label": format!("Flash ({})", self.key()),
+            "program": program,
+            "args": args,
+            "cleanup": [script_text],
+        }))
     }
-    let protocol_upper = if protocol == "jtag" { "JTAG" } else { "SWD" };
-    let program = jlink_commander(params, &string(params, "jlink_gdbserver"));
-    if (program.contains('/') || program.contains('\\')) && !Path::new(&program).is_file() {
-        return Err((
-            -32000,
-            format!(
-                "J-Link Commander not found at `{program}`. Install SEGGER J-Link or set JLINK / JLINK_GDBSERVER, or configure the J-Link GDB Server path in Config > Debug."
-            ),
-        ));
+}
+
+/// Parses and validates the shared request, then builds the backend process.
+/// Returns params for `JobManager::start`: program/args/kind/label/cleanup.
+pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
+    let tool = string(params, "tool").to_ascii_lowercase();
+    let backend = flash_backend(&tool)?;
+    let file_text = string(params, "file");
+    if file_text.is_empty() {
+        return Err((-32602, "flash.start needs 'file'".into()));
     }
-    let script = jlink_script(
-        &file,
+    let file = PathBuf::from(&file_text);
+    if !file.is_file() {
+        return Err((-32000, format!("flash artifact not found: {file_text}")));
+    }
+    let format = format_kind(&file).map_err(|message| (-32602, message))?;
+    let address = match params.get("address") {
+        Some(Value::Number(n)) => n.as_u64(),
+        Some(Value::String(s)) => parse_address(s),
+        _ => None,
+    };
+    if format == "bin" && address.is_none() {
+        return Err((-32602, "Flashing a .bin needs an address (e.g. 0x08000000)".into()));
+    }
+    let protocol_raw = string(params, "protocol").to_ascii_lowercase();
+    let protocol = if protocol_raw == "jtag" { "jtag" } else { "swd" };
+    let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).clamp(100, 50_000);
+    // `reset_run` is kept for compatibility with older callers; the plugin now
+    // sends independent reset and run options.
+    let legacy_reset_run = params.get("reset_run").and_then(Value::as_bool).unwrap_or(true);
+    let reset = params.get("reset").and_then(Value::as_bool).unwrap_or(legacy_reset_run);
+    let run = params.get("run").and_then(Value::as_bool).unwrap_or(legacy_reset_run);
+    let erase = params.get("erase").and_then(Value::as_bool).unwrap_or(false);
+    let request = FlashRequest {
+        params,
+        file: &file,
+        file_text: &file_text,
         format,
         address,
-        protocol_upper,
+        protocol,
         speed,
-        &device,
         reset,
         run,
         erase,
-    )?;
-    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let script_path = std::env::temp_dir()
-        .join(format!("openidea-embedded-flash-{}-{stamp}.jlink", std::process::id()));
-    std::fs::write(&script_path, script)
-        .map_err(|error| (-32000, format!("cannot write J-Link flash script: {error}")))?;
-    let script_text = script_path.to_string_lossy().into_owned();
-    let args = vec![
-        "-device".to_string(),
-        device,
-        "-if".to_string(),
-        protocol_upper.to_string(),
-        "-speed".to_string(),
-        speed.to_string(),
-        "-autoconnect".to_string(),
-        "1".to_string(),
-        "-ExitOnError".to_string(),
-        "1".to_string(),
-        "-CommanderScript".to_string(),
-        script_text.clone(),
-    ];
-    Ok(json!({
-        "kind": "flash",
-        "label": format!("Flash ({tool})"),
-        "program": program,
-        "args": args,
-        "cleanup": [script_text],
-    }))
+    };
+    backend.build(&request)
 }
 
 /// Removes temporary files listed in a built flash command (used when
@@ -459,6 +517,15 @@ mod tests {
         let file = temp_file("app.txt", b"TXT");
         let result = build_command(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn flash_backend_factory_selects_and_rejects_backends() {
+        assert_eq!(flash_backend("jlink").unwrap().key(), "jlink");
+        assert_eq!(flash_backend("probe-rs").unwrap().key(), "probe-rs");
+        let error = flash_backend("openocd").err().unwrap();
+        assert_eq!(error.0, -32602);
+        assert!(error.1.contains("jlink") && error.1.contains("probe-rs"), "{}", error.1);
     }
 
     #[test]

@@ -30,7 +30,7 @@ targets/<id>/
   <family>.yaml          # probe-rs chip description (optional but needed for probe-rs)
 ```
 
-Minimal `target.json`:
+Minimal `target.json` (schema 1):
 
 ```json
 {
@@ -45,6 +45,10 @@ Minimal `target.json`:
   }
 }
 ```
+
+Supported manifest schemas: `1` (omitted defaults to 1) and `2`. Schema 2 adds
+optional multi-region memory arrays while remaining wire-compatible with
+schema 1 packs.
 
 - `probe_rs_yaml` is relative to the pack directory. All variants in the YAML
   are discovered with their core, Flash and RAM ranges; `probe_rs_chip` defaults
@@ -61,7 +65,8 @@ Minimal `target.json`:
   `"jlink_defaults": { "MYCHIPxE": "MYCHIPLQFP100" }`.
 - Optional `variants` array can override any field or add a chip that is not in
   the YAML. Supported fields: `name`, `core`, `flashStart`, `flashSize`,
-  `ramStart`, `ramSize`, `jlinkDevice`, `probeRsChip`.
+  `ramStart`, `ramSize`, `flashRegions`, `ramRegions` (region arrays require
+  schema 2), `jlinkDevice`, `probeRsChip`.
 
 Example override:
 
@@ -78,6 +83,57 @@ Example override:
   }
 ]
 ```
+
+## Multi-region memory (schema 2)
+
+Every loaded target exposes `flashRegions` and `ramRegions` arrays in
+`device.list`, even for schema 1 packs (derived from the scalar layout). Each
+entry is `{ "name": "IROM1", "start": "0x08000000", "size": 524288 }`.
+
+Schema 2 manifests may define or override regions explicitly in `variants[]`:
+
+```json
+{
+  "schema": 2,
+  "id": "dual_bank",
+  "variants": [
+    {
+      "name": "DUAL1024",
+      "core": "cortex-m4",
+      "flashRegions": [
+        { "name": "BANK1", "start": "0x08000000", "size": 524288 },
+        { "name": "BANK2", "start": "0x08080000", "size": 524288 }
+      ],
+      "ramRegions": [
+        { "name": "SRAM1", "start": "0x20000000", "size": 131072 },
+        { "name": "SRAM2", "start": "0x30000000", "size": 65536 }
+      ]
+    }
+  ]
+}
+```
+
+Rules and compatibility:
+
+- `flashRegions` / `ramRegions` are non-empty arrays; each item needs `start`
+  (number or `0x...` string) and `size`, plus optional `name` (defaults to
+  `Flash1`, `RAM1`, ...). Missing/zeroed/invalid fields, address overflow,
+  overlapping regions within one memory type, and schema 1 packs using region
+  arrays are rejected with a pack warning (the pack is skipped, other packs
+  keep loading).
+- Region 0 is the primary region. `flashStart`/`flashSize` and
+  `ramStart`/`ramSize` mirror region 0 for legacy consumers; when both scalar
+  fields and a region array are supplied they must agree. Scalar-only overrides
+  update region 0 in place.
+- The primary Flash region must be >= 1024 bytes and primary RAM >= 256 bytes
+  (legacy minimums). Secondary regions only need a positive size, so small OTP
+  or backup blocks are representable.
+- probe-rs YAML memory maps with multiple entries are parsed into all
+  `flashRegions`/`ramRegions` automatically. Example: `HC32F460KETA` exposes
+  `IROM1` + `IROM2` and `IRAM1` + `IRAM2`; schema 1 packs such as the bundled
+  `hc32f460` and `ciu32l0` keep working unchanged.
+- The scaffold wizard still uses the primary Flash/RAM pair; extra regions are
+  available in `device.list` for linker scripts or future UI use.
 
 ## Included packs
 

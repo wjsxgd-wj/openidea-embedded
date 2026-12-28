@@ -271,34 +271,216 @@ fn watch_expression_at(watch_exprs: &Arc<std::sync::Mutex<Vec<String>>>, index: 
         .unwrap_or_default()
 }
 
-/// Builds the backend-specific reset-and-halt command sequence.
-///
-/// JLinkGDBServer rejects `monitor reset halt` ("Expected an decimal digit"),
-/// so J-Link uses two supported monitor commands. probe-rs' GDB stub supports
-/// `monitor reset halt` (and uses that same reset-halt operation for its
-/// `--reset-halt` attach flag).
-fn reset_halt_commands(backend: &str) -> Vec<String> {
-    if backend == "jlink" {
+/// How the Agent detects that a GDB server is ready for the GDB client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ServerReadiness {
+    /// Connect once to loopback; JLinkGDBServerCL accepts later connections.
+    TcpProbe,
+    /// Wait for a startup log line; probe-rs treats the first TCP connection
+    /// as the real GDB client, so probing would consume it.
+    LogLine,
+}
+
+/// Backend-specific GDB server launch data.
+struct DebugServerSpec {
+    program: String,
+    args: Vec<String>,
+    probe_rs_program: Option<String>,
+    chip: Option<String>,
+    chip_yaml: Option<String>,
+    protocol: String,
+}
+
+/// One debug backend: GDB server launch, reset/halt sequence and GDB `load`
+/// strategy. Adding another backend (OpenOCD, ST-Link, ...) is a new impl plus
+/// a factory arm instead of new `if backend ==` branches in `DebugManager`.
+trait DebugBackend: Send + Sync {
+    fn key(&self) -> &'static str;
+    fn default_port(&self) -> u16;
+    fn server_spec(
+        &self,
+        params: &Value,
+        protocol: &str,
+        speed: u64,
+        port: u16,
+        reset_halt: bool,
+    ) -> Result<DebugServerSpec, (i32, String)>;
+    fn readiness(&self) -> ServerReadiness;
+    /// Backend-specific reset+halt monitor sequence. JLinkGDBServer rejects
+    /// `monitor reset halt` ("Expected an decimal digit"), so J-Link uses two
+    /// supported commands; probe-rs' stub supports the combined command.
+    fn reset_halt_commands(&self) -> Vec<String>;
+    /// Whether `load + reset_halt` is performed by a native pre-flash before
+    /// launching the GDB server (probe-rs) instead of GDB `load`.
+    fn uses_native_preflash(&self, _load: bool, _reset_halt: bool) -> bool {
+        false
+    }
+    fn uses_gdb_load(&self, load: bool, reset_halt: bool) -> bool {
+        load && !self.uses_native_preflash(load, reset_halt)
+    }
+    fn sends_startup_reset(&self) -> bool {
+        false
+    }
+    fn resets_after_gdb_load(&self) -> bool {
+        false
+    }
+    fn halt_fallback_command(&self) -> Option<&'static str> {
+        None
+    }
+}
+
+struct JLinkDebugBackend;
+struct ProbeRsDebugBackend;
+
+fn debug_backend(name: &str) -> Result<Box<dyn DebugBackend>, (i32, String)> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "" | "jlink" => Ok(Box::new(JLinkDebugBackend)),
+        "probe-rs" | "probers" => Ok(Box::new(ProbeRsDebugBackend)),
+        other => Err((
+            -32602,
+            format!("debug.start: unsupported backend `{other}` (supported: jlink, probe-rs)"),
+        )),
+    }
+}
+
+impl DebugBackend for JLinkDebugBackend {
+    fn key(&self) -> &'static str {
+        "jlink"
+    }
+
+    fn default_port(&self) -> u16 {
+        2331
+    }
+
+    fn server_spec(
+        &self,
+        params: &Value,
+        protocol: &str,
+        speed: u64,
+        port: u16,
+        _reset_halt: bool,
+    ) -> Result<DebugServerSpec, (i32, String)> {
+        let configured = param_str(params, "jlink_gdbserver");
+        let program = if configured.is_empty() {
+            find_jlink_gdbserver().unwrap_or_else(|| "JLinkGDBServerCL".into())
+        } else {
+            configured
+        };
+        let device = param_str(params, "device");
+        if device.is_empty() {
+            return Err((
+                -32602,
+                "debug.start needs 'device' (J-Link device name, e.g. HC32F460xE)".into(),
+            ));
+        }
+        Ok(DebugServerSpec {
+            program,
+            args: jlink_gdbserver_args(&device, protocol, speed, port),
+            probe_rs_program: None,
+            chip: None,
+            chip_yaml: None,
+            protocol: protocol.to_string(),
+        })
+    }
+
+    fn readiness(&self) -> ServerReadiness {
+        ServerReadiness::TcpProbe
+    }
+
+    fn reset_halt_commands(&self) -> Vec<String> {
         vec![
             "-interpreter-exec console \"monitor reset\"".into(),
             "-interpreter-exec console \"monitor halt\"".into(),
         ]
-    } else {
-        vec!["-interpreter-exec console \"monitor reset halt\"".into()]
+    }
+
+    fn sends_startup_reset(&self) -> bool {
+        true
+    }
+
+    fn resets_after_gdb_load(&self) -> bool {
+        true
+    }
+
+    fn halt_fallback_command(&self) -> Option<&'static str> {
+        Some("-interpreter-exec console \"monitor halt\"")
     }
 }
 
-/// probe-rs `gdb` resets/halts when the server starts (with `--reset-halt`),
-/// before GDB connects. Flashing through GDB `load` afterwards leaves the core
-/// with stale reset state (SP/PC/VTOR) and can immediately fault when running
-/// the new image. Flash natively with `probe-rs download` first, then let the
-/// fresh GDB server start with `--reset-halt`.
-fn uses_probe_rs_preflash(backend: &str, load: bool, reset_halt: bool) -> bool {
-    backend == "probe-rs" && load && reset_halt
-}
+impl DebugBackend for ProbeRsDebugBackend {
+    fn key(&self) -> &'static str {
+        "probe-rs"
+    }
 
-fn uses_gdb_load(backend: &str, load: bool, reset_halt: bool) -> bool {
-    load && !uses_probe_rs_preflash(backend, load, reset_halt)
+    fn default_port(&self) -> u16 {
+        1337
+    }
+
+    fn server_spec(
+        &self,
+        params: &Value,
+        protocol: &str,
+        speed: u64,
+        port: u16,
+        reset_halt: bool,
+    ) -> Result<DebugServerSpec, (i32, String)> {
+        let program = non_empty(param_str(params, "probe_rs"), "probe-rs");
+        let requested_chip = param_str(params, "chip");
+        let fallback_device = param_str(params, "device");
+        let requested = if requested_chip.is_empty() { fallback_device } else { requested_chip };
+        let mut chip = String::new();
+        let mut chip_yaml = param_str(params, "chip_yaml");
+        if !requested.is_empty() {
+            let resolved = crate::device::resolve_probe_rs_chip(&requested, Some(params))
+                .map_err(|error| (-32000, format!("debug: {error}")))?;
+            chip = resolved.chip;
+            if chip_yaml.is_empty() {
+                chip_yaml = resolved.yaml_path;
+            }
+        }
+        let mut args: Vec<String> = vec!["gdb".into()];
+        if !chip.is_empty() {
+            args.push("--chip".into());
+            args.push(chip.clone());
+        }
+        if !chip_yaml.is_empty() {
+            args.push("--chip-description-path".into());
+            args.push(chip_yaml.clone());
+        }
+        let proto = if protocol.eq_ignore_ascii_case("JTAG") { "jtag" } else { "swd" };
+        args.push("--non-interactive".into());
+        args.extend(["--protocol".into(), proto.into(), "--speed".into(), speed.to_string()]);
+        args.push("--gdb-connection-string".into());
+        args.push(format!("127.0.0.1:{port}"));
+        if reset_halt {
+            args.push("--reset-halt".into());
+        }
+        Ok(DebugServerSpec {
+            program: program.clone(),
+            args,
+            probe_rs_program: Some(program),
+            chip: Some(chip),
+            chip_yaml: Some(chip_yaml),
+            protocol: proto.to_string(),
+        })
+    }
+
+    fn readiness(&self) -> ServerReadiness {
+        ServerReadiness::LogLine
+    }
+
+    fn reset_halt_commands(&self) -> Vec<String> {
+        vec!["-interpreter-exec console \"monitor reset halt\"".into()]
+    }
+
+    /// probe-rs `gdb` resets/halts when the server starts (with `--reset-halt`),
+    /// before GDB connects. Flashing through GDB `load` afterwards leaves the
+    /// core with stale reset state (SP/PC/VTOR) and can immediately fault when
+    /// running the new image. Flash natively with `probe-rs download` first,
+    /// then let the fresh GDB server start with `--reset-halt`.
+    fn uses_native_preflash(&self, load: bool, reset_halt: bool) -> bool {
+        load && reset_halt
+    }
 }
 
 #[derive(Default)]
@@ -315,8 +497,8 @@ impl DebugManager {
     pub async fn start(&mut self, params: &Value, out: &Out) -> Result<Value, (i32, String)> {
         self.stop_internal(out, false).await;
 
-        let backend = params.get("backend").and_then(Value::as_str).unwrap_or("jlink").to_lowercase();
-        let backend = if backend == "probe-rs" || backend == "probers" { "probe-rs" } else { "jlink" };
+        let backend = debug_backend(params.get("backend").and_then(Value::as_str).unwrap_or(""))?;
+        let backend_key = backend.key().to_string();
         let elf = param_str(params, "elf");
         if elf.is_empty() {
             return Err((-32602, "debug.start needs 'elf'".into()));
@@ -324,13 +506,13 @@ impl DebugManager {
         if !Path::new(&elf).is_file() {
             return Err((-32000, format!("debug: ELF file not found: {elf}")));
         }
-        diag::log(format!("debug.start backend={backend} elf={elf} port_requested={}", params.get("port").and_then(Value::as_u64).unwrap_or(0)));
+        diag::log(format!("debug.start backend={backend_key} elf={elf} port_requested={}", params.get("port").and_then(Value::as_u64).unwrap_or(0)));
         let protocol = {
             let value = param_str(params, "protocol").to_lowercase();
             if value == "jtag" { "JTAG".to_string() } else { "SWD".to_string() }
         };
         let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).max(100);
-        let default_port = if backend == "probe-rs" { 1337 } else { 2331 };
+        let default_port = backend.default_port();
         let requested_port = params
             .get("port")
             .and_then(Value::as_u64)
@@ -351,65 +533,20 @@ impl DebugManager {
         let run_to_main = params.get("run_to_main").and_then(Value::as_bool).unwrap_or(false);
         let continue_after = params.get("continue").and_then(Value::as_bool).unwrap_or(false);
 
-        let server_program;
-        let mut server_args: Vec<String> = Vec::new();
-        let mut probe_rs_flash_info: Option<(String, String, String, String)> = None;
-        if backend == "probe-rs" {
-            server_program = non_empty(param_str(params, "probe_rs"), "probe-rs");
-            server_args.push("gdb".into());
-            let requested_chip = param_str(params, "chip");
-            let fallback_device = param_str(params, "device");
-            let requested = if requested_chip.is_empty() { fallback_device } else { requested_chip };
-            let mut chip = String::new();
-            let mut chip_yaml = param_str(params, "chip_yaml");
-            if !requested.is_empty() {
-                let resolved = crate::device::resolve_probe_rs_chip(&requested, Some(params))
-                    .map_err(|error| (-32000, format!("debug: {error}")))?;
-                chip = resolved.chip;
-                if chip_yaml.is_empty() {
-                    chip_yaml = resolved.yaml_path;
-                }
-            }
-            if !chip.is_empty() {
-                server_args.push("--chip".into());
-                server_args.push(chip.clone());
-            }
-            if !chip_yaml.is_empty() {
-                server_args.push("--chip-description-path".into());
-                server_args.push(chip_yaml.clone());
-            }
-            let proto = if protocol == "JTAG" { "jtag" } else { "swd" };
-            probe_rs_flash_info = Some((
-                server_program.clone(),
-                chip,
-                chip_yaml,
-                proto.to_string(),
-            ));
-            server_args.push("--non-interactive".into());
-            server_args.extend(["--protocol".into(), proto.into(), "--speed".into(), speed.to_string()]);
-            server_args.push("--gdb-connection-string".into());
-            server_args.push(format!("127.0.0.1:{port}"));
-            if reset_halt {
-                server_args.push("--reset-halt".into());
-            }
-        } else {
-            server_program = {
-                let configured = param_str(params, "jlink_gdbserver");
-                if configured.is_empty() { find_jlink_gdbserver().unwrap_or_else(|| "JLinkGDBServerCL".into()) } else { configured }
-            };
-            let device = param_str(params, "device");
-            if device.is_empty() {
-                return Err((-32602, "debug.start needs 'device' (J-Link device name, e.g. HC32F460xE)".into()));
-            }
-            server_args = jlink_gdbserver_args(&device, &protocol, speed, port);
-        }
+        let server_spec = backend.server_spec(params, &protocol, speed, port, reset_halt)?;
+        let server_program = server_spec.program.clone();
+        let server_args = server_spec.args.clone();
 
         // probe-rs with load+reset_halt: flash natively before launching the
         // GDB server so the server's --reset-halt produces fresh core state.
-        if uses_probe_rs_preflash(backend, load, reset_halt) {
-            let (program, chip, chip_yaml, proto) = probe_rs_flash_info
+        if backend.uses_native_preflash(load, reset_halt) {
+            let program = server_spec
+                .probe_rs_program
                 .clone()
                 .ok_or_else(|| (-32000, "debug: missing probe-rs flash parameters".to_string()))?;
+            let chip = server_spec.chip.clone().unwrap_or_default();
+            let chip_yaml = server_spec.chip_yaml.clone().unwrap_or_default();
+            let proto = server_spec.protocol.clone();
             let mut flash_params = params.clone();
             flash_params["tool"] = json!("probe-rs");
             flash_params["file"] = json!(elf);
@@ -526,20 +663,26 @@ impl DebugManager {
                 let _ = out.send(notify_line("debug.error", json!({ "msg": message })));
                 return Err((-32000, format!("debug: GDB server exited early: {status}. {message}")));
             }
-            if backend == "probe-rs" {
-                // probe-rs `gdb` treats the first accepted TCP connection as the
-                // real GDB client. A probe-connect-and-drop makes it read EOF
-                // ("failed to fill whole buffer") and exit. Detect readiness from
-                // its startup log instead; never touch the listening socket.
-                let log = server_log.lock().map(|g| g.clone()).unwrap_or_default();
-                if probe_rs_server_ready(&log, port) {
-                    ready = true;
-                    break;
+            match backend.readiness() {
+                ServerReadiness::LogLine => {
+                    // probe-rs `gdb` treats the first accepted TCP connection as
+                    // the real GDB client. A probe-connect-and-drop makes it read
+                    // EOF ("failed to fill whole buffer") and exit. Detect
+                    // readiness from its startup log instead; never touch the
+                    // listening socket.
+                    let log = server_log.lock().map(|g| g.clone()).unwrap_or_default();
+                    if probe_rs_server_ready(&log, port) {
+                        ready = true;
+                        break;
+                    }
                 }
-            } else if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
-                // JLinkGDBServerCL accepts another connection after a probe.
-                ready = true;
-                break;
+                ServerReadiness::TcpProbe => {
+                    // JLinkGDBServerCL accepts another connection after a probe.
+                    if TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+                        ready = true;
+                        break;
+                    }
+                }
             }
             if Instant::now() >= deadline {
                 break;
@@ -655,10 +798,10 @@ impl DebugManager {
             "-gdb-set confirm off".into(),
             format!("{TOKEN_SELECT}-target-select extended-remote 127.0.0.1:{port}"),
         ];
-        if backend == "jlink" && reset_halt {
-            commands.extend(reset_halt_commands(&backend));
+        if backend.sends_startup_reset() && reset_halt {
+            commands.extend(backend.reset_halt_commands());
         }
-        let gdb_load = uses_gdb_load(backend, load, reset_halt);
+        let gdb_load = backend.uses_gdb_load(load, reset_halt);
         if gdb_load {
             commands.push("-interpreter-exec console \"load\"".into());
         }
@@ -666,8 +809,8 @@ impl DebugManager {
         // VTOR come from the freshly programmed vector table. probe-rs with
         // load+reset_halt was already preflashed natively and the fresh GDB
         // server's --reset-halt supplies the clean reset state.
-        if gdb_load && reset_halt && backend == "jlink" {
-            commands.extend(reset_halt_commands(&backend));
+        if gdb_load && reset_halt && backend.resets_after_gdb_load() {
+            commands.extend(backend.reset_halt_commands());
         }
         for spec in parse_breakpoints(params) {
             commands.push(breakpoint_insert_command(&spec, false, &log_bps, &next_bp_token));
@@ -708,14 +851,14 @@ impl DebugManager {
             let _ = out.send(notify_line("debug.state", json!({
                 "state": if continue_after { "running" } else { "halted" },
                 "sessionId": session_id,
-                "backend": backend,
+                "backend": backend_key,
                 "port": port,
             })));
         }
 
         self.session = Some(ActiveDebug {
             id: session_id,
-            backend: backend.to_owned(),
+            backend: backend_key.clone(),
             server: Some(server),
             gdb,
             gdb_in,
@@ -728,7 +871,7 @@ impl DebugManager {
             watch_exprs,
             reader,
         });
-        Ok(json!({ "sessionId": session_id, "backend": backend, "port": port, "elf": elf }))
+        Ok(json!({ "sessionId": session_id, "backend": backend_key, "port": port, "elf": elf }))
     }
 
     /// Sends one MI command to the running GDB.
@@ -878,7 +1021,10 @@ impl DebugManager {
             return Err((-32000, "Target is running; pause before Main.".into()));
         }
         session.skip_queries.store(true, Ordering::SeqCst);
-        for command in reset_halt_commands(&session.backend) {
+        let commands = debug_backend(&session.backend)
+            .map_err(|(code, message)| (code, message))?
+            .reset_halt_commands();
+        for command in commands {
             write_mi(&session.gdb_in, &command).await;
         }
         session.running.store(true, Ordering::SeqCst);
@@ -902,7 +1048,9 @@ impl DebugManager {
         write_mi(&session.gdb_in, "-exec-interrupt").await;
         let gdb_in = session.gdb_in.clone();
         let running = session.running.clone();
-        let backend = session.backend.clone();
+        let halt_fallback = debug_backend(&session.backend)
+            .ok()
+            .and_then(|backend| backend.halt_fallback_command());
         let out = out.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(350)).await;
@@ -922,12 +1070,12 @@ impl DebugManager {
             if !running.load(Ordering::SeqCst) {
                 return;
             }
-            if backend == "jlink" {
+            if let Some(command) = halt_fallback {
                 out.send_low(notify_line(
                     "debug.console",
                     json!({ "text": "halt: still running; sending J-Link monitor halt\n" }),
                 ));
-                write_mi(&gdb_in, "-interpreter-exec console \"monitor halt\"").await;
+                write_mi(&gdb_in, command).await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
             }
             if running.load(Ordering::SeqCst) {
@@ -964,7 +1112,10 @@ impl DebugManager {
             if session.running.load(Ordering::SeqCst) {
                 return Err((-32000, "Target is running; pause before Reset.".into()));
             }
-            for command in reset_halt_commands(&session.backend) {
+            let commands = debug_backend(&session.backend)
+                .map_err(|(code, message)| (code, message))?
+                .reset_halt_commands();
+            for command in commands {
                 write_mi(&session.gdb_in, &command).await;
             }
             for line in query_lines() {
@@ -1896,29 +2047,85 @@ mod tests {
     }
 
     #[test]
-    fn probe_rs_preflashes_instead_of_using_gdb_load_with_reset_halt() {
-        assert!(uses_probe_rs_preflash("probe-rs", true, true));
-        assert!(!uses_gdb_load("probe-rs", true, true));
-        assert!(!uses_probe_rs_preflash("probe-rs", false, true));
-        assert!(!uses_probe_rs_preflash("probe-rs", true, false));
-        assert!(uses_gdb_load("probe-rs", true, false));
-        assert!(uses_gdb_load("jlink", true, true));
-        assert!(!uses_probe_rs_preflash("jlink", true, true));
-    }
-
-    #[test]
-    fn reset_halt_commands_are_backend_specific() {
+    fn debug_backend_trait_encapsulates_backend_behaviour() {
+        let jlink = debug_backend("jlink").unwrap();
+        assert_eq!(jlink.key(), "jlink");
+        assert_eq!(jlink.default_port(), 2331);
+        assert_eq!(jlink.readiness(), ServerReadiness::TcpProbe);
+        assert!(!jlink.uses_native_preflash(true, true));
+        assert!(jlink.uses_gdb_load(true, true));
+        assert!(jlink.sends_startup_reset());
+        assert!(jlink.resets_after_gdb_load());
         assert_eq!(
-            reset_halt_commands("jlink"),
+            jlink.reset_halt_commands(),
             vec![
                 "-interpreter-exec console \"monitor reset\"".to_string(),
                 "-interpreter-exec console \"monitor halt\"".to_string(),
             ]
         );
         assert_eq!(
-            reset_halt_commands("probe-rs"),
+            jlink.halt_fallback_command(),
+            Some("-interpreter-exec console \"monitor halt\"")
+        );
+
+        let probe = debug_backend("probe-rs").unwrap();
+        assert_eq!(probe.key(), "probe-rs");
+        assert_eq!(probe.default_port(), 1337);
+        assert_eq!(probe.readiness(), ServerReadiness::LogLine);
+        assert!(probe.uses_native_preflash(true, true));
+        assert!(!probe.uses_gdb_load(true, true));
+        assert!(!probe.uses_native_preflash(false, true));
+        assert!(!probe.uses_native_preflash(true, false));
+        assert!(probe.uses_gdb_load(true, false));
+        assert!(!probe.sends_startup_reset());
+        assert!(!probe.resets_after_gdb_load());
+        assert_eq!(
+            probe.reset_halt_commands(),
             vec!["-interpreter-exec console \"monitor reset halt\"".to_string()]
         );
+        assert_eq!(probe.halt_fallback_command(), None);
+
+        assert_eq!(debug_backend("probers").unwrap().key(), "probe-rs");
+        assert_eq!(debug_backend("").unwrap().key(), "jlink");
+        let unknown = debug_backend("openocd").err().unwrap();
+        assert_eq!(unknown.0, -32602);
+        assert!(unknown.1.contains("unsupported backend"), "{}", unknown.1);
+    }
+
+    #[test]
+    fn debug_backend_server_specs_apply_loopback_and_chip_resolution() {
+        let specs = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("targets");
+        let params = json!({
+            "device": "HC32F460xE",
+            "jlink_gdbserver": "JLinkGDBServerCL",
+            "chip": "HC32F460xE",
+            "pack_dirs": [specs.to_string_lossy()],
+        });
+        let jlink = debug_backend("jlink")
+            .unwrap()
+            .server_spec(&params, "SWD", 4000, 2331, true)
+            .unwrap();
+        assert_eq!(jlink.program, "JLinkGDBServerCL");
+        assert!(jlink.args.windows(2).any(|pair| pair[0] == "-LocalhostOnly" && pair[1] == "1"));
+        assert!(jlink.args.windows(2).any(|pair| pair[0] == "-device" && pair[1] == "HC32F460xE"));
+
+        let missing_device = json!({});
+        let error = debug_backend("jlink")
+            .unwrap()
+            .server_spec(&missing_device, "SWD", 4000, 2331, true)
+            .err()
+            .unwrap();
+        assert_eq!(error.0, -32602);
+
+        let probe = debug_backend("probe-rs")
+            .unwrap()
+            .server_spec(&params, "SWD", 4000, 1337, true)
+            .unwrap();
+        assert!(probe.args.contains(&"gdb".to_string()));
+        assert!(probe.args.contains(&"HC32F460KETA".to_string()), "{:?}", probe.args);
+        assert!(probe.chip_yaml.as_deref().unwrap_or("").ends_with("HC32F460-Series.yaml"));
+        assert!(probe.args.contains(&"--reset-halt".to_string()));
+        assert_eq!(probe.probe_rs_program.as_deref(), Some("probe-rs"));
     }
 
     #[test]

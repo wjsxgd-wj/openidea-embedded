@@ -4,9 +4,12 @@
 Hardware modes (debug-cycle, serial-soak) are opt-in and must only be run after
 the user explicitly approves using the probe/debugger and target project.
 
-Examples:
+Examples (hardware-free):
   python scripts/stress_agent.py basic --agent target/debug/openidea-embedded-agent.exe
-  # Hardware, only with explicit approval:
+  python scripts/stress_agent.py sim-debug --agent ... --helper target/debug/examples/sim_debug_tool[.exe]
+  python scripts/stress_agent.py job-cancel --agent ... --cycles 2
+
+Hardware, only with explicit approval:
   python scripts/stress_agent.py debug-cycle --agent ... --backend jlink \
       --elf path/to/app.elf --device STM32F407VG --cycles 50
 """
@@ -16,6 +19,9 @@ import argparse
 import json
 import os
 import queue
+import re
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -258,11 +264,333 @@ def debug_cycle(args: argparse.Namespace) -> int:
         return 0
 
 
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        try:
+            result = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=10,
+            )
+            return str(pid) in result.stdout
+        except Exception:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def kill_pid(pid: int) -> None:
+    if pid <= 0:
+        return
+    if os.name == "nt":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(pid), "/T", "/F"],
+                capture_output=True,
+                timeout=10,
+            )
+        except Exception:
+            pass
+        return
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+def sim_debug(args: argparse.Namespace) -> int:
+    """Hardware-free debug flow against a fake GDB server and fake GDB/MI."""
+    helper = str(Path(args.helper).resolve())
+    failures: list[str] = []
+    latencies: list[float] = []
+    scenarios_run = 0
+    if not Path(helper).is_file():
+        print(json.dumps({"mode": "sim-debug", "error": f"helper not found: {helper}"}))
+        return 1
+    with tempfile.TemporaryDirectory(prefix="embedded-sim-debug-") as tmp:
+        elf = Path(tmp, "sim.elf")
+        elf.write_bytes(b"\x7fELF-simulated")
+        proc = AgentProcess(args.agent, tmp)
+        try:
+            def start_and_stop(name: str, params: dict, expect_preflash: bool, bind_port: int | None) -> None:
+                nonlocal scenarios_run
+                proc.notifications.queue.clear()
+                response = proc.request("debug.start", params, timeout=15)
+                if "error" in response:
+                    failures.append(f"{name}: start failed: {response['error'].get('message')}")
+                    return
+                result = response.get("result", {})
+                if result.get("backend") != params["backend"]:
+                    failures.append(f"{name}: wrong backend {result.get('backend')}")
+                try:
+                    if expect_preflash:
+                        proc.wait_notification(
+                            lambda m: m.get("method") == "debug.console"
+                            and "Simulated probe-rs download complete" in m.get("params", {}).get("text", ""),
+                            timeout=5,
+                        )
+                    stack = proc.wait_notification(
+                        lambda m: m.get("method") == "debug.stack", timeout=5
+                    )
+                    frames = stack.get("params", {}).get("frames", [])
+                    if not frames or frames[0].get("func") != "main":
+                        failures.append(f"{name}: unexpected stack {frames}")
+                    variables = proc.wait_notification(
+                        lambda m: m.get("method") == "debug.variables", timeout=5
+                    )
+                    if not variables.get("params", {}).get("variables"):
+                        failures.append(f"{name}: empty variables")
+                    registers = proc.wait_notification(
+                        lambda m: m.get("method") == "debug.registers", timeout=5
+                    )
+                    if len(registers.get("params", {}).get("registers", [])) < 2:
+                        failures.append(f"{name}: missing registers")
+                    proc.wait_notification(
+                        lambda m: m.get("method") == "debug.breakpoints", timeout=5
+                    )
+                except Exception as exc:
+                    failures.append(f"{name}: initial query notifications failed: {exc}")
+
+                try:
+                    inserted = proc.request("debug.break_insert", {"location": "main"}, timeout=3)
+                    if "error" in inserted:
+                        failures.append(f"{name}: break_insert failed: {inserted['error']}")
+                    else:
+                        breakpoints = proc.wait_notification(
+                            lambda m: m.get("method") == "debug.breakpoints", timeout=5
+                        )
+                        if not any(
+                            bp.get("func") == "main"
+                            for bp in breakpoints.get("params", {}).get("breakpoints", [])
+                        ):
+                            failures.append(f"{name}: inserted breakpoint missing from list")
+                    continued = proc.request("debug.continue", {}, timeout=3)
+                    if "error" in continued:
+                        failures.append(f"{name}: continue failed: {continued['error']}")
+                    else:
+                        proc.wait_notification(
+                            lambda m: m.get("method") == "debug.state"
+                            and m.get("params", {}).get("state") == "running",
+                            timeout=5,
+                        )
+                        started = time.perf_counter()
+                        ping = proc.request("system.ping", timeout=2)
+                        latencies.append((time.perf_counter() - started) * 1000)
+                        if ping.get("result", {}).get("ok") is not True:
+                            failures.append(f"{name}: ping while running failed")
+                        halted = proc.request("debug.halt", {}, timeout=3)
+                        if "error" in halted:
+                            failures.append(f"{name}: halt failed: {halted['error']}")
+                        else:
+                            stopped = proc.wait_notification(
+                                lambda m: m.get("method") == "debug.stopped", timeout=5
+                            )
+                            if stopped.get("params", {}).get("reason") != "signal-received":
+                                failures.append(f"{name}: unexpected halt reason {stopped.get('params')}")
+                    memory = proc.request(
+                        "debug.read_memory", {"address": "0x20000000", "length": 16}, timeout=3
+                    )
+                    if "error" in memory:
+                        failures.append(f"{name}: read_memory failed: {memory['error']}")
+                    else:
+                        memory_note = proc.wait_notification(
+                            lambda m: m.get("method") == "debug.memory", timeout=5
+                        )
+                        if memory_note.get("params", {}).get("contents") != "010203ff":
+                            failures.append(f"{name}: unexpected memory {memory_note.get('params')}")
+                    disassembly = proc.request(
+                        "debug.disassemble", {"start": "0x08000000", "length": 8}, timeout=3
+                    )
+                    if "error" in disassembly:
+                        failures.append(f"{name}: disassemble failed: {disassembly['error']}")
+                    else:
+                        disassembly_note = proc.wait_notification(
+                            lambda m: m.get("method") == "debug.disassembly", timeout=5
+                        )
+                        if not disassembly_note.get("params", {}).get("instructions"):
+                            failures.append(f"{name}: empty disassembly")
+                except Exception as exc:
+                    failures.append(f"{name}: session flow failed: {exc}")
+                finally:
+                    stopped = proc.request("debug.stop", {}, timeout=5)
+                    if "error" in stopped:
+                        failures.append(f"{name}: stop failed: {stopped['error']}")
+                    if bind_port is not None:
+                        deadline = time.monotonic() + 2.0
+                        rebound = False
+                        while time.monotonic() < deadline:
+                            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                            try:
+                                probe.bind(("127.0.0.1", bind_port))
+                                rebound = True
+                                break
+                            except OSError:
+                                time.sleep(0.05)
+                            finally:
+                                probe.close()
+                        if not rebound:
+                            failures.append(f"{name}: port {bind_port} still in use after debug.stop")
+                    proc.notifications.queue.clear()
+                    scenarios_run += 1
+
+            for cycle in range(args.cycles):
+                probe_port = free_port()
+                probe_params = {
+                    "backend": "probe-rs",
+                    "elf": str(elf),
+                    "probe_rs": helper,
+                    "gdb_path": helper,
+                    "chip": "SIM_MCU",
+                    "load": False,
+                    "reset_halt": True,
+                    "run_to_main": False,
+                    "continue": False,
+                    "port": probe_port,
+                }
+                start_and_stop(f"probe-rs attach cycle {cycle + 1}", probe_params, False, None)
+                preflash_params = dict(probe_params)
+                preflash_params["load"] = True
+                preflash_params["reset_halt"] = True
+                preflash_params["port"] = free_port()
+                start_and_stop(f"probe-rs preflash cycle {cycle + 1}", preflash_params, True, None)
+                jlink_port = free_port()
+                jlink_params = {
+                    "backend": "jlink",
+                    "elf": str(elf),
+                    "device": "SIM_MCU",
+                    "jlink_gdbserver": helper,
+                    "gdb_path": helper,
+                    "load": False,
+                    "reset_halt": True,
+                    "run_to_main": False,
+                    "continue": False,
+                    "port": jlink_port,
+                }
+                start_and_stop(f"jlink cycle {cycle + 1}", jlink_params, False, jlink_port)
+        finally:
+            proc.close()
+    print(
+        json.dumps(
+            {
+                "mode": "sim-debug",
+                "scenarios": scenarios_run,
+                "cycles": args.cycles,
+                "ping_max_ms": round(max(latencies), 1) if latencies else None,
+                "failures": failures,
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 1 if failures else 0
+
+
+def job_cancel(args: argparse.Namespace) -> int:
+    """Hardware-free long-job cancellation: parent + child process tree."""
+    failures: list[str] = []
+    cancelled = 0
+    child_script = (
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        "print(child.pid, flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    with tempfile.TemporaryDirectory(prefix="embedded-cancel-stress-") as tmp:
+        proc = AgentProcess(args.agent, tmp)
+        pids: list[int] = []
+        try:
+            for cycle in range(args.cycles):
+                proc.notifications.queue.clear()
+                started = proc.request(
+                    "job.start",
+                    {
+                        "kind": "cancel-stress",
+                        "program": sys.executable,
+                        "args": ["-c", child_script],
+                    },
+                    timeout=5,
+                )
+                if "error" in started:
+                    failures.append(f"cycle {cycle + 1}: job.start failed: {started['error']}")
+                    continue
+                job_id = started["result"]["jobId"]
+                child_pid: int | None = None
+                try:
+                    output = proc.wait_notification(
+                        lambda m: m.get("method") == "job.output"
+                        and m.get("params", {}).get("jobId") == job_id
+                        and re.search(r"\d+", m.get("params", {}).get("text", "")) is not None,
+                        timeout=8,
+                    )
+                    match = re.search(r"\d+", output["params"]["text"])
+                    if match:
+                        child_pid = int(match.group(0))
+                        pids.append(child_pid)
+                except Exception as exc:
+                    failures.append(f"cycle {cycle + 1}: no child pid output: {exc}")
+                cancel = proc.request("job.cancel", {"jobId": job_id}, timeout=5)
+                if cancel.get("result", {}).get("cancelled") is not True:
+                    failures.append(f"cycle {cycle + 1}: cancel response {cancel}")
+                try:
+                    exit_note = proc.wait_notification(
+                        lambda m: m.get("method") == "job.exit"
+                        and m.get("params", {}).get("jobId") == job_id,
+                        timeout=5,
+                    )
+                    params = exit_note.get("params", {})
+                    if params.get("cancelled") is not True or params.get("success") is not False:
+                        failures.append(f"cycle {cycle + 1}: unexpected job.exit {params}")
+                except Exception as exc:
+                    failures.append(f"cycle {cycle + 1}: no job.exit after cancel: {exc}")
+                if child_pid is not None:
+                    deadline = time.monotonic() + 3.0
+                    while time.monotonic() < deadline and pid_alive(child_pid):
+                        time.sleep(0.05)
+                    if pid_alive(child_pid):
+                        failures.append(f"cycle {cycle + 1}: child pid {child_pid} still alive after cancel")
+                again = proc.request("job.cancel", {"jobId": job_id}, timeout=5)
+                if again.get("result", {}).get("cancelled") is not False:
+                    failures.append(f"cycle {cycle + 1}: second cancel {again}")
+                cancelled += 1
+        finally:
+            proc.close()
+            for pid in pids:
+                if pid_alive(pid):
+                    kill_pid(pid)
+    print(
+        json.dumps(
+            {
+                "mode": "job-cancel",
+                "cycles": args.cycles,
+                "cancelled": cancelled,
+                "failures": failures,
+            },
+            ensure_ascii=False,
+        )
+    )
+    return 1 if failures else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["basic", "debug-cycle"])
+    parser.add_argument("mode", choices=["basic", "debug-cycle", "sim-debug", "job-cancel"])
     parser.add_argument("--agent", required=True)
-    parser.add_argument("--cycles", type=int, default=50)
+    parser.add_argument("--helper", default="")
+    parser.add_argument("--cycles", type=int, default=None)
     parser.add_argument("--backend", choices=["jlink", "probe-rs"], default="jlink")
     parser.add_argument("--elf", default="")
     parser.add_argument("--device", default="")
@@ -278,7 +606,22 @@ def main() -> int:
     args = parser.parse_args()
     if args.mode == "debug-cycle" and not args.elf:
         parser.error("debug-cycle needs --elf (hardware use requires explicit user approval)")
-    return basic(args.agent) if args.mode == "basic" else debug_cycle(args)
+    if args.mode == "sim-debug" and not args.helper:
+        parser.error("sim-debug needs --helper (path to target/debug/examples/sim_debug_tool)")
+    if args.mode == "debug-cycle":
+        if args.cycles is None:
+            args.cycles = 50
+    elif args.mode in ("sim-debug", "job-cancel"):
+        if args.cycles is None:
+            args.cycles = 2
+        args.cycles = max(1, min(args.cycles, 20))
+    if args.mode == "basic":
+        return basic(args.agent)
+    if args.mode == "sim-debug":
+        return sim_debug(args)
+    if args.mode == "job-cancel":
+        return job_cancel(args)
+    return debug_cycle(args)
 
 
 if __name__ == "__main__":

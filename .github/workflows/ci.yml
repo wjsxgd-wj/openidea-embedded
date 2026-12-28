@@ -84,3 +84,28 @@ jobs:
 
       - name: Audit plugin
         run: cargo audit --file plugin/Cargo.lock
+
+  stress:
+    name: Simulated integration stress (hardware-free)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux serial dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libudev-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Agent and simulated tool helper
+        run: |
+          cargo build --release --locked -p openidea-embedded-agent
+          cargo build --locked -p openidea-embedded-agent --example sim_debug_tool
+
+      - name: Run simulated debug stress
+        run: python3 scripts/stress_agent.py sim-debug --agent target/release/openidea-embedded-agent --helper target/debug/examples/sim_debug_tool --cycles 2
+
+      - name: Run job cancellation stress
+        run: python3 scripts/stress_agent.py job-cancel --agent target/release/openidea-embedded-agent --cycles 2

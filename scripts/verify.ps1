@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U60", "U70", "U71", "U72")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -194,6 +194,25 @@ Check "Agent concurrency + serial-list stress (no hardware)" {
     if ($LASTEXITCODE -ne 0) { throw "stress_agent basic failed" }
 }
 
+Check "Agent simulated integration stress (no hardware)" {
+    $agent = Join-Path $repo "target\release\openidea-embedded-agent.exe"
+    if (-not (Test-Path $agent)) { throw "built agent not found" }
+    Push-Location $repo
+    try {
+        cargo build --locked -p openidea-embedded-agent --example sim_debug_tool
+        if ($LASTEXITCODE -ne 0) { throw "sim_debug_tool example build failed" }
+    } finally { Pop-Location }
+    $helper = Join-Path $repo "target\debug\examples\sim_debug_tool.exe"
+    if (-not (Test-Path $helper)) { throw "sim_debug_tool helper not found: $helper" }
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
+    if (-not $py) { throw "python not found" }
+    & $py.Source (Join-Path $PSScriptRoot "stress_agent.py") sim-debug --agent $agent --helper $helper --cycles 2
+    if ($LASTEXITCODE -ne 0) { throw "stress_agent sim-debug failed" }
+    & $py.Source (Join-Path $PSScriptRoot "stress_agent.py") job-cancel --agent $agent --cycles 2
+    if ($LASTEXITCODE -ne 0) { throw "stress_agent job-cancel failed" }
+}
+
 Check "Release script + CI audit gate" {
     $releaseScript = Join-Path $repo "scripts\release.ps1"
     if (-not (Test-Path $releaseScript)) { throw "missing scripts\release.ps1" }
@@ -214,7 +233,9 @@ Check "Release script + CI audit gate" {
         "cargo test --workspace --locked",
         "cargo test --release --locked",
         "cargo audit --file Cargo.lock",
-        "cargo audit --file plugin/Cargo.lock"
+        "cargo audit --file plugin/Cargo.lock",
+        "scripts/stress_agent.py sim-debug",
+        "scripts/stress_agent.py job-cancel"
     )) {
         if ($workflowText -notmatch [regex]::Escape($needle)) { throw "CI workflow missing expected step: $needle" }
     }

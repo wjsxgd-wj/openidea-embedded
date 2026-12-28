@@ -91,4 +91,7 @@
 | U70 | Windows Float/Window 工具窗口 WebView2 上游修复 | 上游 issue #14271 已修复、PR #14372 已合入 OpenIDEA main；待包含修复的 OpenIDEA release 在 Windows 复测 |
 | U71 | 发版自动化 `scripts/release.ps1` | 已新增，临时目录全流程与版本号更新验证通过 |
 | U72 | 依赖安全审计 CI（`cargo audit` 根/插件 lockfile） | 已新增 CI `audit` job 与 `verify.ps1` 门禁检查；首轮 CI 全绿（run 52239881020） |
-| U58 | `DebugBackend`/`FlashBackend` 抽象 | 保留为 0.2 之后技术债，未在本轮改动 |
+| U58 | `DebugBackend`/`FlashBackend` 抽象 | 已完成：J-Link/probe-rs 策略集中在 trait 实现与工厂，无运行期 `if backend ==` 分支 |
+| U73 | 目标包 schema 2 多 Flash/多 RAM 区域模型 | 已完成：校验/兼容/重叠与冲突检测，YAML 多区域自动展开 |
+| U74 | 无硬件模拟调试/长任务取消/串口环形缓冲压测 | 已完成：`sim_debug_tool` + `stress_agent.py` 新 modes + CI stress job + 串口压测单测 |
+| U75 | `job.cancel` 重复/乱序 `job.exit` 与进程树清理顺序 | 已修复：原子 `exit_claimed` + 先杀进程树再 abort，`job-cancel` 压测通过 |

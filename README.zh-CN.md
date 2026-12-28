@@ -57,7 +57,7 @@
 | Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=自动选择可用回环端口，优先 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
 | Debug | `debug_load`、`debug_reset_halt`、`debug_run_to_main`、`debug_build_before_start` | 连接后是否 `load` 下载 ELF、是否复位并暂停、是否在 `main` 停住（类似 IDE 原生调试）、Debug 前是否自动 Build（默认关） |
 | Flash | `flash_backend`、`flash_file`、`flash_address`、`flash_erase`、`flash_reset`、`flash_run` | `command`（旧工程命令回退）、`auto`、`jlink` 或 `probe-rs`；首选产物与 .bin 加载地址。新工程默认走 Agent 原生烧录；probe-rs 只有一个合并的 `--reset` 选项 |
-| Target | 目标配置选择器 / **刷新目标** | 常用 Cortex-M 目标 + 外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML）；选择后填充内核、器件/芯片与内存布局，仍可手动修改 |
+| Target | 目标配置选择器 / **刷新目标** | 常用 Cortex-M 目标 + 外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML；schema 1/2，schema 2 支持多 Flash/RAM 区域）；选择后填充内核、器件/芯片与主内存布局，仍可手动修改 |
 | Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_line_ending`、`serial_command_gap_ms`、`serial_idle_ms` | 串口面板位置 `right` / `bottom` / `tab`、默认端口/波特率/行尾、发送间隔与 RX 静默等待 |
 | Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`） |
 
@@ -99,6 +99,7 @@
 - 状态条显示 `debug: stopped at main.c:42 (func)` 之类的状态；暂停时自动切到 Debug 标签页；停止事件带有源码位置时会在 IDE 编辑器中打开对应文件并定位到该行。
 - 端口 `0`（auto）会先试后端默认端口，不可用时自动选第一个可绑定的回环端口，避免 Windows/Hyper-V/WSL 保留端口段（例如 1337 被占用导致 `os error 10013`）。
 - 开启 `load` 时，J-Link 下载完成后会再次执行 reset/halt，确保运行到 `main` 前 SP/PC/VTOR 来自新固件；probe-rs 在 `load=true` 且 `reset_halt=true` 时由 Agent 先执行原生 `probe-rs download`，随后启动带 `--reset-halt` 的新 GDB server，避免 GDB `load` 后旧 SP/PC/VTOR 导致运行到 `Default_Handler`（其 `to_main`/`reset` 使用受支持的 `monitor reset halt`）。外置目标包需要安装到 Agent 可发现的位置；若先在插件外烧录，可关闭 **加载 ELF 后调试（load）**，对齐 OpenIDEA 原生 `debug: fastest (no flash)` 流程。
+- **后端抽象**：Agent 原生烧录与 J-Link/probe-rs 调试差异集中在 `FlashBackend` / `DebugBackend` trait 实现（启动参数、就绪检测、reset/halt 序列、预烧录与 GDB `load` 策略），新增后端只需增加实现与工厂分支，不再在运行流程里堆叠 `if backend ==` 判断。
 - 条件/日志/禁用断点、Watch、Memory 与反汇编按工程持久化；Debug 列表与编辑器行尾 `● BP` 标记共用同一断点列表。
 
 ### 1.5 串口终端
@@ -366,18 +367,23 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，54 个）：工具链/未知方法、inspect/glob/stat、job 运行/取消/顺序与溢出通知、
-  串口环形缓冲/UTF-8/溢出、外置目标包扫描/校验/J-Link 默认映射、原生烧录命令构造/清理与 J-Link 字段校验、
-  GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
-  后端 reset/halt 命令与运行态守卫。
+- Agent（`cargo test --workspace`，57 个）：工具链/未知方法、inspect/glob/stat、job 运行/取消/顺序与溢出通知、
+  模拟高吞吐串口环形缓冲/UTF-8/溢出、外置目标包扫描/校验（schema 1/2、多 Flash/RAM 区域与 J-Link 默认映射）、
+  原生烧录命令构造/清理与 J-Link 字段校验、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/
+  disassembly/console/error/转义）、`FlashBackend`/`DebugBackend` 策略与运行态守卫。
 - 插件（`cd plugin; cargo test --release`，57 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换、
   ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、脚手架生成、串口清理/超时、调试通知/守卫、
   断点/watch 持久化、页面消息。
 - 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在。
+- 硬件无关模拟压测（`scripts/stress_agent.py`）：
+  `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
+  Server 与模拟 GDB/MI 走完 start/查询/断点/continue/halt/读内存/反汇编/stop；`job-cancel` 启动父子进程树并验证取消会杀掉
+  子进程且只发送一次 cancelled 退出通知。
 - 纯软件门禁：`pwsh -File scripts/verify.ps1`（单测、wasm 构建、清单/包文件、目标包资产、页面检查、Agent JSON-RPC smoke、
-  并发压力、发布资产 SHA 校验、签名包 `openidea-plugin check`、发版脚本语法与 CI 门禁检查；本地装有 `cargo audit` 时追加依赖审计）。
+  并发压力、模拟调试/任务取消压测、发布资产 SHA 校验、签名包 `openidea-plugin check`、发版脚本语法与 CI 门禁检查；
+  本地装有 `cargo audit` 时追加依赖审计）。
 - CI（`.github/workflows/ci.yml`）：Windows/Linux Agent 测试与 release 构建、插件测试与 wasm 构建、workbench 页面检查，
-  以及针对根/插件 lockfile 的 RustSec `cargo audit`。发版版本同步/构建/签名打包由 `scripts/release.ps1` 完成（用法见 `PUBLISHING.md`）。
+  根/插件 lockfile 的 RustSec `cargo audit`，以及硬件无关模拟压测 job。发版版本同步/构建/签名打包由 `scripts/release.ps1` 完成（用法见 `PUBLISHING.md`）。
   真实 J-Link/probe-rs/板卡/串口验收由用户执行并记录在 `docs/VERIFICATION.md`。
 
 ---
@@ -398,8 +404,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   Memory、只读反汇编、Run to Cursor 与复位到 main；暂不支持 SVD 外设寄存器视图、Live Watch，以及编辑器行号栏断点红点
   （插件在行尾显示 `● BP`；OpenIDEA 原生 DAP 断点与插件断点相互独立）。
 - **目标包**：每个包是含 `target.json` + 可选 probe-rs YAML 的目录；可用 `jlink_defaults` 为多对一 J-Link 器件名指定首选 variant。
-  包必须提供合法的 core/Flash/RAM 字段（schema 1）；当前模型只保存单 Flash + 单 RAM 区域，多 bank/非连续 RAM 家族在 schema
-  支持区域列表前需手动覆盖布局（见 `targets/README.md`）。
+  支持 schema 1/2：schema 2 增加校验过的 `flashRegions`/`ramRegions` 区域数组，probe-rs YAML 的多区域内存映射也会自动展开
+  （例如 HC32F460 的 IROM1/IROM2 + IRAM1/IRAM2）。旧标量字段镜像 region 0，既有目标包保持兼容；新工程脚手架仍使用主
+  Flash/RAM 对（见 `targets/README.md`）。
 - **probe-rs 烧录**：`probe-rs download` 只有一个合并的 `--reset` 选项，因此 probe-rs 后端的 Reset/Run 会一起生效，J-Link 则分别处理；
   外置芯片描述会自动从已安装目标包解析。
 - **`menuconfig` 非交互**：工作台的命令任务 stdin 为空，`menuconfig` 这类交互式 TUI 需要终端输入；

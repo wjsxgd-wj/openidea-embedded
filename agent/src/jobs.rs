@@ -1,7 +1,7 @@
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -73,6 +73,14 @@ struct JobEntry {
     handle: JoinHandle<()>,
     pid: Arc<AtomicU32>,
     cleanup: Vec<String>,
+    /// Ensures exactly one `job.exit` notification: either normal completion
+    /// from `run_job` or explicit cancellation from `JobManager::cancel`.
+    exit_claimed: Arc<AtomicBool>,
+}
+
+fn claim_exit(flag: &AtomicBool) -> bool {
+    flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_ok()
 }
 
 fn remove_cleanup_files(files: &[String]) {
@@ -168,20 +176,22 @@ impl JobManager {
         let program = program.to_owned();
         let pid = Arc::new(AtomicU32::new(0));
         let job_pid = pid.clone();
+        let exit_claimed = Arc::new(AtomicBool::new(false));
+        let job_exit_claimed = exit_claimed.clone();
         let task_cleanup = cleanup.clone();
         let handle = tokio::spawn(async move {
             if go_rx.await.is_err() {
                 remove_cleanup_files(&task_cleanup);
                 return;
             }
-            run_job(job_id, program, args, job_out, job_pid).await;
+            run_job(job_id, program, args, job_out, job_pid, job_exit_claimed).await;
             jobs.lock().unwrap().remove(&job_id);
             remove_cleanup_files(&task_cleanup);
         });
 
         let response = json!({ "jsonrpc": "2.0", "id": request_id, "result": { "jobId": job_id } }).to_string();
         let _ = out.send(response);
-        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle, pid, cleanup });
+        self.jobs.lock().unwrap().insert(job_id, JobEntry { kind, label, handle, pid, cleanup, exit_claimed });
         let _ = go_tx.send(());
         Ok(())
     }
@@ -194,16 +204,24 @@ impl JobManager {
         let entry = self.jobs.lock().unwrap().remove(&job_id);
         match entry {
             Some(entry) => {
-                // Kill the whole tree (cmake -> ninja -> compiler/menuconfig),
-                // then abort the watcher task so kill_on_drop cleans the direct child.
+                // Claim the single `job.exit` notification before killing: the
+                // process may already wake `child.wait()` in `run_job`, and
+                // without this claim it could emit a duplicate `cancelled:false`
+                // exit before/after the authoritative cancelled exit.
+                let claimed = claim_exit(&entry.exit_claimed);
+                // Kill the whole tree before aborting the watcher task: on
+                // Windows `taskkill /T` needs the parent alive to find its
+                // children, otherwise aborting/kill_on_drop orphans them.
                 kill_process_tree(entry.pid.load(Ordering::SeqCst));
                 entry.handle.abort();
                 remove_cleanup_files(&entry.cleanup);
-                let _ = out.send(notify_line(
-                    "job.exit",
-                    json!({ "jobId": job_id, "code": Value::Null, "success": false, "cancelled": true }),
-                ));
-                Ok(json!({ "cancelled": true }))
+                if claimed {
+                    let _ = out.send(notify_line(
+                        "job.exit",
+                        json!({ "jobId": job_id, "code": Value::Null, "success": false, "cancelled": true }),
+                    ));
+                }
+                Ok(json!({ "cancelled": claimed }))
             }
             None => Ok(json!({ "cancelled": false })),
         }
@@ -212,6 +230,7 @@ impl JobManager {
     pub fn cancel_all(&self) {
         let entries: Vec<JobEntry> = self.jobs.lock().unwrap().drain().map(|(_, entry)| entry).collect();
         for entry in entries {
+            let _ = claim_exit(&entry.exit_claimed);
             kill_process_tree(entry.pid.load(Ordering::SeqCst));
             entry.handle.abort();
             remove_cleanup_files(&entry.cleanup);
@@ -219,7 +238,14 @@ impl JobManager {
     }
 }
 
-async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid: Arc<AtomicU32>) {
+async fn run_job(
+    job_id: u64,
+    program: String,
+    args: Vec<String>,
+    out: Out,
+    pid: Arc<AtomicU32>,
+    exit_claimed: Arc<AtomicBool>,
+) {
     let mut cmd = Command::new(&program);
     let (path_key, path_value) = crate::toolpath::path_env();
     cmd.args(&args)
@@ -238,16 +264,18 @@ async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid:
                 "job.output",
                 json!({ "jobId": job_id, "stream": "stderr", "text": text }),
             ));
-            let _ = out.send(notify_line(
-                "job.exit",
-                json!({
-                    "jobId": job_id,
-                    "code": Value::Null,
-                    "success": false,
-                    "cancelled": false,
-                    "error": format!("failed to start `{program}`: {error}"),
-                }),
-            ));
+            if claim_exit(&exit_claimed) {
+                let _ = out.send(notify_line(
+                    "job.exit",
+                    json!({
+                        "jobId": job_id,
+                        "code": Value::Null,
+                        "success": false,
+                        "cancelled": false,
+                        "error": format!("failed to start `{program}`: {error}"),
+                    }),
+                ));
+            }
             return;
         }
     };
@@ -281,10 +309,12 @@ async fn run_job(job_id: u64, program: String, args: Vec<String>, out: Out, pid:
                 }
                 let success = matches!(&status, Ok(s) if s.success());
                 let code = status.ok().and_then(|s| s.code());
-                let _ = out.send(notify_line(
-                    "job.exit",
-                    json!({ "jobId": job_id, "code": code, "success": success, "cancelled": false }),
-                ));
+                if claim_exit(&exit_claimed) {
+                    let _ = out.send(notify_line(
+                        "job.exit",
+                        json!({ "jobId": job_id, "code": code, "success": success, "cancelled": false }),
+                    ));
+                }
                 break;
             }
         }

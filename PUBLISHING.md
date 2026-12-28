@@ -215,7 +215,8 @@ pwsh -File scripts/release.ps1 -Version 0.2.3
 
 - **Agent (windows-latest / ubuntu-latest)**：`cargo test --workspace --locked` + `cargo build --release --locked -p openidea-embedded-agent`；
 - **Plugin (wasm32-wasip2)**：`cargo test --release --locked` + wasm 构建 + `scripts/check_workbench.py`；
-- **Dependency audit (RustSec)**：用 `cargo-audit` 分别审计根 `Cargo.lock` 与 `plugin/Cargo.lock`。
+- **Dependency audit (RustSec)**：用 `cargo-audit` 分别审计根 `Cargo.lock` 与 `plugin/Cargo.lock`；
+- **Simulated integration stress (hardware-free)**：`scripts/stress_agent.py sim-debug`（模拟 GDB Server/GDB 的 probe-rs、probe-rs 预烧录与 J-Link 流程）与 `job-cancel`（长任务父子进程树取消），不需要真实板卡/串口。
 
 依赖告警处理原则：优先升级到已修复版本；确实暂无法升级时，必须在 `docs/VERIFICATION.md` 记录 advisory 编号、影响范围与缓解/例外原因，不允许无记录忽略。本地安装了 `cargo-audit` 时，`scripts/verify.ps1` 会自动追加同样的审计检查。
 

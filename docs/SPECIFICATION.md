@@ -46,7 +46,7 @@
 - 可选 `project.write` 权限，仅用于用户确认后的脚手架生成。
 - 自动化验证门禁 `scripts/verify.ps1` 与 Agent 压测脚本。
 - J-Link / probe-rs 硬件循环压测、串口压测、并发压测、空白工程端到端验证。
-- 外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML）与 Agent 原生 J-Link/probe-rs 烧录；新增 MCU 家族无需重编译。
+- 外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML，schema 1/2；schema 2 支持多 Flash/RAM 区域）与 Agent 原生 J-Link/probe-rs 烧录；新增 MCU 家族无需重编译。
 - Watch、内存查看、只读反汇编、条件/日志/禁用断点、Run to Cursor、复位到 main、Build-before-Debug、clickable GCC/Clang 诊断与多产物选择。
 
 ### 3.2 V1.1（随后 / P1）
@@ -119,6 +119,8 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 
 ### 5.3 调试后端（J-Link 与 probe-rs）
 
+> 后端差异（GDB Server 启动参数、就绪检测、reset/halt 序列、预烧录、GDB `load` 策略、halt 回退命令）由 `DebugBackend` trait 的 J-Link/probe-rs 实现与工厂集中提供；原生烧录对应 `FlashBackend` trait。新增后端只增加实现与工厂分支。
+
 #### 5.3.1 公共 GDB/MI 引擎
 
 - 启动 `arm-none-eabi-gdb -i=mi -q <elf>`，在运行目标前启用异步模式
@@ -181,7 +183,7 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
   - 不生成任何工程内调试脚本；调试目标/后端保存在插件配置。
   - 生成前展示文件清单并确认；不覆盖已有文件；拒绝 `project.write` 时给出手工步骤。
   - 不声称生成板级外设初始化；真实板卡外设/SDK 通过导入已有工程完成。
-- 目标数据来源：probe-rs 内置 target、外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML，含 core/Flash/RAM/J-Link device/多对一 `jlink_defaults`）、手填 Flash/RAM；CMSIS-Pack 导入为 P1。
+- 目标数据来源：probe-rs 内置 target、外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML，含 core/Flash/RAM 区域/J-Link device/多对一 `jlink_defaults`；schema 1/2，schema 2 可声明多 Flash/RAM 区域）、手填 Flash/RAM；CMSIS-Pack 导入为 P1。
 - 新工程默认由 Agent 原生执行 J-Link/probe-rs 烧录，不在工程内生成调试脚本或不完整的 CMake flash target；`.openidea/settings.toml` 仅用于启用生成的 Debug CMake preset。
 
 ### 5.6 UI、配置与权限

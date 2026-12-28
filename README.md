@@ -58,7 +58,7 @@ to enable the generated `Debug` CMake preset for OpenIDEA's native build panel.
 | Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = auto-pick a free loopback port, preferring 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
 | Debug | `debug_load`, `debug_reset_halt`, `debug_run_to_main`, `debug_build_before_start` | Whether to `load` the ELF after connecting, whether to reset and halt, whether to stop at `main` like a native run configuration, and optional Build-before-Debug (default off) |
 | Flash | `flash_backend`, `flash_file`, `flash_address`, `flash_erase`, `flash_reset`, `flash_run` | `command` (legacy project command), `auto`, `jlink`, or `probe-rs`; preferred artifact and .bin load address. New projects use Agent-native flash; probe-rs has one combined `--reset` option |
-| Target | Target profile selector / **Refresh targets** | Common Cortex-M profiles plus external target packs (`targets/<id>/target.json` + optional probe-rs YAML). Selecting a profile fills core, device/chip and memory layout; values remain editable |
+| Target | Target profile selector / **Refresh targets** | Common Cortex-M profiles plus external target packs (`targets/<id>/target.json` + optional probe-rs YAML; schema 1/2, schema 2 supports multiple Flash/RAM regions). Selecting a profile fills core, device/chip and primary memory layout; values remain editable |
 | Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_line_ending`, `serial_command_gap_ms`, `serial_idle_ms` | Serial pane position `right` / `bottom` / `tab`, default port/baud/line ending, TX pacing and RX-quiet wait |
 | Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`) |
 
@@ -102,6 +102,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 - The status strip shows states like `debug: stopped at main.c:42 (func)`; the Debug tab is activated on stop, and when a stop has a source position the matching file is opened in the IDE editor at that line.
 - Port `0` (auto) tries the backend default and falls back to the first bindable loopback port; this avoids Windows/Hyper-V/WSL reserved port ranges (e.g. 1337 blocked with `os error 10013`).
 - When `load` is enabled on J-Link, the Agent resets/halts again after flashing so SP/PC/VTOR come from the new image before running to `main`. For probe-rs with `load=true` and `reset_halt=true`, the Agent runs native `probe-rs download` first and then starts a fresh GDB server with `--reset-halt`, avoiding stale core state after GDB `load` (which otherwise can run into `Default_Handler`). `to_main`/`reset` use probe-rs' supported `monitor reset halt`. External target packs should be installed so probe-rs can resolve their YAML; if an external flash flow was used, disable **load** as with a native "fastest (no flash)" configuration.
+- **Backend abstractions**: Agent-native flash and J-Link/probe-rs debug differences live behind `FlashBackend` / `DebugBackend` traits (server launch, readiness, reset/halt sequence, pre-flash and GDB `load` strategy), so adding another backend is a new implementation plus a factory arm rather than more `if backend ==` branches in runtime flow.
 - Conditional/log/disabled breakpoints, Watch, Memory and Disassembly are persisted per project; the Debug list and editor end-of-line `● BP` markers share one breakpoint source.
 
 ### 1.5 Serial terminal
@@ -375,19 +376,24 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 54 tests): toolchain/unknown method, inspect/glob/stat, job run/cancel/ordering and
-  overflow notices, serial ring/UTF-8/overflow, external target-pack loading/validation and J-Link defaults, native flash
-  command construction/cleanup and J-Link field validation, GDB/MI parsing (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/
-  console/error/escapes), backend reset/halt commands and run-to-main guards.
+- Agent (`cargo test --workspace`, 57 tests): toolchain/unknown method, inspect/glob/stat, job run/cancel/ordering and
+  overflow notices, simulated high-throughput serial ring/UTF-8/overflow, external target-pack loading/validation
+  (schema 1/2, multi-Flash/RAM regions and J-Link defaults), native flash command construction/cleanup and J-Link field
+  validation, GDB/MI parsing (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
+  `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
 - Plugin (`cd plugin; cargo test --release`, 57 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution, ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity,
   scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
+- Hardware-free simulated stress (`scripts/stress_agent.py`):
+  `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
+  fake J-Link GDB servers plus a fake GDB/MI process through start/query/breakpoint/continue/halt/read-memory/disassembly/stop;
+  `job-cancel` starts a parent+child process tree and verifies cancel kills the child and emits exactly one cancelled exit.
 - Pure-software gate: `pwsh -File scripts/verify.ps1` (unit tests, wasm build, manifest/package files, target assets,
-  page checks, Agent JSON-RPC smoke, concurrency stress, release asset SHA checks, signed package `openidea-plugin check`,
-  release-script syntax/CI gate checks, and `cargo audit` when installed).
+  page checks, Agent JSON-RPC smoke, concurrency stress, simulated debug/job-cancel stress, release asset SHA checks,
+  signed package `openidea-plugin check`, release-script syntax/CI gate checks, and `cargo audit` when installed).
 - CI (`.github/workflows/ci.yml`): Agent tests + release build on Windows/Linux, plugin tests + wasm build + workbench page
-  check, and RustSec `cargo audit` on both lockfiles. Release staging/version bump is scripted by
+  check, RustSec `cargo audit` on both lockfiles, and the hardware-free simulated stress job. Release staging/version bump is scripted by
   `scripts/release.ps1` (see `PUBLISHING.md`).
   Real J-Link/probe-rs/board/serial acceptance is user-executed and tracked separately in `docs/VERIFICATION.md`.
 
@@ -412,9 +418,10 @@ Examples:
   and a line-number gutter dot (the plugin draws end-of-line `● BP` markers) are not implemented; native OpenIDEA DAP
   breakpoints are separate from plugin breakpoints.
 - **Target packs**: each pack is a directory with `target.json` + optional probe-rs YAML; `jlink_defaults` can pick the
-  preferred variant for an ambiguous J-Link device name. Packs must include valid core/flash/RAM fields (schema 1). The
-  current model stores one Flash and one RAM region; families with multiple banks/non-contiguous RAM may need manual
-  layout overrides until the pack schema gains region lists. See `targets/README.md`.
+  preferred variant for an ambiguous J-Link device name. Schema 1 and schema 2 are supported; schema 2 adds validated
+  `flashRegions`/`ramRegions` arrays (and probe-rs YAML multi-region maps are extracted automatically, e.g. HC32F460
+  IROM1/IROM2 + IRAM1/IRAM2). Legacy scalar fields mirror region 0, so existing packs stay compatible; the new-project
+  scaffold still uses the primary Flash/RAM pair. See `targets/README.md`.
 - **probe-rs flashing**: `probe-rs download` exposes one combined `--reset` option, so Reset and Run are applied together
   for probe-rs; J-Link honours them independently. External chip descriptions are resolved from installed target packs.
 - **`menuconfig` is non-interactive**: job stdin is empty, so interactive TUIs need a terminal; the button suits non-interactive
