@@ -90,5 +90,5 @@
 | U67–U69 | 上架安全修复（preset 参数注入、J-Link 字段校验、J-Link GDB Server 仅监听回环） | 已随 0.2.1/0.2.2 发布并合并 registry PR #1123 |
 | U70 | Windows Float/Window 工具窗口 WebView2 上游修复 | 上游 issue #14271 已修复、PR #14372 已合入 OpenIDEA main；待包含修复的 OpenIDEA release 在 Windows 复测 |
 | U71 | 发版自动化 `scripts/release.ps1` | 已新增，临时目录全流程与版本号更新验证通过 |
-| U72 | 依赖安全审计 CI（`cargo audit` 根/插件 lockfile） | 已新增 CI `audit` job 与 `verify.ps1` 门禁检查 |
+| U72 | 依赖安全审计 CI（`cargo audit` 根/插件 lockfile） | 已新增 CI `audit` job 与 `verify.ps1` 门禁检查；首轮 CI 全绿（run 52239881020） |
 | U58 | `DebugBackend`/`FlashBackend` 抽象 | 保留为 0.2 之后技术债，未在本轮改动 |
