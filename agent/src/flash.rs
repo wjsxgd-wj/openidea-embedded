@@ -464,8 +464,10 @@ mod tests {
     #[test]
     fn jlink_elf_builds_script_and_cleanup() {
         let file = temp_file("app_jlink.elf", b"ELF");
-        let gdbserver = temp_file("JLinkGDBServerCL.exe", b"");
-        let commander = file.parent().unwrap().join("JLink.exe");
+        let gdbserver_name = if cfg!(windows) { "JLinkGDBServerCL.exe" } else { "JLinkGDBServerCL" };
+        let commander_name = if cfg!(windows) { "JLink.exe" } else { "JLinkExe" };
+        let gdbserver = temp_file(gdbserver_name, b"");
+        let commander = file.parent().unwrap().join(commander_name);
         std::fs::write(&commander, b"").unwrap();
         let built = build_command(&json!({
             "tool": "jlink",
@@ -478,7 +480,7 @@ mod tests {
             "run": true
         }))
         .unwrap();
-        assert!(built["program"].as_str().unwrap().ends_with("JLink.exe"));
+        assert!(built["program"].as_str().unwrap().ends_with(commander_name));
         let args = args_of(&built);
         assert!(args.contains(&"HC32F460xE".to_string()));
         assert!(args.contains(&"SWD".to_string()));
