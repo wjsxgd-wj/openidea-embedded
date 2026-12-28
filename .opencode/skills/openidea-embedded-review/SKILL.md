@@ -18,7 +18,7 @@ description: 审查 OpenIDEA Embedded 插件与 Agent（wjsxgd.embedded / openid
 
 ## 不可违反的约束
 
-1. **保持通用**：不得引入 SmartX/RTxx 的项目专用路径、设备名、配置或本机私有路径（例如 `D:/armtools`、`D:\openidea`）；MCU 数据放外置 `targets/<id>/` 目标包，Agent 不内置厂商 YAML。
+1. **保持通用**：不得引入 SmartX/RTxx 的项目专用路径、设备名、配置或本机私有路径（例如用户机器专属的工具目录或 IDE 安装目录）；MCU 数据放外置 `targets/<id>/` 目标包，Agent 不内置厂商 YAML。
 2. **硬件边界**：J-Link、probe-rs、真实板卡、真实串口、真实烧录/调试只能由用户执行确认。审查/开发阶段只做代码和纯软件测试；不得主动启动硬件调试/烧录/串口连接，不得修改已有测试工程。
 3. **产品边界**：保持单 docked WebView `embedded.workbench`、J-Link/probe-rs 由插件/Agent 内置驱动；不新增 `ide.commands`，不依赖原生 `.openidea/run.toml` 运行配置，不生成工程内调试脚本。
 4. **可追溯**：每个用户报告或审查确认的问题都登记为 `docs/VERIFICATION.md` 的 `Uxx`（只增不删）；改动后跑 `scripts/verify.ps1`，并更新相关文档。硬件项必须明确标为待硬件/待用户确认，不能宣称硬件通过。

@@ -153,8 +153,9 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
 │  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ docs/                       # specification, verification (U01–U66), plans
-├─ scripts/                    # verify.ps1/.bat, update-local.ps1, stress_agent.py, check_workbench.py
+├─ docs/                       # specification, verification (U01–U72), plans
+├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py
+├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, RustSec dependency audit
 └─ README.md / README.zh-CN.md
 ```
 
@@ -383,7 +384,11 @@ Examples:
   scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
 - Pure-software gate: `pwsh -File scripts/verify.ps1` (unit tests, wasm build, manifest/package files, target assets,
-  page checks, Agent JSON-RPC smoke, concurrency stress, release asset SHA checks, signed package `openidea-plugin check`).
+  page checks, Agent JSON-RPC smoke, concurrency stress, release asset SHA checks, signed package `openidea-plugin check`,
+  release-script syntax/CI gate checks, and `cargo audit` when installed).
+- CI (`.github/workflows/ci.yml`): Agent tests + release build on Windows/Linux, plugin tests + wasm build + workbench page
+  check, and RustSec `cargo audit` on both lockfiles. Release staging/version bump is scripted by
+  `scripts/release.ps1` (see `PUBLISHING.md`).
   Real J-Link/probe-rs/board/serial acceptance is user-executed and tracked separately in `docs/VERIFICATION.md`.
 
 ---

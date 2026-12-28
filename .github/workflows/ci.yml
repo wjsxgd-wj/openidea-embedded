@@ -30,10 +30,10 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Run Agent tests
-        run: cargo test --workspace
+        run: cargo test --workspace --locked
 
       - name: Build release Agent
-        run: cargo build --release -p openidea-embedded-agent
+        run: cargo build --release --locked -p openidea-embedded-agent
 
   plugin:
     name: Plugin (wasm32-wasip2)
@@ -64,3 +64,23 @@ jobs:
 
       - name: Check workbench page
         run: python3 scripts/check_workbench.py
+
+  audit:
+    name: Dependency audit (RustSec)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      - name: Audit Agent workspace
+        run: cargo audit --file Cargo.lock
+
+      - name: Audit plugin
+        run: cargo audit --file plugin/Cargo.lock

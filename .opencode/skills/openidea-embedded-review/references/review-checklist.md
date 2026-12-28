@@ -88,8 +88,8 @@
 ### P2 / 架构、通用性、文档
 - 目标包 schema 无校验；部分 variant 缺内存字段仍可选，UI 可能保留旧布局；`resolve_probe_rs_chip_yaml` 不按 `probeRsChip` 匹配；单 Flash/RAM 模型限制多区域家族。
 - 后端差异集中在 `if backend ==` 分支，缺 Backend 描述层，扩展到 OpenOCD/ST-Link 成本高。
-- `agent/src/ws.rs` + 插件 WS 代码/依赖是死路径；`update-local.ps1:122` 仍提示保留不存在的 events/net 权限。
-- `agent/src/debug.rs:1079` 含本机私有路径 `D:/armtools/JLink_V950/...`；`update-local.ps1:15` 默认 `D:\openidea\openidea.exe`。
+- `agent/src/ws.rs` + 插件 WS 代码/依赖是死路径；`update-local.ps1:122` 仍提示保留不存在的 events/net 权限。（已修复，见 U59）
+- `agent/src/debug.rs` 曾含本机私有工具路径；`update-local.ps1:15` 曾默认本机 IDE 安装路径。（已修复，见 U59；`update-local.ps1` 改为读取 `OPENIDEA_EXE` 参数/环境变量）
 - `cargo check` 警告：`device.rs:720 parse_chip_yaml` 未使用、`lib.rs:322 EmbeddedPlugin.toolchain` 未使用、根 `thiserror` 未使用。
 - 根 `README.md`/`README.zh-CN.md` 严重过期：仍写 Watch/Memory 不支持、旧协议表、14/26 测试数量、旧目录结构；`VERIFICATION.md` 顶部状态表和实施状态矛盾；`SPECIFICATION.md`/`IMPLEMENTATION_PLAN.md` 仍是 0.1-draft；`PRODUCTIZATION_PLAN.md:250` 仍写内置 HC32F460 YAML。
 - `verify.ps1` 文档检查只覆盖到 U42，未校验版本/包内容/目标包资产一致。

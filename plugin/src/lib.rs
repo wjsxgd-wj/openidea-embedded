@@ -3336,10 +3336,10 @@ mod tests {
 
     #[test]
     fn poll_timer_ids_are_stable_and_distinct_per_project() {
-        let a = poll_timer_id("G:/work/project-a");
-        let b = poll_timer_id("G:/work/project-b");
+        let a = poll_timer_id("C:/demo/project-a");
+        let b = poll_timer_id("C:/demo/project-b");
         assert_ne!(a, b);
-        assert_eq!(a, poll_timer_id("G:/work/project-a"));
+        assert_eq!(a, poll_timer_id("C:/demo/project-a"));
         assert!(a.starts_with(POLL_TIMER_PREFIX));
         assert!(a.len() <= 128);
     }
@@ -3347,15 +3347,15 @@ mod tests {
     #[test]
     fn each_project_root_gets_its_own_session() {
         let host = host_with_agent(DETECT_REPLY);
-        host.set_project_root(Some("G:/work/alpha"));
+        host.set_project_root(Some("C:/demo/alpha"));
         let mut plugin = EmbeddedPlugin::default();
         plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"project.redetect"}"#.into()), &host.invocation()).unwrap();
-        host.set_project_root(Some("G:/work/beta"));
+        host.set_project_root(Some("C:/demo/beta"));
         plugin.handle(WORKBENCH_VIEW, ViewEvent::Message(r#"{"op":"project.redetect"}"#.into()), &host.invocation()).unwrap();
-        assert!(plugin.sessions.contains_key("G:/work/alpha"));
-        assert!(plugin.sessions.contains_key("G:/work/beta"));
-        assert!(plugin.sessions["G:/work/alpha"].agent.is_some());
-        assert!(plugin.sessions["G:/work/beta"].agent.is_some());
+        assert!(plugin.sessions.contains_key("C:/demo/alpha"));
+        assert!(plugin.sessions.contains_key("C:/demo/beta"));
+        assert!(plugin.sessions["C:/demo/alpha"].agent.is_some());
+        assert!(plugin.sessions["C:/demo/beta"].agent.is_some());
     }
 
     #[test]

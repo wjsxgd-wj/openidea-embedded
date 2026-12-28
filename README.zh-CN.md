@@ -149,8 +149,9 @@
 │  ├─ src/lib.rs               # 插件逻辑：会话、Agent 桥、任务/调试/串口操作、配置存储
 │  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ docs/                       # 规格、验证记录（U01–U66）与计划
-├─ scripts/                    # verify.ps1/.bat、update-local.ps1、stress_agent.py、check_workbench.py
+├─ docs/                       # 规格、验证记录（U01–U72）与计划
+├─ scripts/                    # verify.ps1/.bat、release.ps1、update-local.ps1、stress_agent.py、check_workbench.py
+├─ .github/workflows/ci.yml    # CI：Agent 测试/构建、插件 wasm、RustSec 依赖审计
 └─ README.md / README.zh-CN.md
 ```
 
@@ -374,7 +375,10 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   断点/watch 持久化、页面消息。
 - 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在。
 - 纯软件门禁：`pwsh -File scripts/verify.ps1`（单测、wasm 构建、清单/包文件、目标包资产、页面检查、Agent JSON-RPC smoke、
-  并发压力、发布资产 SHA 校验、签名包 `openidea-plugin check`）。真实 J-Link/probe-rs/板卡/串口验收由用户执行并记录在 `docs/VERIFICATION.md`。
+  并发压力、发布资产 SHA 校验、签名包 `openidea-plugin check`、发版脚本语法与 CI 门禁检查；本地装有 `cargo audit` 时追加依赖审计）。
+- CI（`.github/workflows/ci.yml`）：Windows/Linux Agent 测试与 release 构建、插件测试与 wasm 构建、workbench 页面检查，
+  以及针对根/插件 lockfile 的 RustSec `cargo audit`。发版版本同步/构建/签名打包由 `scripts/release.ps1` 完成（用法见 `PUBLISHING.md`）。
+  真实 J-Link/probe-rs/板卡/串口验收由用户执行并记录在 `docs/VERIFICATION.md`。
 
 ---
 

@@ -17,7 +17,7 @@ Release 地址：<https://github.com/wjsxgd-wj/openidea-embedded/releases>
 - [ ] 推送源码；不要提交机器相关文件（`.cargo/`、`rust-toolchain.toml` 已在 `.gitignore`）。
 - [ ] `plugin/Cargo.toml` 使用官方 SDK（`git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.61"`）。
 - [ ] 在 README 中写清：插件做什么、每个高风险能力为什么需要（`plugin/README.md` 与根 README 4.1 节已写）。
-- [ ] 确认仓库里没有 `peiga`、`D:/armtools` 等本机私有路径（Agent 探测代码中的常规安装路径可以保留）。
+- [ ] 确认仓库里没有本机用户名、私有工具链目录等机器相关路径（Agent 探测代码中的常规 SEGGER/J-Link 安装路径可以保留）；`scripts/verify.ps1` 会扫描源码与脚本中的常见私有路径。
 - [ ] 确认源码未混淆/未压缩，`plugin/web/` 是可读的原始 HTML/CSS/JS。
 
 ## 2. 构建与检查
@@ -172,11 +172,30 @@ sha256 = "e034c3a25cc8dd937c82908e15e3ae0ebc4e31af7f11339b3fbd74e25a802d13"
 
 ## 6. 发新版本
 
-1. 更新 `plugin/plugin.toml` 的 `version`、`plugin/Cargo.toml` / workspace 版本（Agent 版本）及 `plugin/Cargo.lock`；
-2. 重新 `build`、`check`、`pack`，生成新的 `wjsxgd.embedded-<version>.oiplugin`，并生成 `openidea-embedded-targets-<version>.zip`；
-3. 新开 GitHub Release，上传新 `.oiplugin`、对应 Agent（Windows/Linux）与目标包 zip；
-4. 在登记仓库的 `plugins/wjsxgd.embedded.toml` 追加一个 `[[versions]]` 表（**保留旧版本**以兼容旧 IDE）；
-5. PR 通过后生效。
+推荐用脚本完成版本同步、构建、签名打包与发布前校验：
+
+```powershell
+pwsh -File scripts/release.ps1 -Version 0.2.3
+```
+
+脚本需要：Windows PowerShell 7、可在 PATH 中调用的 Rust 工具链、WSL Debian 中已安装的 Rust（>=1.88，含 `libudev-dev`/`pkg-config`）、WSL 中可执行的 `openidea-plugin` CLI（默认 `/tmp/openidea-plugin-linux-x86_64`，可用 `-WslPluginCli` 指定；若只有官方 Linux CLI 的 `.gz`，用 `-PluginCliGz <path>` 传入由脚本解压到该路径），以及签名私钥 `.release-keys/wjsxgd.key`（或 `-KeyPath`）。
+
+脚本执行内容：
+
+1. 检查 git 工作区（未提交改动默认拒绝，`-AllowDirty` 可跳过），把 `Cargo.toml`、`plugin/Cargo.toml`、`plugin/plugin.toml`、`plugin/Cargo.lock` 的版本更新为 `-Version`，并替换 README/README.zh-CN/SPECIFICATION 中当前版本号引用；
+2. 运行 Agent 测试并构建 Windows release Agent；运行插件测试并构建 wasm；
+3. 在 WSL 构建 Linux release Agent；用 WSL 中的 `openidea-plugin` 对插件签名打包并 `check` 验证产物；
+4. 生成 `openidea-embedded-targets-<version>.zip`、`SHA256SUMS.txt`，并在 `release-out/registry/plugins/wjsxgd.embedded.toml` 生成登记条目草稿；
+5. 默认写入 `release-out/` 并运行 `scripts/verify.ps1`（`-SkipVerify` 跳过；`-SkipLinux` 可只做 Windows/插件部分；`-ReleaseDir <dir>` 可输出到临时目录演练，临时目录不会生成 registry 草稿或运行 verify）。
+
+脚本完成后仍需人工确认：
+
+1. 检查 `git diff`（尤其 README/SPECIFICATION 中自动替换的版本号与 `PUBLISHING.md` 中旧的哈希/大小说明）；
+2. 把本次资产大小与 SHA-256 更新到本文件；
+3. 提交改动并创建 tag：`git tag -a v<version> -m "OpenIDEA Embedded <version>"`，然后 `git push origin main refs/tags/v<version>`；
+4. 创建 GitHub Release，上传新 `.oiplugin`、`openidea-embedded-targets-<version>.zip`、Windows/Linux Agent 与 `SHA256SUMS.txt`；
+5. 在登记仓库 `plugins/wjsxgd.embedded.toml` 追加一个 `[[versions]]` 表（使用脚本草稿里的 `package` / `sha256`，**保留旧版本**以兼容旧 IDE）；
+6. PR 通过后生效。
 
 维护规则：新 OpenIDEA release 导致 `check` 失败时，维护者会开 issue；30 天内没有上架兼容版本会被下架。
 签名密钥不变且不新增能力时，用户静默更新；新增能力需要用户重新授权。换密钥时用旧密钥执行
@@ -190,6 +209,15 @@ sha256 = "e034c3a25cc8dd937c82908e15e3ae0ebc4e31af7f11339b3fbd74e25a802d13"
 
 自建/本地安装不经过官方审核，但沙箱、授权和签名校验仍然生效。
 
+## 8. CI 与依赖安全审计
+
+`.github/workflows/ci.yml` 在 `push main` 与 PR 上运行：
+
+- **Agent (windows-latest / ubuntu-latest)**：`cargo test --workspace --locked` + `cargo build --release --locked -p openidea-embedded-agent`；
+- **Plugin (wasm32-wasip2)**：`cargo test --release --locked` + wasm 构建 + `scripts/check_workbench.py`；
+- **Dependency audit (RustSec)**：用 `cargo-audit` 分别审计根 `Cargo.lock` 与 `plugin/Cargo.lock`。
+
+依赖告警处理原则：优先升级到已修复版本；确实暂无法升级时，必须在 `docs/VERIFICATION.md` 记录 advisory 编号、影响范围与缓解/例外原因，不允许无记录忽略。本地安装了 `cargo-audit` 时，`scripts/verify.ps1` 会自动追加同样的审计检查。
 
 ## 外置目标包
 

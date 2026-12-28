@@ -22,7 +22,7 @@
 | U56 | P1 | probe-rs flash 把 `reset` 和 `run` 合并为 `--reset`，与配置语义不一致 | 按 probe-rs 实际能力映射；不支持独立组合时在 UI/文档明确说明并校验 | flash 参数单测覆盖 reset/run 四种组合 | 2 |
 | U57 | P2 | 目标包 schema 未校验、缺字段 variant 仍可选、跨包同名冲突、`probeRsChip` 覆写后 YAML 解析不匹配、单 Flash/RAM 模型限制 | 增加 schema/必填校验、跨包冲突告警、按 `probeRsChip` 解析；为多内存区域扩展 schema 留接口 | 非法包/缺字段/重复变体/覆写 chip 测试；目标选择不会保留旧内存布局 | 3 |
 | U58 | P2 | 后端差异分散在 `if backend ==`，扩展到 OpenOCD/ST-Link 成本高 | 抽出 `DebugBackend`/`FlashBackend` 能力描述或命令构造层；先覆盖现有两个后端 | 现有后端命令构造/行为测试保持通过；调试逻辑不依赖具体分支扩散 | 3（可后移） |
-| U59 | P2 | 含私有路径 `D:/armtools`；WS relay 死代码/依赖与过期权限提示；未使用字段/函数/依赖 warning | 移除 Agent/插件本机私有路径；删除确认不用的 WS 路径和依赖；清理 warning 和 `update-local.ps1` 权限文案 | `rg` 无私有开发路径；`cargo check` 0 warning；`cargo check` 不含死代码依赖 | 2–3 |
+| U59 | P2 | 含本机私有工具路径；WS relay 死代码/依赖与过期权限提示；未使用字段/函数/依赖 warning | 移除 Agent/插件本机私有路径；删除确认不用的 WS 路径和依赖；清理 warning 和 `update-local.ps1` 权限文案 | `rg` 无私有开发路径；`cargo check` 0 warning；`cargo check` 不含死代码依赖 | 2–3 |
 | U60 | P2/发布收口 | 根 README/VERIFICATION/SPEC/PRODUCTIZATION/IMPLEMENTATION_PLAN 过期或状态矛盾；发布版本、哈希、registry、PUBLISHING 未收口 | 同步文档状态和协议/测试/功能说明；统一版本为 0.2.0（或明确决定继续 0.1.0）；重建 Agent/插件/签名包/目标包并更新资产 | 文档交叉检查；版本字段一致；签名 `check` 通过；哈希/资产清单一致；用户干净机器验收 | 4 |
 
 ## 2. 分阶段执行顺序
@@ -82,3 +82,13 @@
 - Phase 4（发布收口）：约 1–2 人日；不含用户硬件/干净机器验收等待时间。
 
 总估算约 8–14 人日（纯软件开发与自动验证），硬件最终验收由用户执行。
+
+## 5. 0.2.2 之后（2026-12-28 更新）
+
+| 项 | 内容 | 状态 |
+|---|---|---|
+| U67–U69 | 上架安全修复（preset 参数注入、J-Link 字段校验、J-Link GDB Server 仅监听回环） | 已随 0.2.1/0.2.2 发布并合并 registry PR #1123 |
+| U70 | Windows Float/Window 工具窗口 WebView2 上游修复 | 上游 issue #14271 已修复、PR #14372 已合入 OpenIDEA main；待包含修复的 OpenIDEA release 在 Windows 复测 |
+| U71 | 发版自动化 `scripts/release.ps1` | 已新增，临时目录全流程与版本号更新验证通过 |
+| U72 | 依赖安全审计 CI（`cargo audit` 根/插件 lockfile） | 已新增 CI `audit` job 与 `verify.ps1` 门禁检查 |
+| U58 | `DebugBackend`/`FlashBackend` 抽象 | 保留为 0.2 之后技术债，未在本轮改动 |

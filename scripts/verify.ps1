@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U60")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U60", "U70", "U71", "U72")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -81,10 +81,14 @@ Check "Manifest + package files" {
         throw "workspace version does not match plugin.toml ($pluginVersion)"
     }
     foreach ($sourceDir in @("agent\src", "plugin\src", "scripts")) {
-        $privatePatterns = @(('D:/' + 'armtools'), ('D:' + '\openidea'))
+        $privatePatterns = @(('D:/' + 'arm' + 'tools'), ('D:' + '\openidea'), ('G:' + '/work'), ('C:/Users/' + 'pei' + 'ga'))
         $hits = Get-ChildItem (Join-Path $repo $sourceDir) -Recurse -File -Include *.rs,*.ps1,*.py |
             Select-String -Pattern $privatePatterns -SimpleMatch
         if ($hits) { throw "private development path found in $sourceDir`: $($hits[0].Path):$($hits[0].LineNumber)" }
+    }
+    $pluginLock = Get-Content (Join-Path $pluginDir "Cargo.lock") -Raw
+    if ($pluginLock -notmatch '(?ms)name = "openidea-plugin"\r?\nversion = "[^"]+"\r?\nsource = "git\+https://github\.com/l0ng-ai/openidea\?tag=') {
+        throw "plugin/Cargo.lock must pin openidea-plugin from the OpenIDEA git tag (portable --locked builds)"
     }
     if ($manifest -notmatch 'categories\s*=\s*\["tools"\]') { throw "categories missing" }
     if ($manifest -notmatch 'engines\.openidea\s*=\s*"\^1\.24"') { throw "engine pin missing" }
@@ -188,6 +192,47 @@ Check "Agent concurrency + serial-list stress (no hardware)" {
     if (-not $py) { throw "python not found" }
     & $py.Source (Join-Path $PSScriptRoot "stress_agent.py") basic --agent $agent
     if ($LASTEXITCODE -ne 0) { throw "stress_agent basic failed" }
+}
+
+Check "Release script + CI audit gate" {
+    $releaseScript = Join-Path $repo "scripts\release.ps1"
+    if (-not (Test-Path $releaseScript)) { throw "missing scripts\release.ps1" }
+    $tokens = $null
+    $parseErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile($releaseScript, [ref]$tokens, [ref]$parseErrors) | Out-Null
+    if ($parseErrors -and $parseErrors.Count -gt 0) {
+        throw "scripts/release.ps1 parse error: $($parseErrors[0].Message)"
+    }
+    $releaseText = Get-Content $releaseScript -Raw
+    foreach ($needle in @("wasm32-wasip2", "SHA256SUMS.txt", "registry", "verify.ps1")) {
+        if ($releaseText -notmatch [regex]::Escape($needle)) { throw "release.ps1 missing expected step: $needle" }
+    }
+    $workflow = Join-Path $repo ".github\workflows\ci.yml"
+    if (-not (Test-Path $workflow)) { throw "missing .github\workflows\ci.yml" }
+    $workflowText = Get-Content $workflow -Raw
+    foreach ($needle in @(
+        "cargo test --workspace --locked",
+        "cargo test --release --locked",
+        "cargo audit --file Cargo.lock",
+        "cargo audit --file plugin/Cargo.lock"
+    )) {
+        if ($workflowText -notmatch [regex]::Escape($needle)) { throw "CI workflow missing expected step: $needle" }
+    }
+}
+
+$cargoAudit = Get-Command cargo-audit -ErrorAction SilentlyContinue
+if ($cargoAudit) {
+    Check "Dependency audit (cargo audit)" {
+        Push-Location $repo
+        try {
+            cargo audit --file Cargo.lock
+            cargo audit --file plugin/Cargo.lock
+        } finally { Pop-Location }
+    }
+} else {
+    Write-Host ""
+    Write-Host "== Dependency audit (cargo audit) =="
+    Write-Host "SKIP: cargo-audit not installed locally; CI job 'Dependency audit (RustSec)' enforces it."
 }
 
 Check "Release SHA256SUMS consistency" {
