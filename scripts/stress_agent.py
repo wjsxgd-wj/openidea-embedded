@@ -32,6 +32,8 @@ from pathlib import Path
 
 class AgentProcess:
     def __init__(self, program: str, cwd: str):
+        # Resolve before switching the child working directory to the test project.
+        program = str(Path(program).resolve())
         self.proc = subprocess.Popen(
             [program],
             cwd=cwd,
