@@ -1,10 +1,10 @@
 //! Target/device metadata for the workbench and the new-project wizard.
 //!
-//! Agent keeps only a small fallback catalogue and a generic **external target
-//! pack** loader. A pack is a directory with `target.json` plus an optional
-//! probe-rs chip description YAML; adding a new MCU family means dropping a
-//! pack into a pack directory, not rebuilding Agent. Nothing here touches a
-//! probe or target.
+//! Agent contains **no built-in MCU table or vendor data**. It only provides a
+//! generic **external target pack** loader: a pack is a directory with
+//! `target.json` plus an optional probe-rs chip description YAML. Adding or
+//! editing an MCU family means changing/adding files in a pack directory, not
+//! rebuilding Agent or the plugin. Nothing here touches a probe or target.
 
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -12,51 +12,6 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 use crate::toolpath;
-
-fn target(
-    name: &str,
-    core: &str,
-    flash_start: u64,
-    flash_size: u64,
-    ram_start: u64,
-    ram_size: u64,
-) -> Value {
-    json!({
-        "id": name.to_ascii_lowercase(),
-        "name": name,
-        "core": core,
-        "flashStart": format!("0x{flash_start:08X}"),
-        "flashSize": flash_size,
-        "ramStart": format!("0x{ram_start:08X}"),
-        "ramSize": ram_size,
-        "jlinkDevice": name,
-        "probeRsChip": name,
-        "hasBuiltinTarget": false,
-        "source": "builtin",
-    })
-}
-
-/// Small generic fallback catalogue. Vendor-specific families (HC32F460,
-/// CIU32L0, ...) live in external target packs under `targets/` or the user's
-/// pack directory.
-pub fn catalog() -> Vec<Value> {
-    vec![
-        target("STM32F030F4", "cortex-m0", 0x0800_0000, 16 * 1024, 0x2000_0000, 4 * 1024),
-        target("STM32F103C8", "cortex-m3", 0x0800_0000, 64 * 1024, 0x2000_0000, 20 * 1024),
-        target("STM32F407VG", "cortex-m4", 0x0800_0000, 1024 * 1024, 0x2000_0000, 128 * 1024),
-        target("STM32F429ZI", "cortex-m4", 0x0800_0000, 2048 * 1024, 0x2000_0000, 256 * 1024),
-        target("STM32G071RB", "cortex-m0plus", 0x0800_0000, 128 * 1024, 0x2000_0000, 36 * 1024),
-        target("STM32L432KC", "cortex-m4", 0x0800_0000, 256 * 1024, 0x2000_0000, 64 * 1024),
-        target("STM32H743VI", "cortex-m7", 0x0800_0000, 2048 * 1024, 0x2000_0000, 1024 * 1024),
-        target("nRF52832_xxAA", "cortex-m4", 0x0000_0000, 512 * 1024, 0x2000_0000, 64 * 1024),
-        target("nRF52840_xxAA", "cortex-m4", 0x0000_0000, 1024 * 1024, 0x2000_0000, 256 * 1024),
-        target("RP2040", "cortex-m0plus", 0x1000_0000, 2048 * 1024, 0x2000_0000, 264 * 1024),
-        target("SAMD21G18A", "cortex-m0plus", 0x0000_0000, 256 * 1024, 0x2000_0000, 32 * 1024),
-        target("LPC1768", "cortex-m3", 0x0000_0000, 512 * 1024, 0x1000_0000, 64 * 1024),
-        target("GD32F303RC", "cortex-m4", 0x0800_0000, 256 * 1024, 0x2000_0000, 48 * 1024),
-        target("ATSAM3X8E", "cortex-m3", 0x0008_0000, 512 * 1024, 0x2000_0000, 96 * 1024),
-    ]
-}
 
 fn forward_slashes(text: &str) -> String {
     text.replace('\\', "/")
@@ -1233,7 +1188,7 @@ fn read_yaml_target(path: &str, chip: Option<&str>) -> Result<Value, String> {
 }
 
 pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
-    let mut targets = catalog();
+    let mut targets: Vec<Value> = Vec::new();
     let mut probe_rs_chips = Vec::new();
     let mut warnings = Vec::new();
     let mut jlink_defaults: serde_json::Map<String, Value> = serde_json::Map::new();
@@ -1327,10 +1282,12 @@ mod tests {
     }
 
     #[test]
-    fn builtin_catalog_has_common_cortex_m_targets_with_memory() {
-        let list = catalog();
-        assert!(list.len() >= 10);
+    fn base_pack_provides_starter_targets_with_memory() {
+        let (list, packs, warnings) = scan_packs(&[repo_targets_dir()]);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(packs.iter().any(|pack| pack["id"] == "base"));
         let stm32 = list.iter().find(|item| item["name"] == "STM32F407VG").unwrap();
+        assert_eq!(stm32["source"], "pack");
         assert_eq!(stm32["core"], "cortex-m4");
         assert_eq!(stm32["flashStart"], "0x08000000");
         assert_eq!(stm32["flashSize"], 1_048_576);
@@ -1347,7 +1304,7 @@ mod tests {
         let ids: Vec<&str> = packs.iter().filter_map(|pack| pack["id"].as_str()).collect();
         assert!(ids.contains(&"hc32f460"), "{ids:?}");
         assert!(ids.contains(&"ciu32l0"), "{ids:?}");
-        assert_eq!(targets.len(), 9 + 18);
+        assert_eq!(targets.len(), 14 + 9 + 18);
 
         let hc = targets.iter().find(|item| item["name"] == "HC32F460KETA").unwrap();
         assert_eq!(hc["source"], "pack");

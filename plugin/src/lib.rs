@@ -2,13 +2,13 @@ mod config;
 mod scaffold;
 
 use config::{
-    apply_detected, artifact_pattern_of, build_command, elf_pattern_of, native_flash_tool, sanitize,
-    BreakpointMeta, ProjectConfig,
+    apply_detected, artifact_pattern_of, build_command, elf_pattern_of, export_quick_commands_json,
+    merge_quick_commands, native_flash_tool, sanitize, BreakpointMeta, ProjectConfig,
 };
 use openidea_plugin::{
     host::{self, Child, Command},
-    register_plugin, DecorationColors, Error, Event, Invocation, LogLevel, Plugin, Position, Range,
-    StyledDecoration, views::{Body, View, ViewEvent, Viewport, Views},
+    register_plugin, DecorationColors, Error, Event, FileDialog, FileFilter, Invocation, LogLevel,
+    Plugin, Position, Range, StyledDecoration, views::{Body, View, ViewEvent, Viewport, Views},
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -55,6 +55,187 @@ fn post(value: &Value) {
 
 fn post_error(op: &str, message: &str) {
     post(&json!({ "type": "error", "op": op, "message": message }));
+}
+
+/// Compact serial framing label shown next to the connection status, for
+/// example `8N1`, `7E1`, or `8N1 RTS/CTS`.
+fn serial_framing_label(config: &ProjectConfig) -> String {
+    let parity = match config.serial_parity.as_str() {
+        "even" => "E",
+        "odd" => "O",
+        _ => "N",
+    };
+    let base = format!("{}{}{}", config.serial_data_bits, parity, config.serial_stop_bits);
+    match config.serial_flow_control.as_str() {
+        "software" => format!("{base} XON/XOFF"),
+        "hardware" => format!("{base} RTS/CTS"),
+        _ => base,
+    }
+}
+
+/// Applies optional serial line settings from a `serial.connect` message to
+/// the stored config. Missing keys keep the existing config value.
+fn apply_serial_connect_overrides(config: &mut ProjectConfig, message: &Value) {
+    let text_param = |keys: &[&str]| -> Option<String> {
+        keys.iter().find_map(|key| {
+            message.get(*key).and_then(|value| match value {
+                Value::String(text) => Some(text.trim().to_string()),
+                Value::Number(number) => Some(number.to_string()),
+                _ => None,
+            })
+        })
+    };
+    if let Some(bits) = message
+        .get("dataBits")
+        .or_else(|| message.get("data_bits"))
+        .and_then(Value::as_u64)
+    {
+        config.serial_data_bits = bits.min(u8::MAX as u64) as u8;
+    }
+    if let Some(parity) = text_param(&["parity"]) {
+        config.serial_parity = parity;
+    }
+    if let Some(stop_bits) = text_param(&["stopBits", "stop_bits"]) {
+        config.serial_stop_bits = stop_bits;
+    }
+    if let Some(flow_control) = text_param(&["flowControl", "flow_control"]) {
+        config.serial_flow_control = flow_control;
+    }
+    if let Some(dtr) = message.get("dtr").and_then(Value::as_bool) {
+        config.serial_dtr = dtr;
+    }
+    if let Some(rts) = message.get("rts").and_then(Value::as_bool) {
+        config.serial_rts = rts;
+    }
+}
+
+fn serial_open_params(config: &ProjectConfig, port: &str) -> Value {
+    json!({
+        "port": port,
+        "baud": config.serial_baud,
+        "dataBits": config.serial_data_bits,
+        "parity": config.serial_parity,
+        "stopBits": config.serial_stop_bits,
+        "flowControl": config.serial_flow_control,
+        "dtr": config.serial_dtr,
+        "rts": config.serial_rts,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ToolchainCandidate {
+    family: String,
+    gcc: String,
+    gdb: String,
+}
+
+/// Builds the selectable toolchain candidate list from the new `toolchains`
+/// array, falling back to legacy single-tool fields for compatibility.
+fn toolchain_candidates_from_result(result: &Value) -> Vec<ToolchainCandidate> {
+    let mut candidates = Vec::new();
+    if let Some(list) = result.get("toolchains").and_then(Value::as_array) {
+        for item in list {
+            let family = item
+                .get("family")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            let gcc = item.get("gcc").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let gdb = item.get("gdb").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if !family.is_empty() && (!gcc.is_empty() || !gdb.is_empty()) {
+                candidates.push(ToolchainCandidate { family, gcc, gdb });
+            }
+        }
+    }
+    if !candidates.is_empty() {
+        return candidates;
+    }
+    let available = |value: &Value| value.get("available").and_then(Value::as_bool).unwrap_or(false);
+    let program = |value: &Value| value.get("program").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let arm_gcc = &result["armGcc"];
+    let arm_gdb = &result["gdb"];
+    if available(arm_gcc) || available(arm_gdb) {
+        candidates.push(ToolchainCandidate {
+            family: "arm".into(),
+            gcc: if available(arm_gcc) { program(arm_gcc) } else { String::new() },
+            gdb: if available(arm_gdb) { program(arm_gdb) } else { String::new() },
+        });
+    }
+    let riscv_gcc = &result["riscvGcc"];
+    let riscv_gdb = &result["riscvGdb"];
+    if available(riscv_gcc) || available(riscv_gdb) {
+        candidates.push(ToolchainCandidate {
+            family: "riscv".into(),
+            gcc: if available(riscv_gcc) { program(riscv_gcc) } else { String::new() },
+            gdb: if available(riscv_gdb) { program(riscv_gdb) } else { String::new() },
+        });
+    }
+    candidates
+}
+
+/// True when a saved tool path is empty, the legacy default, one of the
+/// detected paths, or a bare legacy tool name matching a detected basename.
+fn is_auto_tool_path(current: &str, known: &[String], default_name: &str) -> bool {
+    let current = current.trim();
+    if current.is_empty() || (!default_name.is_empty() && current.eq_ignore_ascii_case(default_name)) {
+        return true;
+    }
+    if known.iter().any(|path| path.eq_ignore_ascii_case(current)) {
+        return true;
+    }
+    if current.contains(['/', '\\']) {
+        return false;
+    }
+    known.iter().any(|path| {
+        std::path::Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| tool_file_name_matches(name, current))
+            .unwrap_or(false)
+    })
+}
+
+fn tool_file_name_matches(name: &str, requested: &str) -> bool {
+    name.eq_ignore_ascii_case(requested) || name.eq_ignore_ascii_case(&format!("{requested}.exe"))
+}
+
+fn gcc_matches(candidate: &str, requested: &str) -> bool {
+    let requested = requested.trim();
+    if candidate.eq_ignore_ascii_case(requested) {
+        return true;
+    }
+    if requested.is_empty() || requested.contains(['/', '\\']) {
+        return false;
+    }
+    std::path::Path::new(candidate)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(|name| tool_file_name_matches(name, requested))
+        .unwrap_or(false)
+}
+
+/// Derives a sibling tool path (e.g. `*-gdb` / `*-g++`) for a typed
+/// `*-gcc[.exe]` path, preserving the original slash style and extension.
+fn sibling_tool_from_gcc(gcc: &str, replacement: &str) -> Option<String> {
+    let gcc = gcc.trim();
+    if gcc.is_empty() {
+        return None;
+    }
+    let (directory, file_name) = match gcc.rfind(['/', '\\']) {
+        Some(index) => (&gcc[..=index], &gcc[index + 1..]),
+        None => ("", gcc),
+    };
+    let (stem, extension) = match file_name.rsplit_once('.') {
+        Some((stem, ext)) if !stem.is_empty() && ext.eq_ignore_ascii_case("exe") => (stem, format!(".{ext}")),
+        _ => (file_name, String::new()),
+    };
+    let prefix = stem.strip_suffix("-gcc")?;
+    Some(format!("{directory}{prefix}{replacement}{extension}"))
+}
+
+fn sibling_gdb_from_gcc(gcc: &str) -> Option<String> {
+    sibling_tool_from_gcc(gcc, "-gdb")
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +380,7 @@ enum Pending {
     GlobElf,
     GlobArtifacts,
     SerialList,
-    SerialOpen { port: String, baud: u32 },
+    SerialOpen { port: String, baud: u32, framing: String },
     SerialClose { session_id: u64 },
     SerialRead,
     SerialWrite,
@@ -209,6 +390,42 @@ enum Pending {
     DebugCommand,
     ToolchainDetect,
     Diagnostics,
+    MemoryAnalyze,
+    QuickCommandsRead,
+    TemplateList,
+}
+
+/// Page-facing template list (file contents stay in the plugin/Agent state).
+fn template_metadata(result: &Value) -> Vec<Value> {
+    result["templates"]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .map(|template| {
+                    let files: Vec<Value> = template["files"]
+                        .as_array()
+                        .map(|list| {
+                            list.iter()
+                                .filter_map(|file| file["path"].as_str().map(|path| json!(path)))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    json!({
+                        "id": template["id"],
+                        "name": template["name"],
+                        "description": template["description"],
+                        "coreFamily": template["core_family"],
+                        "cores": template["cores"],
+                        "defaultCore": template["default_core"],
+                        "variables": template["variables"],
+                        "dir": template["dir"],
+                        "files": files,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 struct AgentSession {
@@ -277,6 +494,10 @@ struct SessionState {
     build_diag_pending: String,
     /// Last toolchain detection result for the diagnostics export.
     toolchain: Option<Value>,
+    /// Last ELF memory-usage report (replayed after webview reload).
+    memory_report: Option<Value>,
+    /// Last external project-template scan result (manifest + file contents).
+    templates: Option<Value>,
     /// Raw serial text as received (keeps ANSI colours for the serial terminal).
     serial_log: String,
     /// Tail of a possibly incomplete ANSI sequence for the plain-text Output tab.
@@ -469,6 +690,10 @@ impl SessionState {
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| "probe-rs".to_string());
         self.agent_request("probe.list", json!({ "program": program }), Pending::ProbeList)
+    }
+
+    fn request_templates(&mut self) -> Result<(), String> {
+        self.agent_request("template.list", json!({}), Pending::TemplateList)
     }
 
     fn request_devices(&mut self) -> Result<(), String> {
@@ -830,7 +1055,7 @@ impl SessionState {
                 self.ports_error = None;
                 post(&json!({ "type": "ports", "ports": ports, "error": Value::Null }));
             }
-            Pending::SerialOpen { port, baud } => {
+            Pending::SerialOpen { port, baud, framing } => {
                 if let Some(started) = self.serial_connect_started.take() {
                     host::log(
                         LogLevel::Info,
@@ -865,7 +1090,15 @@ impl SessionState {
                 self.serial_after_seq = 0;
                 self.serial_overflow_reported = 0;
                 self.serial_read_pending = false;
-                post(&json!({ "type": "serialStatus", "connected": true, "port": port, "baud": baud }));
+                let warnings = result["warnings"].clone();
+                post(&json!({
+                    "type": "serialStatus",
+                    "connected": true,
+                    "port": port,
+                    "baud": baud,
+                    "framing": framing,
+                    "warnings": warnings,
+                }));
                 if let Err(error) = self.request_serial_read(true) {
                     post_error("serial.read", &error);
                 }
@@ -882,6 +1115,20 @@ impl SessionState {
                 self.on_serial_read(result);
             }
             Pending::SerialWrite => {}
+            Pending::MemoryAnalyze => {
+                self.memory_report = Some(result.clone());
+                post(&json!({ "type": "memoryReport", "report": result }));
+            }
+            Pending::QuickCommandsRead => {
+                let text = result["text"].as_str().unwrap_or("").to_string();
+                self.apply_quick_import_text(&text);
+            }
+            Pending::TemplateList => {
+                let templates = template_metadata(&result);
+                let warnings = result["warnings"].clone();
+                self.templates = Some(result);
+                post(&json!({ "type": "templates", "templates": templates, "warnings": warnings }));
+            }
             Pending::StartJob { kind, label, chain_flash } => {
                 self.target_attach_warned = false;
                 self.build_diag_pending.clear();
@@ -999,6 +1246,13 @@ impl SessionState {
             Pending::DebugCommand => post_error("debug", message),
             Pending::ToolchainDetect => post(&json!({ "type": "toolchain", "ok": false, "error": message })),
             Pending::Diagnostics => post_error("ui.exportDiagnostics", message),
+            Pending::MemoryAnalyze => post_error("memory.analyze", message),
+            Pending::QuickCommandsRead => post_error("serial.quickImport", message),
+            Pending::TemplateList => post(&json!({
+                "type": "templates",
+                "templates": [],
+                "warnings": [message],
+            })),
         }
     }
 
@@ -1039,6 +1293,9 @@ impl SessionState {
             }
             if let Err(error) = self.request_devices() {
                 post_error("device.list", &error);
+            }
+            if let Err(error) = self.request_templates() {
+                post_error("template.list", &error);
             }
             post(&json!({ "type": "loading", "active": false }));
             if let Some(kind) = self.queued_job.take() {
@@ -1194,6 +1451,11 @@ impl SessionState {
                 | "serial.refresh"
                 | "serial.connect"
                 | "serial.send"
+                | "serial.quickExport"
+                | "serial.quickImport"
+                | "memory.analyze"
+                | "analyze.run"
+                | "template.refresh"
         );
         if !self.config_loaded && op != "init" {
             if let Err(error) = self.request_inspect() {
@@ -1227,6 +1489,11 @@ impl SessionState {
             }
             "config.save" => self.op_config_save(&message),
             "project.scaffold" => self.op_scaffold(&message, ctx),
+            "template.refresh" => {
+                if let Err(error) = self.request_templates() {
+                    post(&json!({ "type": "templates", "templates": [], "warnings": [error] }));
+                }
+            }
             "config.setDefault" => self.op_set_default(&message),
             "ui.openPermissions" => {
                 if let Err(error) = host::open_permissions() {
@@ -1261,6 +1528,8 @@ impl SessionState {
             "build.clean" => { self.start_job("clean"); }
             "build.flash" => { self.start_job("flash"); }
             "build.buildFlash" => { self.start_job("build_flash"); }
+            "analyze.run" => { self.run_or_queue_job("analyze"); }
+            "memory.analyze" => self.op_memory_analyze(&message),
             "job.cancel" => self.op_cancel_job(),
             "probe.refresh" => {
                 if let Err(error) = self.request_probe() {
@@ -1283,6 +1552,8 @@ impl SessionState {
             "serial.send" => self.op_serial_send(&message),
             "serial.clearLog" => self.serial_log.clear(),
             "serial.saveLog" => self.op_save_log(),
+            "serial.quickExport" => self.op_quick_export(&message),
+            "serial.quickImport" => self.op_quick_import(),
             "serial.revealOutput" => {
                 if let Err(error) = host::output_reveal(OUTPUT_CHANNEL) {
                     post_error("serial.revealOutput", &error.to_string());
@@ -1411,15 +1682,27 @@ impl SessionState {
         post(&json!({ "type": "jobs", "jobs": jobs, "active": self.active_job }));
         post(&json!({ "type": "ports", "ports": &self.ports, "error": &self.ports_error }));
         post(&json!({ "type": "serialLog", "text": tail_chars(&self.serial_log, SNAPSHOT_LOG_CAP) }));
+        if let Some(report) = &self.memory_report {
+            post(&json!({ "type": "memoryReport", "report": report }));
+        }
+        if let Some(result) = &self.templates {
+            post(&json!({
+                "type": "templates",
+                "templates": template_metadata(result),
+                "warnings": result["warnings"],
+            }));
+        }
         let (port, baud) = match &self.serial_port {
             Some((port, baud)) => (Some(port.clone()), Some(*baud)),
             None => (None, None),
         };
+        let framing = self.config.as_ref().map(serial_framing_label).unwrap_or_default();
         post(&json!({
             "type": "serialStatus",
             "connected": self.serial_session.is_some(),
             "port": port,
             "baud": baud,
+            "framing": framing,
         }));
         post(&json!({
             "type": "debugSnapshot",
@@ -1463,6 +1746,9 @@ impl SessionState {
         self.config = Some(config.clone());
         self.save_config();
         post(&json!({ "type": "config", "config": config }));
+        if let Some(result) = self.toolchain.clone() {
+            self.apply_toolchain_hints(&result);
+        }
         if preset_changed || pattern_changed {
             if let Err(error) = self.request_elf() {
                 post_error("file.glob", &error);
@@ -1518,9 +1804,14 @@ impl SessionState {
         {
             return self.start_native_flash(&mut config, tool);
         }
+        if kind == "analyze" && config.analyze_cmd.trim().is_empty() {
+            post_error("analyze", "Analyze command is empty; set it in Config > Tools.");
+            return false;
+        }
         let (template, label, chain_flash, job_kind) = match kind {
             "configure" => (&config.configure_cmd, "Configure", false, "configure"),
             "menuconfig" => (&config.menuconfig_cmd, "menuconfig", false, "menuconfig"),
+            "analyze" => (&config.analyze_cmd, "Analyze", false, "analyze"),
             "build" => (&config.build_cmd, "Build", false, "build"),
             "rebuild" => (&config.rebuild_cmd, "Rebuild", false, "rebuild"),
             "clean" => (&config.clean_cmd, "Clean", false, "clean"),
@@ -1532,7 +1823,16 @@ impl SessionState {
             }
         };
         let elf = elf_pattern_of(&config);
-        let vars = [("preset", config.preset.as_str()), ("build_dir", config.build_dir.as_str()), ("elf", elf.as_str())];
+        let cxx = sibling_tool_from_gcc(&config.toolchain_gcc, "-g++").unwrap_or_default();
+        let gdb = config.gdb_path.trim().to_string();
+        let vars = [
+            ("preset", config.preset.as_str()),
+            ("build_dir", config.build_dir.as_str()),
+            ("elf", elf.as_str()),
+            ("cc", config.toolchain_gcc.as_str()),
+            ("cxx", cxx.as_str()),
+            ("gdb", gdb.as_str()),
+        ];
         let (program, args) = match build_command(template, &vars) {
             Ok(command) => command,
             Err(error) => {
@@ -1648,36 +1948,143 @@ impl SessionState {
         post(&json!({ "type": "notice", "message": detail }));
     }
 
-    /// When toolchain detection finds a RISC-V GDB but no ARM GDB, adopt it
-    /// only if the saved GDB path is still empty or the ARM default. Explicit
-    /// user choices and configurations with ARM GDB installed are left alone.
+    /// Applies the selected Toolchain family / GCC path to detected toolchains.
+    /// Auto/ARM/RISC-V fill GCC and GDB only while they are still empty, the ARM
+    /// default, or a path previously auto-selected from detection; explicit
+    /// custom paths are never overwritten. Custom family leaves fields alone.
     fn apply_toolchain_hints(&mut self, result: &Value) {
-        let arm_gdb = result["gdb"]["available"].as_bool().unwrap_or(false);
-        let riscv_gdb = result["riscvGdb"]["available"].as_bool().unwrap_or(false);
-        if !riscv_gdb || arm_gdb {
-            return;
-        }
-        let Some(program) = result["riscvGdb"]["program"]
-            .as_str()
-            .map(str::trim)
-            .filter(|program| !program.is_empty())
-        else {
-            return;
-        };
         let Some(mut config) = self.config.clone() else { return };
-        let current = config.gdb_path.trim();
-        if !(current.is_empty() || current == "arm-none-eabi-gdb") || current == program {
+        let family_setting = config.toolchain_family.trim().to_ascii_lowercase();
+        if family_setting == "custom" {
             return;
         }
-        config.gdb_path = program.to_string();
-        let updated = config.clone();
-        self.config = Some(updated.clone());
-        self.save_config();
-        post(&json!({ "type": "config", "config": updated }));
-        post(&json!({
-            "type": "notice",
-            "message": format!("GDB program set to {program} (RISC-V GDB detected; ARM GDB not found).")
-        }));
+        let candidates = toolchain_candidates_from_result(result);
+        if candidates.is_empty() {
+            return;
+        }
+        let requested_gcc = config.toolchain_gcc.trim().to_string();
+        let known_gccs: Vec<String> = candidates
+            .iter()
+            .filter(|candidate| !candidate.gcc.is_empty())
+            .map(|candidate| candidate.gcc.clone())
+            .collect();
+        let known_gdbs: Vec<String> = candidates
+            .iter()
+            .filter(|candidate| !candidate.gdb.is_empty())
+            .map(|candidate| candidate.gdb.clone())
+            .collect();
+
+        let mut selected: Option<ToolchainCandidate> = None;
+        let pick_family_candidate = |family: &str| -> Option<ToolchainCandidate> {
+            candidates
+                .iter()
+                .filter(|candidate| candidate.family == family)
+                .find(|candidate| !candidate.gdb.is_empty())
+                .or_else(|| candidates.iter().find(|candidate| candidate.family == family))
+                .cloned()
+        };
+        match family_setting.as_str() {
+            "arm" | "riscv" => {
+                let family = family_setting.as_str();
+                if !requested_gcc.is_empty() {
+                    let detected_match = candidates
+                        .iter()
+                        .find(|candidate| gcc_matches(&candidate.gcc, &requested_gcc));
+                    if let Some(found) = detected_match.filter(|candidate| candidate.family == family) {
+                        selected = Some(found.clone());
+                    } else if detected_match.is_some() {
+                        // The saved GCC belongs to another detected family
+                        // (usually auto-filled earlier); follow the new family.
+                        selected = pick_family_candidate(family);
+                    } else if let Some(gdb) = sibling_gdb_from_gcc(&requested_gcc) {
+                        selected = Some(ToolchainCandidate {
+                            family: family.to_string(),
+                            gcc: requested_gcc.clone(),
+                            gdb,
+                        });
+                    } else {
+                        selected = pick_family_candidate(family);
+                    }
+                } else {
+                    selected = pick_family_candidate(family);
+                }
+            }
+            _ => {
+                // Auto: honor an explicit GCC choice, or auto-select only when
+                // exactly one toolchain family is present.
+                if !requested_gcc.is_empty() {
+                    if let Some(found) = candidates
+                        .iter()
+                        .find(|candidate| gcc_matches(&candidate.gcc, &requested_gcc))
+                    {
+                        selected = Some(found.clone());
+                    } else {
+                        let lower = requested_gcc.to_ascii_lowercase();
+                        let inferred = if lower.contains("riscv") {
+                            Some("riscv")
+                        } else if lower.contains("arm-none-eabi") || lower.contains("arm-none-elf") {
+                            Some("arm")
+                        } else {
+                            None
+                        };
+                        if let Some(family) = inferred {
+                            if let Some(gdb) = sibling_gdb_from_gcc(&requested_gcc) {
+                                selected = Some(ToolchainCandidate {
+                                    family: family.to_string(),
+                                    gcc: requested_gcc.clone(),
+                                    gdb,
+                                });
+                            } else {
+                                selected = pick_family_candidate(family);
+                            }
+                        }
+                    }
+                } else {
+                    let families: BTreeSet<String> = candidates
+                        .iter()
+                        .map(|candidate| candidate.family.clone())
+                        .collect();
+                    if families.len() == 1 {
+                        selected = candidates
+                            .iter()
+                            .find(|candidate| !candidate.gdb.is_empty())
+                            .or_else(|| candidates.first())
+                            .cloned();
+                    }
+                }
+            }
+        }
+        let Some(selected) = selected else { return };
+        let mut changed = false;
+        let current_gdb = config.gdb_path.trim().to_string();
+        if !selected.gdb.is_empty()
+            && is_auto_tool_path(&current_gdb, &known_gdbs, "arm-none-eabi-gdb")
+            && !current_gdb.eq_ignore_ascii_case(&selected.gdb)
+        {
+            config.gdb_path = selected.gdb.clone();
+            changed = true;
+        }
+        let current_gcc = config.toolchain_gcc.trim().to_string();
+        if !selected.gcc.is_empty()
+            && is_auto_tool_path(&current_gcc, &known_gccs, "")
+            && !current_gcc.eq_ignore_ascii_case(&selected.gcc)
+        {
+            config.toolchain_gcc = selected.gcc.clone();
+            changed = true;
+        }
+        if changed {
+            let updated = config.clone();
+            self.config = Some(updated.clone());
+            self.save_config();
+            post(&json!({ "type": "config", "config": updated }));
+            post(&json!({
+                "type": "notice",
+                "message": format!(
+                    "Toolchain selection: family={} GCC={} GDB={}",
+                    updated.toolchain_family, updated.toolchain_gcc, updated.gdb_path
+                )
+            }));
+        }
     }
 
     fn native_flash_params(&self, config: &ProjectConfig, tool: &str, file: &str) -> Result<Value, String> {
@@ -2080,20 +2487,25 @@ impl SessionState {
         }
         config.serial_port = port.clone();
         config.serial_baud = baud;
+        apply_serial_connect_overrides(&mut config, message);
         let config = sanitize(config);
         self.config = Some(config.clone());
         self.save_config();
         post(&json!({ "type": "config", "config": config }));
-        let pending = Pending::SerialOpen { port: port.clone(), baud: config.serial_baud };
+        let framing = serial_framing_label(&config);
+        let pending = Pending::SerialOpen {
+            port: port.clone(),
+            baud: config.serial_baud,
+            framing,
+        };
         self.serial_connecting = true;
         self.serial_connect_timed_out = false;
         self.serial_connect_started = Some(Instant::now());
         self.serial_after_seq = 0;
         self.serial_read_pending = false;
         self.serial_overflow_reported = 0;
-        if let Err(error) =
-            self.agent_request("serial.open", json!({ "port": port, "baud": config.serial_baud }), pending)
-        {
+        let open_params = serial_open_params(&config, &port);
+        if let Err(error) = self.agent_request("serial.open", open_params, pending) {
             self.serial_connecting = false;
             self.serial_connect_started = None;
             post_error("serial.connect", &error);
@@ -2658,13 +3070,42 @@ impl SessionState {
             .rsplit(['/', '\\'])
             .next()
             .unwrap_or("firmware");
-        let plan = match scaffold::plan(message, root_name) {
+        let templates = match self.templates.as_ref() {
+            Some(result) => result["templates"].as_array().cloned().unwrap_or_default(),
+            None => Vec::new(),
+        };
+        if templates.is_empty() {
+            post_error(
+                "project.scaffold",
+                "No project templates are loaded. Install a templates/ folder next to the Agent (or set OPENIDEA_EMBEDDED_TEMPLATE_DIRS), then click Refresh templates.",
+            );
+            return;
+        }
+        let requested_id = message
+            .get("templateId")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let template = requested_id
+            .and_then(|id| {
+                templates.iter().find(|template| {
+                    template["id"]
+                        .as_str()
+                        .map(|candidate| candidate.eq_ignore_ascii_case(id))
+                        .unwrap_or(false)
+                })
+            })
+            .or_else(|| templates.first())
+            .cloned()
+            .unwrap_or(Value::Null);
+        let plan = match scaffold::plan_from_template(&template, message, root_name) {
             Ok(plan) => plan,
             Err(error) => {
                 post_error("project.scaffold", &error);
                 return;
             }
         };
+        let template_id = template["id"].as_str().unwrap_or("").to_string();
         let mut conflicts = Vec::new();
         for (path, _) in &plan.files {
             match project.exists(path) {
@@ -2713,6 +3154,8 @@ impl SessionState {
         config.clean_cmd = "cmake --build --preset Debug --target clean".into();
         config.menuconfig_cmd = String::new();
         config.debug_backend = backend.into();
+        config.toolchain_family = plan.core_family.clone();
+        config.toolchain_gcc = String::new();
         config.elf_file = plan.elf_file.clone();
         config.flash_backend = backend.into();
         config.flash_file = plan.elf_file.clone();
@@ -2732,10 +3175,14 @@ impl SessionState {
         self.config = Some(config.clone());
         self.save_config();
         post(&json!({ "type": "config", "config": config }));
+        if let Some(result) = self.toolchain.clone() {
+            self.apply_toolchain_hints(&result);
+        }
         post(&json!({
             "type": "scaffold",
             "ok": true,
             "project": plan.project_name,
+            "templateId": template_id,
             "files": written,
         }));
         post(&json!({ "type": "notice", "message": format!("Created minimal project ({} files).", written.len()) }));
@@ -2830,6 +3277,125 @@ impl SessionState {
                 post(&json!({ "type": "notice", "message": format!("Diagnostics saved: {path}") }));
             }
             Err(error) => post_error("ui.exportDiagnostics", &format!("Cannot save diagnostics: {error}")),
+        }
+    }
+
+    fn op_memory_analyze(&mut self, message: &Value) {
+        let Some(config) = self.config.clone() else {
+            post_error("memory.analyze", "Configuration is not loaded yet");
+            return;
+        };
+        let explicit = message
+            .get("elf")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned);
+        let elf = match explicit.map(Ok).unwrap_or_else(|| self.debug_elf(&config)) {
+            Ok(elf) => elf,
+            Err(error) => {
+                post_error("memory.analyze", &error);
+                return;
+            }
+        };
+        if let Err(error) = self.agent_request("memory.analyze", json!({ "elf": elf }), Pending::MemoryAnalyze) {
+            post_error("memory.analyze", &error);
+        }
+    }
+
+    /// Export quick commands to a JSON file in the plugin data directory and
+    /// open it in an editor tab (same no-extra-permission pattern as serial log).
+    fn op_quick_export(&mut self, message: &Value) {
+        let commands = message
+            .get("commands")
+            .and_then(Value::as_array)
+            .map(|_| {
+                message
+                    .get("commands")
+                    .cloned()
+                    .and_then(|value| serde_json::from_value::<Vec<config::QuickCommand>>(value).ok())
+                    .unwrap_or_else(|| self.config.as_ref().map(|c| c.serial_quick_commands.clone()).unwrap_or_default())
+            })
+            .unwrap_or_else(|| self.config.as_ref().map(|c| c.serial_quick_commands.clone()).unwrap_or_default());
+        let Ok(dir) = host::fs::plugin_dir() else {
+            post_error("serial.quickExport", "The plugin data directory is unavailable");
+            return;
+        };
+        let path = format!(
+            "{}/embedded-serial-quick-commands.json",
+            dir.trim_end_matches(['/', '\\'])
+        );
+        let text = export_quick_commands_json(&commands);
+        match host::fs::write_file(&path, &text) {
+            Ok(()) => {
+                let _ = host::open_editor(&path, None);
+                post(&json!({
+                    "type": "notice",
+                    "message": format!("Exported {} quick command(s): {path}", commands.len()),
+                }));
+            }
+            Err(error) => post_error("serial.quickExport", &format!("Cannot export quick commands: {error}")),
+        }
+    }
+
+    /// Import quick commands from a user-picked JSON file. If the host file
+    /// picker is unavailable, fall back to pasting the JSON into an input dialog.
+    fn op_quick_import(&mut self) {
+        let dialog = FileDialog {
+            save: false,
+            name: None,
+            filters: vec![FileFilter {
+                name: "JSON".into(),
+                extensions: vec!["json".into()],
+            }],
+        };
+        match host::pick_file("Import serial quick commands", &dialog) {
+            Ok(Some(path)) => {
+                if let Err(error) = self.agent_request(
+                    "file.read",
+                    json!({ "path": path }),
+                    Pending::QuickCommandsRead,
+                ) {
+                    post_error("serial.quickImport", &format!("Cannot read {path}: {error}"));
+                }
+            }
+            Ok(None) => {}
+            Err(pick_error) => {
+                let text = match host::input_multiline("Import serial quick commands (JSON)", None) {
+                    Ok(Some(text)) if !text.trim().is_empty() => text,
+                    Ok(_) => return,
+                    Err(error) => {
+                        post_error(
+                            "serial.quickImport",
+                            &format!("Cannot open import dialog: {error} (file picker: {pick_error})"),
+                        );
+                        return;
+                    }
+                };
+                self.apply_quick_import_text(&text);
+            }
+        }
+    }
+
+    fn apply_quick_import_text(&mut self, text: &str) {
+        let Some(mut config) = self.config.clone() else {
+            post_error("serial.quickImport", "Configuration is not loaded yet");
+            return;
+        };
+        match merge_quick_commands(&config.serial_quick_commands, text) {
+            Ok((merged, added, skipped)) => {
+                config.serial_quick_commands = merged;
+                let config = sanitize(config);
+                let total = config.serial_quick_commands.len();
+                self.config = Some(config.clone());
+                self.save_config();
+                post(&json!({ "type": "config", "config": config }));
+                post(&json!({
+                    "type": "notice",
+                    "message": format!("Imported quick commands: added {added}, skipped {skipped} (total {total})."),
+                }));
+            }
+            Err(error) => post_error("serial.quickImport", &error),
         }
     }
 
@@ -3440,6 +4006,56 @@ mod tests {
     }
 
     #[test]
+    fn serial_connect_overrides_and_agent_open_params() {
+        assert_eq!(serial_framing_label(&ProjectConfig::default()), "8N1");
+        let mut config = ProjectConfig::default();
+        config.serial_port = "COM3".into();
+        let message = json!({
+            "port": "COM7",
+            "baud": 57600,
+            "dataBits": 7,
+            "parity": "EVEN",
+            "stopBits": 2,
+            "flowControl": "hardware",
+            "dtr": false,
+            "rts": false
+        });
+        config.serial_port = "COM7".into();
+        config.serial_baud = 57600;
+        apply_serial_connect_overrides(&mut config, &message);
+        let config = sanitize(config);
+        assert_eq!(config.serial_data_bits, 7);
+        assert_eq!(config.serial_parity, "even");
+        assert_eq!(config.serial_stop_bits, "2");
+        assert_eq!(config.serial_flow_control, "hardware");
+        assert!(!config.serial_dtr);
+        assert!(!config.serial_rts);
+        assert_eq!(serial_framing_label(&config), "7E2 RTS/CTS");
+
+        let params = serial_open_params(&config, "COM7");
+        assert_eq!(params["port"], "COM7");
+        assert_eq!(params["baud"], 57600);
+        assert_eq!(params["dataBits"], 7);
+        assert_eq!(params["parity"], "even");
+        assert_eq!(params["stopBits"], "2");
+        assert_eq!(params["flowControl"], "hardware");
+        assert_eq!(params["dtr"], false);
+        assert_eq!(params["rts"], false);
+
+        let mut defaults = ProjectConfig::default();
+        apply_serial_connect_overrides(&mut defaults, &json!({ "port": "COM1" }));
+        assert_eq!(defaults.serial_data_bits, 8);
+        assert_eq!(defaults.serial_parity, "none");
+        assert!(defaults.serial_dtr);
+        assert!(defaults.serial_rts);
+        let default_params = serial_open_params(&defaults, "COM1");
+        assert_eq!(default_params["dataBits"], 8);
+        assert_eq!(default_params["parity"], "none");
+        assert_eq!(default_params["stopBits"], "1");
+        assert_eq!(default_params["flowControl"], "none");
+    }
+
+    #[test]
     fn serial_log_keeps_the_newest_characters_without_splitting_utf8() {
         let mut buffer = String::new();
         push_capped(&mut buffer, "abc温度", 8);
@@ -3893,5 +4509,119 @@ mod tests {
         }));
         assert_eq!(arm.config.as_ref().unwrap().gdb_path, "arm-none-eabi-gdb");
         assert!(view_messages(&host).iter().all(|m| m["type"] != "config"));
+    }
+
+    #[test]
+    fn toolchain_family_selects_matching_candidate_and_preserves_custom_gdb() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let result = json!({
+            "toolchains": [
+                {"family": "arm", "gcc": "C:/Arm/bin/arm-none-eabi-gcc.exe", "gdb": "C:/Arm/bin/arm-none-eabi-gdb.exe"},
+                {"family": "riscv", "gcc": "C:/Rv/bin/riscv-none-elf-gcc.exe", "gdb": "C:/Rv/bin/riscv-none-elf-gdb.exe"}
+            ],
+            "gdb": {"available": true, "program": "arm-none-eabi-gdb"},
+            "armGcc": {"available": true, "program": "arm-none-eabi-gcc"}
+        });
+        let mut session = session_with_config(ProjectConfig {
+            toolchain_family: "riscv".into(),
+            ..Default::default()
+        });
+        session.apply_toolchain_hints(&result);
+        {
+            let config = session.config.as_ref().unwrap();
+            assert_eq!(config.toolchain_gcc, "C:/Rv/bin/riscv-none-elf-gcc.exe");
+            assert_eq!(config.gdb_path, "C:/Rv/bin/riscv-none-elf-gdb.exe");
+        }
+        assert!(view_messages(&host).iter().any(|m| m["type"] == "config" && m["config"]["toolchain_gcc"] == "C:/Rv/bin/riscv-none-elf-gcc.exe"));
+
+        // Switching family replaces previously auto-filled paths.
+        session.config.as_mut().unwrap().toolchain_family = "arm".into();
+        session.apply_toolchain_hints(&result);
+        {
+            let config = session.config.as_ref().unwrap();
+            assert_eq!(config.toolchain_gcc, "C:/Arm/bin/arm-none-eabi-gcc.exe");
+            assert_eq!(config.gdb_path, "C:/Arm/bin/arm-none-eabi-gdb.exe");
+        }
+
+        // An explicit custom GDB path is preserved while GCC follows family.
+        session.config.as_mut().unwrap().gdb_path = "C:/MyTools/custom-gdb.exe".into();
+        session.config.as_mut().unwrap().toolchain_family = "riscv".into();
+        session.apply_toolchain_hints(&result);
+        {
+            let config = session.config.as_ref().unwrap();
+            assert_eq!(config.gdb_path, "C:/MyTools/custom-gdb.exe");
+            assert_eq!(config.toolchain_gcc, "C:/Rv/bin/riscv-none-elf-gcc.exe");
+        }
+    }
+
+    #[test]
+    fn toolchain_family_arm_with_multiple_installs_honors_chosen_gcc() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let result = json!({
+            "toolchains": [
+                {"family": "arm", "gcc": "C:/Arm1/bin/arm-none-eabi-gcc.exe", "gdb": "C:/Arm1/bin/arm-none-eabi-gdb.exe"},
+                {"family": "arm", "gcc": "D:/Arm2/bin/arm-none-eabi-gcc.exe", "gdb": "D:/Arm2/bin/arm-none-eabi-gdb.exe"}
+            ]
+        });
+        let mut session = session_with_config(ProjectConfig {
+            toolchain_family: "arm".into(),
+            toolchain_gcc: "D:/Arm2/bin/arm-none-eabi-gcc.exe".into(),
+            ..Default::default()
+        });
+        session.apply_toolchain_hints(&result);
+        let config = session.config.as_ref().unwrap();
+        assert_eq!(config.toolchain_gcc, "D:/Arm2/bin/arm-none-eabi-gcc.exe");
+        assert_eq!(config.gdb_path, "D:/Arm2/bin/arm-none-eabi-gdb.exe");
+
+        // Selecting by bare filename resolves to the detected full path.
+        let mut by_name = session_with_config(ProjectConfig {
+            toolchain_family: "arm".into(),
+            toolchain_gcc: "arm-none-eabi-gcc.exe".into(),
+            ..Default::default()
+        });
+        by_name.apply_toolchain_hints(&result);
+        assert_eq!(by_name.config.as_ref().unwrap().toolchain_gcc, "C:/Arm1/bin/arm-none-eabi-gcc.exe");
+        assert_eq!(by_name.config.as_ref().unwrap().gdb_path, "C:/Arm1/bin/arm-none-eabi-gdb.exe");
+        assert!(view_messages(&host).iter().any(|m| m["type"] == "config"));
+    }
+
+    #[test]
+    fn toolchain_custom_family_preserves_fields_and_typed_gcc_derives_sibling_gdb() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let result = json!({
+            "toolchains": [
+                {"family": "riscv", "gcc": "C:/Rv/bin/riscv-none-elf-gcc.exe", "gdb": "C:/Rv/bin/riscv-none-elf-gdb.exe"}
+            ]
+        });
+        let mut custom = session_with_config(ProjectConfig {
+            toolchain_family: "custom".into(),
+            gdb_path: "C:/custom/gdb".into(),
+            toolchain_gcc: "C:/custom/gcc".into(),
+            ..Default::default()
+        });
+        custom.apply_toolchain_hints(&result);
+        let config = custom.config.as_ref().unwrap();
+        assert_eq!(config.gdb_path, "C:/custom/gdb");
+        assert_eq!(config.toolchain_gcc, "C:/custom/gcc");
+        assert!(view_messages(&host).iter().all(|m| m["type"] != "config"));
+
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut typed = session_with_config(ProjectConfig {
+            toolchain_family: "riscv".into(),
+            toolchain_gcc: "C:/MyRv/bin/my-riscv-gcc.exe".into(),
+            ..Default::default()
+        });
+        typed.apply_toolchain_hints(&result);
+        let config = typed.config.as_ref().unwrap();
+        assert_eq!(config.toolchain_gcc, "C:/MyRv/bin/my-riscv-gcc.exe");
+        assert_eq!(config.gdb_path, "C:/MyRv/bin/my-riscv-gdb.exe");
+        assert!(view_messages(&host).iter().any(|m| m["type"] == "config"));
+
+        assert_eq!(sibling_gdb_from_gcc("C:/Tools/riscv-none-elf-gcc.exe").as_deref(), Some("C:/Tools/riscv-none-elf-gdb.exe"));
+        assert_eq!(sibling_gdb_from_gcc("riscv-none-elf-gcc").as_deref(), Some("riscv-none-elf-gdb"));
+        assert_eq!(sibling_tool_from_gcc("C:/Tools/arm-none-eabi-gcc.exe", "-g++").as_deref(), Some("C:/Tools/arm-none-eabi-g++.exe"));
+        assert_eq!(sibling_gdb_from_gcc("not-a-compiler"), None);
+        assert!(gcc_matches("C:/Tools/arm-none-eabi-gcc.exe", "arm-none-eabi-gcc"));
+        assert!(!gcc_matches("C:/Tools/arm-none-eabi-gcc.exe", "riscv-none-elf-gcc"));
     }
 }

@@ -170,10 +170,10 @@
 | WP | 内容 | 交付/验收 | 估算 |
 |---|---|---|---|
 | WP5 | 已有工程导入：CMake/Makefile/Eclipse/CubeMX Makefile 流程；提取 include/宏/源文件/链接脚本 | 导入后 Build/Flash/Debug 可用；导入日志列出识别项；失败给手工步骤 | 3–5 人日 |
-| WP6 | 串口增强：USB-CDC 断连识别/自动重连、端口 VID/PID/厂商信息、HEX 显示、发送历史、搜索高亮、RTS/DTR/流控、保存路径选择 | 端口拔插 20 次自动重连；HEX/文本切换正确；历史可重用；原有 S01–S12 不回归 | 3–4 人日 |
-| WP7 | 设备数据增强：CMSIS-Pack 可选导入（内存布局/SVD/J-Link device/组件）、SVD 外设寄存器视图 | 导入后设备选择/内存布局/SVD 自动填充；暂停时可查看外设寄存器；Pack 缺失时无回归 | 4–6 人日 |
-| WP8 | 探针与后端扩展：探针列表/序列号选择、OpenOCD/ST-Link/DAPLink/PyOCD 或通用自定义烧录；probe-rs 多探针选择 | 两个探针同时连接时可选中正确探针；非 J-Link/probe-rs 探针至少可烧录/调试或明确不支持提示 | 4–6 人日 |
-| WP9 | UI 与本地化：中英文界面、Config 高级项折叠、快捷键（Build/Debug/Continue/Halt/Main/串口）、状态条动作化、首次引导 | 中英文切换无明显文案残留；快捷键可在 Settings 看到并自定义；现有布局约束不回归 | 2–3 人日 |
+| WP6 | 串口增强：部分完成——USB 端口 VID/PID/厂商/产品/序列号、发送历史、断线自动重连、RTS/DTR/流控已实现；**暂不实现** HEX 原始字节显示、搜索高亮、保存路径选择 | 已实现项见 U84/U87/U88；HEX/搜索高亮/保存路径选择保留文档，后续可由 AI/贡献者实现；原有 S01–S12 不回归 | 3–4 人日 |
+| WP7 | 设备数据增强：CMSIS-Pack 可选导入（内存布局/SVD/J-Link device/组件）、SVD 外设寄存器视图 —— **暂不实现**（保留文档，后续可由 AI/贡献者实现） | 未实施 | 4–6 人日 |
+| WP8 | 探针与后端扩展：探针列表/序列号选择、OpenOCD/ST-Link/DAPLink/PyOCD 或通用自定义烧录；probe-rs 多探针选择 —— **暂不实现**（保留文档，后续可由 AI/贡献者实现） | 未实施 | 4–6 人日 |
+| WP9 | UI 与本地化：中英文界面、Config 高级项折叠、快捷键（Build/Debug/Continue/Halt/Main/串口）、状态条动作化、首次引导 —— **暂不实现**（保留文档，后续可由 AI/贡献者实现） | 未实施；当前核心布局/文案已收口 | 2–3 人日 |
 
 ---
 
@@ -182,9 +182,12 @@
 | WP | 内容 | 验收 | 估算 |
 |---|---|---|---|
 | WP10 | 工具集：ELF/Map 内存占用视图、栈用量分析、Cppcheck/clang-tidy、单元测试运行器（按需） | 每个工具均为可关闭面板，不影响主流程 | 5–10 人日 |
-| WP11 | 模板/板卡库：常见 Cortex-M 板卡最小工程、RTOS 示例；在线/本地模板 | 至少 2 个真实板卡模板从生成到调试通过 | 3–5 人日 |
+| WP11 | 模板/板卡库：外部模板机制 `templates/<id>/`（含通用 Cortex-M/RV32/RV64 模板）已实现；**暂不实现**常见板卡/RTOS 示例库与在线模板市场 | 通用模板从生成到构建已自动验证；板卡库/在线模板后续可由 AI/贡献者实现 | 3–5 人日 |
 | WP12 | 硬件在环：压力脚本扩展 T01–T12 自动执行/报告，CI 可选硬件 runner | 报告可复现，失败附日志/缓冲计数 | 3–5 人日 |
 | WP13 | 生态：MCP/AI 工具接口、macOS/Linux Agent 完整验证、插件市场发布自动化 | 干净机器安装→授权→构建/调试/串口全流程 | 3–5 人日 |
+
+> **P2 范围决策（2026-12-28）**：P2 中可离线落地的子集已实现（ELF 内存占用视图、Cppcheck/clang-tidy 分析命令、RISC-V 通用最小工程脚手架、串口常用命令导出/导入等计划外增强，见 U85–U89）。
+> 其余 P2/P3 项——**Keil/IAR 工程导入、板卡/RTOS 示例与在线模板库、Live Watch、完整 `.map`/Callgraph/栈用量/单元测试运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构、ARMCC/ARMClang**——**暂不实现**，保留在本文档与 `docs/SPECIFICATION.md` 中，供后续由 AI/贡献者实现；本轮不再投入开发。P1 中未完成的 WP5/WP7/WP8/WP9 同样暂不实现。（通用外部模板机制与 `targets/base` 外置化已实现，见 U91。）
 
 ---
 
@@ -247,7 +250,7 @@
 
 ### Sprint 2（WP2 已实现，自动门禁通过；真板待用户验收）
 
-- Agent：`device.list`（内置常用 Cortex-M 目标 + 外置目标包 `targets/` 中 HC32F460/CIU32L0 等家族、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；probe-rs 自动从外置目标包解析并传入对应 target YAML；目标包校验、J-Link 多对一 `jlink_defaults` 与跨包冲突告警见 `docs/REVIEW_REMEDIATION_PLAN.md`；
+- Agent：`device.list`（当时内置常用 Cortex-M 目标 + 外置目标包 `targets/` 中 HC32F460/CIU32L0 等家族、best-effort `probe-rs chip list`、可选 chip YAML 内存/内核解析；0.2.4 U91 已把 14 项内置目标迁到 `targets/base/`，Agent 不再含内置 MCU 表）；`flash.start` 原生 J-Link Commander / probe-rs download（ELF/HEX/BIN、地址、erase/reset/run、临时脚本清理）；probe-rs 自动从外置目标包解析并传入对应 target YAML；目标包校验、J-Link 多对一 `jlink_defaults` 与跨包冲突告警见 `docs/REVIEW_REMEDIATION_PLAN.md`；
 - 插件：`ProjectConfig` 增加 `flash_backend/flash_file/flash_address/flash_erase/flash_reset/flash_run`，默认 `flash_backend=command` 保证已有工程行为不变；Config 增加目标选择/刷新和 Flash 配置区；
 - 新工程向导：目标选择器、自动 Configure（可关闭）、自动写入 native Flash 配置与 ELF 产物；工程内仍不生成调试脚本；
 - 验证：Agent 新增 flash/device/job cleanup 单测；插件新增 native flash 参数/旧配置迁移/命令回退/配置单测；`verify.ps1` 通过。
@@ -263,3 +266,17 @@
 - 代码与自动测试：WP0–WP4 已实现并通过 `pwsh -File scripts\verify.ps1`。
 - 补充（2026-12-26）：目标数据改为**外置目标包**（`targets/<id>/target.json` + 可选 probe-rs YAML），Agent 不再打包厂商 YAML；已提供 HC32F460（9 型号）和 CIU32L0（含 CIU32L051 全 4 型号，共 18 型号）两个独立目标包，新增家族只需放入目标包目录并刷新目标；自动测试通过。
 - 尚待用户执行的真实验证：新工程真板 Flash→Debug（J-Link/probe-rs 各一次，含 HC32F460KETA 新工程）、条件/日志断点与 Run to Cursor、Watch/内存/反汇编、SmartX/RTxx R03 回归、串口与长时间浸泡、干净环境安装；完成前不得宣称这些项硬件通过。
+
+### P2/P3 当前状态（0.2.4 本地增量，仅本机验证，未提交市场）
+
+- **WP10（部分完成）**：
+  - ELF 内存占用视图：Agent `memory.analyze` 纯 Rust 解析 ELF32/64 sections + symbols（无外部 size/nm 依赖），Config → Tools 显示 Flash/RAM/text/data/bss、sections 与最大符号；
+  - 静态分析：可选 `analyze_cmd`（Cppcheck/clang-tidy），Tools 一键运行，Output 可点击诊断；`toolchain.detect` 报告 cppcheck/clang-tidy 可用性；
+  - 暂不实现：完整 `.map` 文件视图、Callgraph、栈用量分析、单元测试运行器、CMSIS 配置向导（保留文档，后续可由 AI/贡献者实现）。
+- **WP11（部分完成，U91 外部化）**：新工程模板不再硬编码在插件 WASM：`templates/<id>/template.json` + 文件提供模板（仓库含 `generic-cortex-m`、`generic-riscv32`、`generic-riscv64`），Agent 仅 `template.list` 扫描/读取外部目录，插件 `plan_from_template` 通用渲染 `{{placeholder}}` 并校验；引导页 Template/Core 选项由模板 manifest 动态生成。**暂不实现**板卡/RTOS 示例库与在线模板市场；真机待用户验证。
+- **WP12（暂不实现）**：硬件在环 T01–T12 自动报告/CI 硬件 runner 保留文档，暂不实现；硬件验收仍由用户执行，插件不主动操作硬件。
+- **WP13（部分）**：本地打包/签名/校验链已具备并保持“未验证不提交市场”；**暂不实现** MCP/AI 工具接口、macOS 完整验证与市场自动发布（保留文档，后续可由 AI/贡献者实现）。
+- **计划外改进（已完成）**：串口 USB VID/PID/厂商/序列号、发送框 ↑/↓ 历史、断线自动重连（5 次退避，手动断开不重试）、常用命令 JSON 导出/导入（文件选择 + Agent `file.read`，粘贴回退，去重/上限 64）、RISC-V 最小工程脚手架。
+- **U91 外部化**：Agent 删除内置 14 项 MCU 兜底表，迁到普通外置包 `targets/base/target.json`；`device.list` 只扫描外部 targets 包 + `probe-rs chip list`；新建工程模板全部外置 `templates/<id>/template.json` + 文件；插件删除硬编码模板与 core 列表，仅通用渲染/校验；`update-local.ps1` 同步 `targets/` 与 `templates/`，release 增加 `openidea-embedded-templates-<version>.zip`。
+- **明确暂不实现的范围**：Keil/IAR 导入、板卡/RTOS 示例库与在线模板市场、Live Watch、完整 `.map`/Callgraph/栈用量/单元测试运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/STM8/MIPS 等其它架构（以及 P1 未完成的 WP5/WP7/WP8/WP9）；项均保留在 `docs/SPECIFICATION.md` 与本文档中，后续可由 AI/贡献者实现。
+- 自动门禁：Agent 68 测试、插件 65 测试、无头浏览器 45 项、workbench 233 ids、`verify.ps1` 全部通过；真实串口/新工具/ELF/RISC-V 真机验收仍待用户执行。

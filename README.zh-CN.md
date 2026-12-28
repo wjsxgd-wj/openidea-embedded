@@ -2,12 +2,12 @@
 
 [English](README.md) | **简体中文**
 
-面向 Cortex-M / 嵌入式开发的 OpenIDEA 插件与本地原生辅助进程（Agent）：
-把 **工程配置、CMake 构建、烧录、插件内 GDB/MI 调试、彩色串口终端** 收进一个 `Embedded` 工具窗口，
+面向 Cortex-M / RISC-V 嵌入式开发的 OpenIDEA 插件与本地原生辅助进程（Agent）：
+把 **工程配置、CMake 构建、烧录、插件内 GDB/MI 调试、ELF 内存/静态分析工具、彩色串口终端** 收进一个 `Embedded` 工具窗口，
 自带工程自动探测，不依赖某个具体工程。
 
 - 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 与 0.1.63 上运行验证）
-- 当前版本：**0.2.3**（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
+- 当前本地版本：**0.2.4**（本机验证通过，**尚未提交插件市场**，待用户验证；GitHub 最新公开 Release 为 `v0.2.3`）
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
 - 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -50,22 +50,24 @@
 |---|---|---|
 | Preset | 预设下拉、`☆ 设为默认` | 预设来自 `CMakePresets.json`；默认取 `.openidea/settings.toml` 的 `activeProfile` 或第一个预设；工具栏下拉切换后立即生效 |
 | Build | `build_dir`、`elf_pattern` | 默认 `build`、`{build_dir}/*.elf`（有预设时 `{build_dir}/{preset}/*.elf`）；`*`/`?` 通配 |
-| Build | `configure_cmd` `menuconfig_cmd` `build_cmd` `rebuild_cmd` `clean_cmd` `flash_cmd` | 命令模板，占位符 `{preset}` `{build_dir}` `{elf}`；按空格/引号拆分，不经过 shell；`menuconfig_cmd` 留空隐藏按钮 |
+| Build | `configure_cmd` `menuconfig_cmd` `analyze_cmd` `build_cmd` `rebuild_cmd` `clean_cmd` `flash_cmd` | 命令模板，占位符 `{preset}` `{build_dir}` `{elf}` `{cc}` `{cxx}` `{gdb}`；按空格/引号拆分，不经过 shell；`menuconfig_cmd` / `analyze_cmd` 留空隐藏对应按钮 |
+| Tools | `analyze_cmd` + 当前 ELF | 可选 Cppcheck/clang-tidy 命令（Config → Tools “运行分析”，诊断进入 Output 可点击）与直接解析当前 ELF 的内存占用视图 |
 | Debug | `debug_backend` | `jlink`（J-Link GDBServer）或 `probe-rs`（`probe-rs gdb`） |
 | Debug | `jlink_device`、`jlink_gdbserver` | J-Link 器件名（如 `HC32F460xE`）与 `JLinkGDBServerCL` 路径（留空自动查找） |
 | Debug | `probe_rs_chip`、`probe_rs_chip_yaml`、`probe_rs_program` | probe-rs 目标芯片、可选自定义芯片描述 YAML、probe-rs 程序路径 |
 | Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=自动选择可用回环端口，优先 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
 | Debug | `debug_load`、`debug_reset_halt`、`debug_run_to_main`、`debug_build_before_start` | 连接后是否 `load` 下载 ELF、是否复位并暂停、是否在 `main` 停住（类似 IDE 原生调试）、Debug 前是否自动 Build（默认关） |
 | Flash | `flash_backend`、`flash_file`、`flash_address`、`flash_erase`、`flash_reset`、`flash_run` | `command`（旧工程命令回退）、`auto`、`jlink` 或 `probe-rs`；首选产物与 .bin 加载地址。新工程默认走 Agent 原生烧录；probe-rs 只有一个合并的 `--reset` 选项 |
-| Target | 目标配置选择器 / **刷新目标** | 常用 Cortex-M 目标 + 外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML；schema 1/2，schema 2 支持多 Flash/RAM 区域）；选择后填充内核、器件/芯片与主内存布局，仍可手动修改 |
-| Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_line_ending`、`serial_command_gap_ms`、`serial_idle_ms` | 串口面板位置 `right` / `bottom` / `tab`、默认端口/波特率/行尾、发送间隔与 RX 静默等待 |
-| Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`） |
+| Target | 目标配置选择器 / **刷新目标** | 所有目标均来自外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML；schema 1/2，schema 2 支持多 Flash/RAM 区域）；Agent 不含任何内置 MCU 表，`targets/base` 只是普通外置入门包；选择后填充内核、器件/芯片与主内存布局，仍可手动修改 |
+| 新建工程 | 外置模板包 / **刷新模板** | 文件与 Core 选项来自 `templates/<id>/template.json` + 文件（见 [`templates/README.md`](templates/README.md)）；仓库自带通用 Cortex-M、RISC-V RV32/RV64 模板；插件/Agent 不硬编码模板内容或 Core 列表，插件只做 `{{placeholder}}` 渲染、校验并在确认后写入 |
+| Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_data_bits`、`serial_parity`、`serial_stop_bits`、`serial_flow_control`、`serial_dtr`、`serial_rts`、`serial_auto_reconnect`、`serial_line_ending`、`serial_command_gap_ms`、`serial_idle_ms` | 串口面板位置 `right` / `bottom` / `tab`；默认端口/波特率/线路格式（数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS）、意外断线自动重连、行尾、发送间隔与 RX 静默等待——均在串口面板 **⚙ 参数** 中设置 |
+| Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`）；栏头提供 JSON 导出/导入 |
 
 **自动探测（只读）**：首次打开工程时 Agent 的 `project.inspect` 读取 `CMakePresets.json`、
 `.openidea/settings.toml`、`mcu-tools.toml`、`.vscode/launch.json`、`chips/*/chip.cmake`、
 `chips/*/probe-rs/*.yaml`，插件还检查根目录是否有 `Kconfig`（有则生成 `menuconfig` 模板）。
 填充规则只填空的/默认值字段，用户改过的值不会被后续探测覆盖；旧版本保存的配置会自动补齐新增字段。
-`检测工具链` 按钮调用 `toolchain.detect`（ARM 与常见 RISC-V GCC/GDB、CMake、Ninja、probe-rs、J-Link）；当未检测到 ARM GDB 且保存的 GDB 程序仍是 ARM 默认值时，会自动采用检测到的 RISC-V GDB。
+`检测工具链` 按钮调用 `toolchain.detect`（ARM 与常见 RISC-V GCC/GDB，枚举 PATH/Windows 注册表 PATH 中全部候选，以及 CMake、Ninja、probe-rs、J-Link）。Config 新增 **Toolchain** 分组：Toolchain family（`auto/arm/riscv/custom`）与可选 GCC 程序（可下拉选择检测候选或手填路径）；会自动匹配对应 GCC/GDB，但仅更新空值、ARM 默认值或此前自动填入的检测路径，保留显式自定义路径。构建命令可用 `{cc}` 引用所选 GCC。
 `重新检测工程` 重新读取工程文件。
 
 ### 1.3 构建 / 烧录任务
@@ -106,14 +108,16 @@
 ### 1.5 串口终端
 
 - 串口面板位置三选一：**右侧**（默认，占工作区 50% 宽，可拖分隔条）、**下方**、**主区域标签页**。
-- 连接：端口下拉 + `⟳` 刷新、波特率下拉（9600…2000000，支持自定义值）、连接/断开、状态提示。6 秒连接超时会同时复位页面与插件状态；异常断开时 Agent 会回收会话/线程并可立即重连。空闲后的单条命令立即发送；连续排队命令才使用可配置的 TX 间隔 / RX 静默节流（Config → Advanced）。
+- 连接：端口下拉 + `⟳` 刷新（USB 端口在 **⚙ 参数** 中显示 VID:PID/厂商/产品/序列号）、波特率下拉（9600…2000000，支持自定义值）、连接/断开、显示实际格式（如 `8N1`）的状态提示。串口面板的 **⚙ 参数** 折叠区可配置数据位（5–8）、校验（None/Even/Odd）、停止位（1/2）、流控（None / Software XON-XOFF / Hardware RTS-CTS）、DTR/RTS 开关（适配自动复位/下载电路；硬件流控时 RTS 由驱动接管）、**断线重连**（意外断线最多重试 5 次、1–5 s 退避；手动断开不重连）以及 TX 间隔 / RX 空闲等待；修改连接参数后重新连接生效。6 秒连接超时会同时复位页面与插件状态；异常断开时 Agent 会回收会话/线程并可立即或自动重连。空闲后的单条命令立即发送；连续排队命令才使用 TX 间隔 / RX 静默节流。
 - 终端：**ANSI 颜色**（SGR 重置/粗体/暗淡/斜体/下划线/反显、30–37/90–97 前景、40–47/100–107 背景、
   `38;5;n` 256 色、`38;2;r;g;b` 真彩色，按 IDE 明/暗主题自动选色板）、时间戳开关、自动跟随、
   暂停渲染（后台继续缓冲）、关键字过滤、清空、保存日志（写入插件目录并在编辑器打开）、
   同步镜像到 IDE 原生 Output 面板 `embedded-serial` 频道（纯文本，剥离 ANSI 颜色码，跨块半个转义序列也正确处理）。
 - 发送框：多行文本框，默认约 4 行，`⤢` 一键展开/收起，右下角可手动拖高；`Enter` 发送、`Shift+Enter` 换行；
-  行尾选择 CRLF / LF / 无行尾。
+  行尾选择 CRLF / LF / 无行尾；`↑`/`↓` 调出本次会话最近 50 条发送内容（保留当前草稿）。
 - **常用命令栏**（串口右侧，可关闭）：`＋` 新增（名称可选、命令内容、独立结束符 CRLF/LF/无）、`✎` 编辑、`✕` 删除；
+  **导出/导入**：导出为 `{format:"openidea-embedded-quick-commands",version:1,commands:[...]}` JSON（写入插件目录并在编辑器打开），
+  导入通过文件选择器选取 JSON 由 Agent 读取（合并、按 text+ending 去重、最多 64 条；宿主选择器不可用时回退到粘贴 JSON）；
   点击命令即发送 `内容 + 结束符`；显隐状态与列表保存在工程配置里。
 - UTF-8 在 Agent 侧做跨读块解码，不会把多字节字符截断。
 
@@ -135,23 +139,26 @@
 │  └─ src/
 │     ├─ main.rs               # NDJSON 服务循环 + 方法分发 + 异步 toolchain.detect
 │     ├─ jobs.rs               # 长任务管理、有界输出队列与进程树清理
-│     ├─ inspect.rs            # project.inspect / file.stat / file.glob / debugHints / compile_commands
-│     ├─ device.rs             # 外置目标包加载、device.list、probe-rs YAML 解析
+│     ├─ inspect.rs            # project.inspect / file.stat / file.glob / file.read / debugHints / compile_commands
+│     ├─ device.rs             # 外置目标包加载、device.list、probe-rs YAML 解析（无内置 MCU 数据）
+│     ├─ template.rs           # 外置工程模板包扫描/读取（template.list）
+│     ├─ memory.rs             # 纯 Rust ELF32/64 内存占用解析
 │     ├─ flash.rs              # Agent 原生 J-Link Commander / probe-rs download 参数构造
 │     ├─ probe.rs              # probe.list
 │     ├─ serial.rs             # 串口拉取环形缓冲、有序 TX、UTF-8 流式解码
 │     ├─ diag.rs / toolpath.rs # 诊断环 / 合并工具 PATH
 │     └─ debug.rs              # GDB Server + GDB/MI 驱动与 MI 解析器
-├─ targets/                    # 外置 MCU 目标包（target.json + 可选 probe-rs YAML）
+├─ targets/                    # 外置 MCU 目标包（base 入门包 + 厂商包）
+├─ templates/                  # 外置工程模板包（通用 Cortex-M / RISC-V）
 ├─ plugin/                     # OpenIDEA WASM 插件（独立 crate，不在根 workspace）
 │  ├─ plugin.toml              # manifest：视图/命令/主工具栏菜单/能力声明
 │  ├─ icons/*.svg              # 插件与主工具栏图标（彩色）
 │  ├─ src/config.rs            # ProjectConfig、默认值、探测填充、模板展开、命令拆分
-│  ├─ src/scaffold.rs          # 最小 Cortex-M 工程生成器
+│  ├─ src/scaffold.rs          # 通用外置模板渲染与校验（不含内置模板内容）
 │  ├─ src/lib.rs               # 插件逻辑：会话、Agent 桥、任务/调试/串口操作、配置存储
 │  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ docs/                       # 规格、验证记录（U01–U72）与计划
+├─ docs/                       # 规格、验证记录（U01–U91）与计划
 ├─ scripts/                    # verify.ps1/.bat、release.ps1、update-local.ps1、stress_agent.py、check_workbench.py
 ├─ .github/workflows/ci.yml    # CI：Agent 测试/构建、插件 wasm、RustSec 依赖审计
 └─ README.md / README.zh-CN.md
@@ -221,16 +228,18 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 插件 id 为 `wjsxgd.embedded`（发布者 `wjsxgd`）。插件包（`.oiplugin`）里只有 WASM 插件和页面，
 **不含 Agent**；Agent 作为同仓库 GitHub Release 的配套二进制单独下载。
 
-1. **获取 Agent 可执行文件与目标包**：从当前版本的 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）下载：
+1. **获取 Agent 可执行文件、目标包与模板包**：从当前版本的 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）下载：
    - `openidea-embedded-agent-windows-x86_64.exe`（Windows x86-64）或 `openidea-embedded-agent-linux-x86_64`（Linux x86-64）；
-   - `openidea-embedded-targets-<version>.zip`（例如 `openidea-embedded-targets-0.2.3.zip`）；
+   - `openidea-embedded-targets-<version>.zip`（例如 `openidea-embedded-targets-0.2.4.zip`）；
+   - `openidea-embedded-templates-<version>.zip`（例如 `openidea-embedded-templates-0.2.4.zip`）；
    - `SHA256SUMS.txt`，用于校验下载文件（`Get-FileHash -Algorithm SHA256` / `sha256sum`）。
 
-   将 Agent 解压到固定目录（Windows 可改名为 `openidea-embedded-agent.exe` 以便通过 `PATH` 解析），并把 `targets/` 解压到其旁，
-   或把目标包目录复制到 `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / 工程
-   `.openidea/embedded-targets`（完整查找顺序与 `OPENIDEA_EMBEDDED_TARGET_DIRS` 见
-   [`targets/README.md`](targets/README.md)）。目标包 zip 是 HC32F460/CIU32L0 目标配置与 probe-rs 芯片描述所必需的；
-   也可自行从源码编译 Agent（见 3.3）并复制仓库 `targets/` 到其旁。
+   将 Agent 解压到固定目录（Windows 可改名为 `openidea-embedded-agent.exe` 以便通过 `PATH` 解析），并把 `targets/` 与 `templates/` 解压到其旁，
+   或把包目录复制到 `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` 及
+   `%APPDATA%\openidea-embedded\templates` / `~/.config/openidea-embedded/templates` / 工程
+   `.openidea/embedded-targets` / `.openidea/embedded-templates`（完整查找顺序与环境变量见
+   [`targets/README.md`](targets/README.md) 与 [`templates/README.md`](templates/README.md)）。Agent 不含内置 MCU target 表或工程模板；
+   也可自行从源码编译 Agent（见 3.3）并复制仓库 `targets/`、`templates/` 到其旁。
 2. **安装/加载插件**：
    - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`。插件和发布者公钥已登记在官方市场索引中，默认市场下两种方式都可用（若配置了自定义市场地址，该索引也需包含 `wjsxgd` 发布者公钥）；
    - 开发模式：在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本仓库 `plugin` 目录的绝对路径
@@ -312,18 +321,21 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 |---|---|---|
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
-| `toolchain.detect` | `{}` | 异步检测（每个工具 5 秒超时）：`{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, probeRs, jlinkGdbserver, armReady, riscvReady, ready}`，工具项 `{available, program, version?/error?, candidates?}` |
-| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`；加载外置目标包与 probe-rs 芯片表 |
+| `toolchain.detect` | `{}` | 异步检测（每个工具 5 秒超时）：`{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, toolchains[], probeRs, jlinkGdbserver, cppcheck, clangTidy, armReady, riscvReady, ready}`；工具项 `{available, program, version?/error?, candidates?}`，`toolchains[]` 项 `{family, prefix, gcc, gccVersion, gdb, gdbVersion}` |
+| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`；只加载外置目标包（无内置 MCU 表）+ 运行时 `probe-rs chip list` |
+| `template.list` | `{template_dirs?}` | `{templates[{id,name,description,core_family,cores,default_core,variables,files[{path,text}],dir}], warnings[]}`；只扫描外置 `templates/<id>/template.json` 模板包 |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}`（有界诊断环） |
 | `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | 启动 Agent 原生烧录任务 `{jobId}`；J-Link 临时脚本自动清理；省略路径时自动发现 J-Link 工具 |
 | `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`，只读当前工作目录 |
 | `file.stat` | `{path}` | `{exists, path, size?, modifiedMs?}` |
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}`（按修改时间倒序，最多 50；支持每段 `*`/`?`，拒绝 `..`/绝对路径） |
+| `file.read` | `{path}` | `{path, size, text}`（UTF-8 文本文件，最大 1 MiB；允许宿主文件选择器选中的绝对路径） |
+| `memory.analyze` | `{elf}` | `{path, class, endian, entry, sections[], symbols[], summary{flash,ram,text,data,bss,sectionCount,symbolCount}}`；纯 Rust ELF32/64 解析，无外部工具，上限 64 MiB |
 | `probe.list` | `{program?}` | 运行 `<program> list`（10 秒超时）→ `{available, program, exitCode, raw, error}` |
 | `job.start` | `{kind, label?, program, args[]}` | `{jobId}`；子进程流式输出，见通知 |
 | `job.cancel` | `{jobId}` | `{cancelled: bool}`（终止任务进程树） |
-| `serial.list` | `{}` | `{ports:[{port, kind}]}` |
-| `serial.open` | `{port, baud}` | `{sessionId, port, baud}`（8N1，无流控） |
+| `serial.list` | `{}` | `{ports:[{port, kind, vid?, pid?, serialNumber?, manufacturer?, product?}]}`（USB 端口附带元数据） |
+| `serial.open` | `{port, baud, dataBits?, parity?, stopBits?, flowControl?, dtr?, rts?}` | `{sessionId, port, baud, dataBits, parity, stopBits, flowControl, dtr, rts, warnings[]}`（默认 115200 8N1、无流控、DTR/RTS 开启） |
 | `serial.write` | `{sessionId, text, gapMs?, idleMs?}` | `{written, queued:true}`（有序 TX 队列与节流） |
 | `serial.read` | `{sessionId, afterSeq?, maxChunks?, maxBytes?}` | `{chunks[{seq,ts,text}], nextSeq, lastSeq, oldestSeq, droppedBytes, overflow, closed, closedReason?}` |
 | `serial.close` | `{sessionId}` | `{closed, sessionId}` |
@@ -370,19 +382,22 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，59 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表、inspect/glob/stat、
-  job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、外置目标包扫描/校验（schema 1/2、多 Flash/RAM
-  区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域）、原生烧录命令构造/清理与 J-Link 字段校验、GDB/MI 解析
-  （stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
+- Agent（`cargo test --workspace`，68 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表、多安装工具链 PATH 扫描与同目录
+  GDB 识别、inspect/glob/stat/read、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
+  （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
+  外置工程模板包扫描/校验/读取、原生烧录命令构造/清理与 J-Link
+  字段校验、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，60 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换、
-  可编辑 Preset/target_profile 持久化、工具链检测提示自动选择（RISC-V GDB 回退）、ANSI 剥离与跨块、烧录参数/旧命令回退、
-  目标映射歧义、脚手架生成、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息。
-- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在。
+- 插件（`cd plugin; cargo test --release`，65 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+  （含 `{cc}`/`{cxx}`/`{gdb}`）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
+  串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
+  通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息。
+- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 45 项真实 DOM 交互检查（Config 标签含 Tools、Preset、Target、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息、常用命令导出/导入）。
 - 硬件无关模拟压测（`scripts/stress_agent.py`）：
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
   Server 与模拟 GDB/MI 走完 start/查询/断点/continue/halt/读内存/反汇编/stop；`job-cancel` 启动父子进程树并验证取消会杀掉
   子进程且只发送一次 cancelled 退出通知。
+- Config 布局：顶部标签顺序为 **Config / Debug / Output**（Config 为默认页）；Config 内部使用左侧竖排标签栏（**Preset / Build / Flash / Debug / Tools**），Toolchain 与 Probe/Toolchain 放在 Build 页，ELF 内存占用与静态分析放在 Tools 页；字段标签居左、输入/选择控件居右并左对齐，窄窗口自动堆叠，记住上次 Config 子标签。调试寄存器显示 GDB 名称（如 `sp`），SP 快捷按钮不再假设 ARM `r13`；Target 摘要显示多区域数量与全部目标包警告。
 - 纯软件门禁：`pwsh -File scripts/verify.ps1`（单测、wasm 构建、清单/包文件、目标包资产、页面检查、Agent JSON-RPC smoke、
   并发压力、模拟调试/任务取消压测、发布资产 SHA 校验、签名包 `openidea-plugin check`、发版脚本语法与 CI 门禁检查；
   本地装有 `cargo audit` 时追加依赖审计）。
@@ -407,22 +422,33 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 - **调试范围**：已支持运行控制、断点（条件/日志/禁用）、调用栈、局部变量、原始寄存器、GDB 控制台、Watch、
   Memory、只读反汇编、Run to Cursor 与复位到 main；暂不支持 SVD 外设寄存器视图、Live Watch，以及编辑器行号栏断点红点
   （插件在行尾显示 `● BP`；OpenIDEA 原生 DAP 断点与插件断点相互独立）。
-- **目标包**：每个包是含 `target.json` + 可选 probe-rs YAML 的目录；可用 `jlink_defaults` 为多对一 J-Link 器件名指定首选 variant。
+- **目标包**：Agent 不含内置 MCU 表；每个包是外置 `targets/` 下含 `target.json` + 可选 probe-rs YAML 的目录（仓库自带 `targets/base`
+  入门包及 HC32F460/CIU32L0 包）；可用 `jlink_defaults` 为多对一 J-Link 器件名指定首选 variant。
   支持 schema 1/2：schema 2 增加校验过的 `flashRegions`/`ramRegions` 区域数组，probe-rs YAML 的多区域内存映射也会自动展开
-  （例如 HC32F460 的 IROM1/IROM2 + IRAM1/IRAM2）。旧标量字段镜像 region 0，既有目标包保持兼容；新工程脚手架仍使用主
+  （例如 HC32F460 的 IROM1/IROM2 + IRAM1/IRAM2）。旧标量字段镜像 region 0，既有目标包保持兼容；新工程模板仍使用主
   Flash/RAM 对（见 `targets/README.md`）。
-- **RISC-V**：工具链检测覆盖常见 RISC-V GCC/GDB 前缀；ARM GDB 缺失时会自动采用检测到的 RISC-V GDB（不会覆盖用户显式填写的 GDB 路径）；
-  支持 probe-rs YAML/target pack 中 `type: riscv` / `rv32` / `rv64`。Config 的 Preset 与 Target 均为可编辑输入 + 候选列表：
-  未检测到 CMakePresets 时可手填 Preset 并用 `{preset}` 引用；Target 可选择目标配置，也可手动输入目标/芯片名（如 probe-rs RISC-V 芯片名）。
-  Configure/Build 命令仍需在 Config 手工配置（可用 `{build_dir}`/`{preset}`）；寄存器面板仍按编号显示、SP 快捷按钮按 ARM `r13` 取值，
-  脚手架和内置目标包仍以 Cortex-M 为主，RISC-V 真机路径尚未由用户验收。
+- **工程模板**：Agent 不保存模板内容；`template.list` 只扫描/读取外部 `templates/<id>/template.json` 模板包（仓库自带通用
+  Cortex-M、RISC-V RV32/RV64 骨架）。插件用单次 `{{placeholder}}` 替换渲染、校验输出路径/内存，确认后才写入工程；新增或修改模板后点“刷新模板”即可，
+  无需重编译插件/Agent（见 `templates/README.md`）。
+- **RISC-V**：工具链检测覆盖常见 RISC-V GCC/GDB 前缀（枚举全部 PATH 候选）；Config 提供显式 `toolchain_family`/`toolchain_gcc`
+  选择以区分 ARM/RISC-V 及多套工具链安装，自动匹配检测到的 GDB（不覆盖显式自定义路径）；支持 probe-rs YAML/target pack 中
+  `type: riscv` / `rv32` / `rv64`。新工程模板全部来自外置 `templates/<id>/template.json` 包，仓库自带 `generic-cortex-m`、
+  `generic-riscv32`（RV32IMAC/ilp32，`cmake/riscv-gcc.cmake`、`_start` 启动代码、链接脚本）与 `generic-riscv64`
+  （RV64IMAC/lp64）；引导页 Template/Core 选项由模板 manifest 动态生成。Config 的 Preset 与 Target 均为可编辑输入 +
+  候选列表：未检测到 CMakePresets 时可手填 Preset 并用 `{preset}` 引用；连续输入的手动预设名会累积保存到工程 `saved_presets`
+  （最多 32 个），可在顶部下拉、输入候选或已保存预设标签间切换，`{preset}` 始终引用当前选定值；Target 可选择目标配置，也可手动输入
+  目标/芯片名（如 probe-rs RISC-V 芯片名）。Configure/Build 命令仍可在 Config 手工配置（可用
+  `{build_dir}`/`{preset}`/`{cc}`/`{cxx}`/`{gdb}`）；寄存器使用 GDB 名称、SP 快捷按钮为架构中立；仓库目标包以 Cortex-M 起步/厂商示例为主，
+  RISC-V 真实构建/烧录/调试路径尚未由用户验收。
 - **probe-rs 烧录**：`probe-rs download` 只有一个合并的 `--reset` 选项，因此 probe-rs 后端的 Reset/Run 会一起生效，J-Link 则分别处理；
   外置芯片描述会自动从已安装目标包解析。
 - **`menuconfig` 非交互**：工作台的命令任务 stdin 为空，`menuconfig` 这类交互式 TUI 需要终端输入；
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
-- **串口**：8N1、无流控；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）；2 MiB 接收环形缓冲，溢出会显式提示。
+- **串口**：默认 8N1、无流控、DTR/RTS 开启；在串口面板 **⚙ 参数** 中可配置数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS 与可选断线自动重连（serialport 驱动不支持 Mark/Space 校验）；发送历史为本次会话（50 条）；自动重连在意外断开后最多重试 5 次，手动断开不重试；USB 端口 VID/PID/产品信息来自 serialport 驱动（可得时）；常用命令导出到插件目录并在编辑器打开，导入通过宿主文件选择器 + Agent `file.read`（回退粘贴），按 text+ending 去重，最多 64 条；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）；2 MiB 接收环形缓冲，溢出会显式提示。
+- **Tools（ELF 内存/静态分析）**：`memory.analyze` 直接从 ELF 头/节头/符号表统计已分配 sections 与最大符号（不依赖外部 `size`/`nm`）；Flash/RAM 汇总按已分配非 NOBITS/可写节计算，不替代链接器 `.map` 做详细区域/栈分析。Analyze 命令只解析 GCC 风格 `file:line:col: error|warning|note` 诊断；Cppcheck/clang-tidy 需用户自行安装并配置。
+- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.4 不实现。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；最多 64 个断点、32 个 Watch 表达式；串口终端显示最多 4000 行。
-- **平台**：插件 UI 是跨平台的；0.2.3 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
+- **平台**：插件 UI 是跨平台的；0.2.4 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
   真机调试和串口尚未在 Linux 上验证）；macOS 需要另行构建 Agent。
 - **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` / J-Link Commander 由用户自行安装，插件不自动下载。
   J-Link 工具会自动从环境变量、SEGGER 注册表/标准安装目录或已配置的 GDB Server 路径查找（见 1.3 节）；`probe-rs` 可在

@@ -158,9 +158,29 @@
   /* ---------- config pane ---------- */
   .cfg-group .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
   .cfg-group .section:first-child { margin-top: 0; }
-  .cfg-group label.field { display: block; margin: 0 0 7px; font-size: 12px; }
-  .cfg-group label.field > span { display: block; opacity: .7; margin-bottom: 2px; }
+  .cfg-group label.field { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
+                           align-items: center; gap: 8px; margin: 0 0 7px; font-size: 12px; }
+  .cfg-group label.field > span { display: block; opacity: .75; margin-bottom: 0; line-height: 1.35; text-align: left; }
+  .cfg-group label.field > input, .cfg-group label.field > select { width: 100%; min-width: 0; box-sizing: border-box; text-align: left; }
+  .cfg-group label.field > datalist { display: none; }
+  .field-control { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .field-control > input, .field-control > select { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; text-align: left; }
+  .field-control > button { flex: none; }
+  .cfg-group .row label.field { display: flex; align-items: center; gap: 6px; margin: 0; }
+  .cfg-group .row label.field > span { white-space: nowrap; }
+  .cfg-group .row label.field > input, .cfg-group .row label.field > select { flex: 1; min-width: 0; width: auto; }
+  @media (max-width: 760px) {
+    .cfg-group label.field { grid-template-columns: 1fr; gap: 2px; }
+    .cfg-group .row label.field { flex-wrap: wrap; }
+    #config-tabs { width: 78px; padding: 8px 5px; }
+  }
+  .cfg-group select option { text-align: left; }
   .cfg-group .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+#preset-saved-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.preset-chip { display: inline-flex; align-items: center; border: 1px solid var(--openidea-border, rgba(128,128,128,.45)); border-radius: 10px; overflow: hidden; }
+.preset-chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 11px; padding: 2px 6px; }
+.preset-chip button:hover { background: var(--openidea-hover, rgba(128,128,128,.18)); }
+.preset-chip .preset-chip-remove { opacity: .65; padding-left: 3px; padding-right: 5px; }
   .hint { font-size: 11px; opacity: .65; line-height: 1.45; margin: 4px 0; }
 
   /* ---------- serial pane ---------- */
@@ -172,9 +192,18 @@
                 border-bottom: 1px solid var(--openidea-border, #8885);
                 background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
   #serial-bar strong { font-size: 12px; }
+  #serial-settings { flex: none; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap;
+                     padding: 5px 8px; font-size: 11px;
+                     border-bottom: 1px solid var(--openidea-border, #8885);
+                     background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #serial-settings.hidden { display: none; }
+  #serial-settings .sfield { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; margin: 0; }
+  #serial-settings select, #serial-settings input[type="number"] { font-size: 11px; padding: 1px 3px; }
+  #serial-settings .serial-settings-hint { flex-basis: 100%; margin: 0; }
+  #btn-serial-settings.active { border-color: var(--openidea-accent, #4c8dff); }
   #serial-body { flex: 1; min-height: 0; display: flex; }
   #serial-main { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-  #serial-quick { flex: none; width: 176px; min-width: 0; display: flex; flex-direction: column;
+  #serial-quick { flex: none; width: 204px; min-width: 0; display: flex; flex-direction: column;
                   border-left: 1px solid var(--openidea-border, #8885);
                   background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
   .q-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
@@ -204,15 +233,46 @@
   #sendrow .tx-prompt, #sendrow select, #sendrow button { align-self: flex-end; }
   .tx-prompt { font: 11px ui-monospace, Consolas, monospace; opacity: .6; }
 
-  /* ---------- configuration tab (multi-column, balanced) ---------- */
-  #tab-config { overflow: auto; padding: 10px 14px; }
-  #tab-config.active { display: block; }
-  #config-cols { column-width: 270px; column-gap: 24px; }
-  .cfg-group { break-inside: avoid; margin: 0 0 8px; }
+  /* ---------- configuration tab (left section tabs + content pane) ---------- */
+  #tab-config { overflow: hidden; padding: 0; }
+  #tab-config.active { display: flex; flex-direction: row; }
+  #config-shell { flex: 1; min-width: 0; min-height: 0; display: flex; }
+  #config-tabs { flex: none; width: 94px; display: flex; flex-direction: column; gap: 4px; padding: 10px 8px;
+                 border-right: 1px solid var(--openidea-border, #8885);
+                 background: var(--openidea-bg-elevated, transparent); overflow: auto; }
+  .cfg-tab { font-size: 12px; text-align: left; padding: 5px 8px; border-radius: 5px; border: 1px solid transparent;
+             width: 100%; box-sizing: border-box;
+             background: transparent; color: inherit; cursor: pointer; opacity: .72; white-space: nowrap; }
+  .cfg-tab:hover { background: var(--openidea-bg-hover, #8882); opacity: 1; }
+  .cfg-tab.active { border-color: var(--openidea-border, #8886); background: var(--openidea-bg-elevated, var(--openidea-bg, transparent));
+                    opacity: 1; font-weight: 600; }
+  #config-panes { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 10px 14px; }
+  .cfg-pane { display: none; width: 100%; max-width: 900px; }
+  .cfg-pane.active { display: block; }
+  .cfg-group { break-inside: avoid; margin: 0 0 10px; }
   .cfg-group .section { margin-top: 0; text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 600; opacity: .8; }
   .cfg-group .field { margin-bottom: 5px; }
   .cfg-group input.wide, .cfg-group select.wide { padding: 3px 6px; }
   .cfg-group .hint { margin: 2px 0; }
+  .memory-report { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+  .mem-summary { display: flex; flex-wrap: wrap; gap: 6px; }
+  .mem-card { border: 1px solid var(--openidea-border, #8885); border-radius: 5px; padding: 4px 8px; min-width: 92px; }
+  .mem-card .k { font-size: 10px; opacity: .65; }
+  .mem-card .v { font: 600 13px ui-monospace, Consolas, monospace; }
+  .mem-table { border: 1px solid var(--openidea-border, #8885); border-radius: 5px; overflow: hidden; }
+  .mem-row { display: grid; grid-template-columns: minmax(110px, 1.5fr) 72px 70px 96px minmax(60px, 1fr); gap: 8px; align-items: center;
+             font: 11px/1.5 ui-monospace, Consolas, monospace; padding: 2px 6px; border-bottom: 1px solid var(--openidea-border, #8883); }
+  .mem-row.sym { grid-template-columns: minmax(130px, 2fr) 78px 70px 96px minmax(50px, .7fr); }
+  .mem-row:last-child { border-bottom: none; }
+  .mem-row.head { opacity: .68; font-weight: 600; background: var(--openidea-bg-elevated, transparent); }
+  .mem-row .num { text-align: right; }
+  .mem-row .mem-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mem-bar-track { height: 7px; border-radius: 3px; background: var(--openidea-border, #8883); overflow: hidden; }
+  .mem-bar-fill { height: 100%; background: var(--openidea-accent, #4c8dff); border-radius: 3px; }
+  .mem-bar-fill.ram { background: #3fb950; }
+  .mem-bar-fill.flash { background: #d29922; }
+  .mem-section-title { font-size: 11px; font-weight: 600; opacity: .8; margin-top: 2px; }
+  .mem-note { font-size: 11px; opacity: .65; }
   #serial-send-input.expanded { height: 176px; }
 
   .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
@@ -291,26 +351,33 @@
   <div id="onboard" class="hidden">
     <div class="onboard-card">
       <h2>New project</h2>
-      <p class="hint">No CMake build was detected in this folder. Generate a minimal Cortex-M project, or continue to manual setup. Debug support is built into the plugin; no debug scripts are added to the project.</p>
+      <p class="hint">No CMake build was detected in this folder. Pick an external template pack and target profile to generate a minimal project, or continue to manual setup. Templates and targets live in editable external folders; no debug scripts are added to the project.</p>
       <div class="onboard-actions">
         <button id="btn-onboard-generate" class="primary">Generate minimal project</button>
         <button id="btn-onboard-manual">Manual setup</button>
       </div>
       <div id="onboard-form" class="hidden">
-        <label class="field" style="margin:0 0 7px"><span>Target profile (fills core, device/chip and memory layout)</span>
+        <label class="field" style="margin:0 0 7px"><span>Template (from external templates/ packs)</span>
+          <span class="field-control">
+            <select id="onb-template" class="wide"><option value="">(loading templates…)</option></select>
+            <button id="btn-template-refresh" type="button" class="small" title="Re-scan external template packs">刷新</button>
+          </span>
+        </label>
+        <div id="onb-template-info" class="hint"></div>
+        <label class="field" style="margin:0 0 7px"><span>Target profile (from external targets/ packs; fills core, device/chip and memory layout)</span>
           <select id="onb-target" class="wide"><option value="">Custom / manual layout</option></select>
         </label>
         <div class="row">
-          <label class="field" style="margin:0;flex:1"><span>Core</span>
-            <select id="onb-core"><option value="cortex-m0">Cortex-M0</option><option value="cortex-m0plus">Cortex-M0+</option><option value="cortex-m3">Cortex-M3</option><option value="cortex-m4" selected>Cortex-M4</option><option value="cortex-m7">Cortex-M7</option></select>
+          <label class="field" style="margin:0;flex:1"><span>Core (from selected template)</span>
+            <select id="onb-core" class="wide"></select>
           </label>
           <label class="field" style="margin:0;flex:1"><span>Debug backend</span>
             <select id="onb-backend"><option value="jlink">J-Link</option><option value="probe-rs">probe-rs</option></select>
           </label>
         </div>
         <div class="row">
-          <label class="field onb-jlink" style="margin:0"><span>J-Link device</span><input id="onb-device" type="text" list="jlink-devices" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
-          <label class="field onb-probers" style="margin:0"><span>probe-rs chip</span><input id="onb-chip" type="text" list="probe-chips" placeholder="e.g. STM32F407VG" spellcheck="false"></label>
+          <label class="field onb-jlink" style="margin:0"><span>J-Link device</span><input id="onb-device" type="text" list="jlink-devices" placeholder="from target pack or manual" spellcheck="false"></label>
+          <label class="field onb-probers" style="margin:0"><span>probe-rs chip</span><input id="onb-chip" type="text" list="probe-chips" placeholder="from target pack or probe-rs chip" spellcheck="false"></label>
         </div>
         <div class="row">
           <label class="field" style="margin:0;flex:1"><span>Flash start</span><input id="onb-flash-start" type="text" value="0x08000000" spellcheck="false"></label>
@@ -324,7 +391,7 @@
         <div class="row" style="margin-bottom:5px">
           <label class="chk"><input type="checkbox" id="onb-autoconfigure" checked>Configure after creation (shows CMake errors in Output)</label>
         </div>
-        <p class="hint">Create files writes CMakeLists.txt, CMakePresets.json, cmake/arm-gcc.cmake, .openidea/settings.toml (enables the Debug CMake preset for OpenIDEA's native build panel), startup/startup.s, linker.ld, src/main.c, README.md and .gitignore (never overwrites existing files; generic Cortex-M startup only, add your board SDK for peripheral init). Flash and debug are handled by the plugin/Agent with no project debug scripts. Or use an existing ELF with the selected debug backend above and skip project generation.</p>
+        <p class="hint">Create files renders the selected external template pack (files and placeholders are defined in templates/&lt;id&gt;/template.json) with the chosen core, memory layout and names, then writes the result only after your click. Existing files are never overwritten. Flash and debug are handled by the plugin/Agent with no project debug scripts. Or use an existing ELF with the selected debug backend above and skip project generation.</p>
         <div class="onboard-actions">
           <button id="btn-onboard-create" class="primary">Create files</button>
           <button id="btn-onboard-use-elf">Use this ELF</button>
@@ -337,9 +404,9 @@
     <div id="upper-row">
       <main id="main-col">
         <div class="tabs">
-          <button class="tab active" data-tab="output">Output</button>
+          <button class="tab active" data-tab="config"><svg class="ico"><use href="#i-gear"/></svg>Config</button>
           <button class="tab" data-tab="debug">Debug</button>
-          <button class="tab" data-tab="config"><svg class="ico"><use href="#i-gear"/></svg>Config</button>
+          <button class="tab" data-tab="output">Output</button>
           <button class="tab" id="tab-btn-serial" data-tab="serialpane" hidden>Serial</button>
           <span class="spacer"></span>
           <select id="serial-position" title="串口面板位置">
@@ -349,7 +416,7 @@
           </select>
         </div>
         <div id="main-body">
-          <div id="tab-output" class="tabpane active"><div id="build-problems" class="hidden"></div><pre id="build-log" class="log"></pre></div>
+          <div id="tab-output" class="tabpane"><div id="build-problems" class="hidden"></div><pre id="build-log" class="log"></pre></div>
           <div id="tab-debug" class="tabpane">
             <div id="debug-grid">
               <div class="dbg-box">
@@ -414,22 +481,43 @@
               <div id="debug-console" class="list"></div>
             </div>
           </div>
-          <div id="tab-config" class="tabpane">
-            <div id="config-cols">
+          <div id="tab-config" class="tabpane active">
+            <div id="config-shell">
+              <nav id="config-tabs" aria-label="Config sections">
+                <button class="cfg-tab active" data-cfg-tab="preset">Preset</button>
+                <button class="cfg-tab" data-cfg-tab="build">Build</button>
+                <button class="cfg-tab" data-cfg-tab="flash">Flash</button>
+                <button class="cfg-tab" data-cfg-tab="debug">Debug</button>
+                <button class="cfg-tab" data-cfg-tab="tools">Tools</button>
+              </nav>
+              <div id="config-panes">
+              <div class="cfg-pane active" data-cfg-pane="preset">
               <section class="cfg-group">
-                <div class="section">Preset</div>
+                <div class="section">Preset list &amp; defaults</div>
                 <div class="row">
-                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="选择或手填 preset（如 Debug / riscv）" spellcheck="false">
+                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="选择或输入 preset（如 Debug / riscv / Release）" spellcheck="false">
                   <datalist id="preset-options"></datalist>
+                  <button id="btn-preset-save" title="Save the typed preset into this project's preset list">＋ 保存预设</button>
                   <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
+                </div>
+                <div class="row hidden" id="preset-saved-row">
+                  <span class="hint">已保存预设：</span>
+                  <span id="preset-saved-list"></span>
+                  <button id="btn-preset-clear" class="small" title="Remove all saved manual presets (current preset stays)">清空</button>
                 </div>
                 <div class="hint" id="default-info"></div>
                 <div class="hint" id="detected-info"></div>
-                <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code>（以及根目录 <code>Kconfig</code>）生成默认值；修改自动保存到插件存储，不改工程文件。未检测到预设时也可在上方手填，并用 <code>{preset}</code> 在命令/ELF 规则中引用。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，按空格/引号拆分，不经过 shell。</p>
+                <p class="hint">可连续输入不同预设名并按 Enter / 点“保存预设”累积；检测到的预设自动出现在候选中，无需重复保存；<code>{preset}</code> 始终引用当前选定值。</p>
+                <details class="hint">
+                  <summary>检测规则与命令占位符</summary>
+                  首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code>（以及根目录 <code>Kconfig</code>）生成默认值；修改自动保存到插件存储，不改工程文件。手动预设最多保存 32 个。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code> <code>{cc}</code> <code>{cxx}</code> <code>{gdb}</code>，按空格/引号拆分，不经过 shell。
+                </details>
               </section>
+              </div>
 
+              <div class="cfg-pane" data-cfg-pane="build">
               <section class="cfg-group">
-                <div class="section">Build</div>
+                <div class="section">Build commands</div>
                 <label class="field"><span>Build directory</span><input id="cfg-build_dir" class="wide" type="text" spellcheck="false"></label>
                 <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>, <code>*</code>)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
                 <label class="field"><span>Preferred ELF artifact</span><select id="cfg-elf_file" class="wide"><option value="">Auto (first match)</option></select></label>
@@ -438,10 +526,42 @@
                 <label class="field"><span>Build</span><input id="cfg-build_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Rebuild</span><input id="cfg-rebuild_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Clean</span><input id="cfg-clean_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <details class="hint">
+                  <summary>RISC-V / 无 CMakePresets 命令示例</summary>
+                  Configure: <code>cmake -S . -B {build_dir} -G Ninja -DCMAKE_C_COMPILER={cc} -DCMAKE_CXX_COMPILER={cxx}</code><br>
+                  Build: <code>cmake --build {build_dir}</code> · Rebuild: <code>cmake --build {build_dir} --clean-first</code> · Clean: <code>cmake --build {build_dir} --target clean</code><br>
+                  ELF pattern: <code>{build_dir}/*.elf</code>；如工程有专用 CMake toolchain 文件，请按工程实际参数调整。
+                </details>
               </section>
 
               <section class="cfg-group">
-                <div class="section">Flash</div>
+                <div class="section">Toolchain</div>
+                <label class="field"><span>Toolchain family</span>
+                  <select id="cfg-toolchain_family" class="wide">
+                    <option value="auto">Auto (detect)</option>
+                    <option value="arm">ARM (Cortex-M / arm-none-eabi)</option>
+                    <option value="riscv">RISC-V (riscv-none-elf / rv32 / rv64)</option>
+                    <option value="custom">Custom / manual</option>
+                  </select>
+                </label>
+                <label class="field"><span>GCC program (optional; choose detected or type path; available as <code>{cc}</code>)</span>
+                  <input id="cfg-toolchain_gcc" class="wide" type="text" list="gcc-options" spellcheck="false" placeholder="Auto / detected GCC path">
+                  <datalist id="gcc-options"></datalist>
+                </label>
+                <p class="hint">选择 family 或 GCC 后按最近一次“检测工具链”结果自动匹配同目录 GDB（不会覆盖手写的自定义 GDB/GCC 路径）；若尚未检测或刚重启，请先点下方“检测工具链”。检测会列出 PATH/注册表 PATH 中所有 ARM/RISC-V 匹配项。GCC 路径可在 Configure/Build 命令中用 <code>{cc}</code>（C++ 用 <code>{cxx}</code>，GDB 用 <code>{gdb}</code>）引用。</p>
+                <div class="hint" id="toolchain-summary"></div>
+              </section>
+
+              <section class="cfg-group">
+                <div class="section">Probe / Toolchain</div>
+                <div class="row"><button id="btn-toolchain" title="Detect ARM/RISC-V GCC/GDB, CMake, Ninja, probe-rs and J-Link">检测工具链</button><button id="btn-toolchain-reset" title="Reset toolchain family/GCC/GDB to automatic">恢复自动工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-devices" title="Refresh target profiles and probe-rs chip list">刷新目标</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
+                <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:140px;overflow:auto;opacity:.85"></pre>
+              </section>
+              </div>
+
+              <div class="cfg-pane" data-cfg-pane="flash">
+              <section class="cfg-group">
+                <div class="section">Flash settings</div>
                 <label class="field"><span>Flash method</span>
                   <select id="cfg-flash_backend" class="wide">
                     <option value="command">Custom command / project target (legacy)</option>
@@ -459,25 +579,36 @@
                   <label class="chk"><input type="checkbox" id="cfg-flash_reset">Reset after</label>
                   <label class="chk"><input type="checkbox" id="cfg-flash_run">Run after</label>
                 </div>
-                <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from Debug below. Agent runs the programmer directly; no project flash script is needed. probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
+                <div class="row" style="margin-bottom:5px">
+                  <button id="btn-flash-probe" type="button" class="small" title="Detect connected probes">检测探针</button>
+                  <span id="flash-probe-info" class="hint"></span>
+                </div>
+                <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from the <b>Debug</b> tab in Config. Agent runs the programmer directly; no project flash script is needed. probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
               </section>
+              </div>
 
+              <div class="cfg-pane" data-cfg-pane="debug">
               <section class="cfg-group">
                 <div class="section">Debug · backend</div>
                 <label class="field"><span>Target profile (选择目标或手动输入目标/芯片名；fills device/chip; manual fields remain editable)</span>
-                  <input id="cfg-target-select" class="wide" type="text" list="target-profiles" placeholder="Custom / manual（选择目标或手动输入目标/芯片名，如 riscv 芯片名）" spellcheck="false">
+                  <span class="field-control">
+                    <input id="cfg-target-select" type="text" list="target-profiles" placeholder="Custom / manual（选择目标或手动输入目标/芯片名，如 riscv 芯片名）" spellcheck="false">
+                    <button id="btn-target-clear" type="button" class="small" title="Clear target profile/device/chip/YAML">清除</button>
+                  </span>
                   <datalist id="target-profiles"></datalist>
                 </label>
                 <div class="hint" id="device-info"></div>
+                <div class="hint" id="device-warnings" style="color:#d29922;white-space:pre-wrap"></div>
+                <p class="hint">选择已知目标会填充 J-Link device / probe-rs chip / YAML；手填自定义目标会同时写入两者，如名称不同可在下方按 Backend 分别修改。</p>
                 <label class="field"><span>Backend</span>
                   <select id="cfg-debug_backend" class="wide">
                     <option value="jlink">J-Link GDB Server</option>
                     <option value="probe-rs">probe-rs gdb</option>
                   </select>
                 </label>
-                <label class="field" data-backend="jlink"><span>J-Link device (e.g. HC32F460xE)</span><input id="cfg-jlink_device" class="wide" type="text" list="jlink-devices" spellcheck="false"></label>
+                <label class="field" data-backend="jlink"><span>J-Link device (from target pack or manual)</span><input id="cfg-jlink_device" class="wide" type="text" list="jlink-devices" spellcheck="false"></label>
                 <label class="field" data-backend="jlink"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
-                <label class="field" data-backend="probe-rs"><span>probe-rs chip (e.g. HC32F460KETA)</span><input id="cfg-probe_rs_chip" class="wide" type="text" list="probe-chips" spellcheck="false" placeholder="STM32F407VG"></label>
+                <label class="field" data-backend="probe-rs"><span>probe-rs chip (from target pack or manual)</span><input id="cfg-probe_rs_chip" class="wide" type="text" list="probe-chips" spellcheck="false" placeholder="from target pack / probe-rs chip"></label>
                 <label class="field" data-backend="probe-rs"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
                 <label class="field" data-backend="probe-rs"><span>probe-rs program</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
               </section>
@@ -485,13 +616,18 @@
               <section class="cfg-group">
                 <div class="section">Debug · target</div>
                 <div class="row" style="margin-bottom:6px">
-                  <label class="field" style="margin:0;flex:1;min-width:80px"><span>Protocol</span>
+                  <label class="field" style="margin:0;flex:1;min-width:150px"><span>Protocol</span>
                     <select id="cfg-debug_protocol" class="wide"><option value="swd">SWD</option><option value="jtag">JTAG</option></select>
                   </label>
-                  <label class="field" style="margin:0;width:84px"><span>Speed kHz</span><input id="cfg-debug_speed" class="wide" type="number" min="100" max="50000" step="100"></label>
-                  <label class="field" style="margin:0;width:84px"><span>Port (0=auto)</span><input id="cfg-debug_port" class="wide" type="number" min="0" max="65535"></label>
+                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Speed kHz</span><input id="cfg-debug_speed" class="wide" type="number" min="100" max="50000" step="100"></label>
+                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Port (0=auto)</span><input id="cfg-debug_port" class="wide" type="number" min="0" max="65535"></label>
                 </div>
-                <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb / riscv-none-elf-gdb"></label>
+                <label class="field"><span>GDB program</span>
+                  <span class="field-control">
+                    <input id="cfg-gdb_path" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb / riscv-none-elf-gdb">
+                    <button id="btn-gdb-reset" type="button" class="small" title="Reset GDB program to arm-none-eabi-gdb">默认</button>
+                  </span>
+                </label>
                 <div class="row" style="margin-bottom:5px">
                   <label class="chk"><input type="checkbox" id="cfg-debug_build_before_start">Build before Debug（先构建再启动调试）</label>
                 </div>
@@ -505,20 +641,30 @@
                   <label class="chk"><input type="checkbox" id="cfg-debug_run_to_main">启动后运行到 main（tbreak main + continue）</label>
                 </div>
               </section>
+              </div>
 
-              <details class="cfg-group">
-                <summary class="section">Advanced</summary>
-                <div class="row">
-                  <label class="field" style="margin:0;flex:1;min-width:80px"><span>Serial TX gap (ms)</span><input id="cfg-serial_command_gap_ms" class="wide" type="number" min="0" max="5000" step="5"></label>
-                  <label class="field" style="margin:0;flex:1;min-width:80px"><span>Wait for RX idle (ms)</span><input id="cfg-serial_idle_ms" class="wide" type="number" min="0" max="5000" step="5"></label>
-                </div>
-              </details>
-
+              <div class="cfg-pane" data-cfg-pane="tools">
               <section class="cfg-group">
-                <div class="section">Probe / Toolchain</div>
-                <div class="row"><button id="btn-toolchain" title="Detect ARM/RISC-V GCC/GDB, CMake, Ninja, probe-rs and J-Link">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-devices" title="Refresh target profiles and probe-rs chip list">刷新目标</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
-                <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:96px;overflow:auto;opacity:.85"></pre>
+                <div class="section">Memory usage (ELF)</div>
+                <div class="row" style="margin-bottom:5px;align-items:center;flex-wrap:wrap">
+                  <button id="btn-memory-analyze" type="button" class="primary small" title="Parse the current ELF directly (no external size/nm needed)">分析当前 ELF</button>
+                  <span id="memory-elf-hint" class="hint" style="margin:0"></span>
+                </div>
+                <div id="memory-report" class="memory-report">
+                  <p class="hint">点击“分析当前 ELF”查看 Flash/RAM 占用、各段大小与最大符号；直接解析 ELF 文件，不需要工程脚本或额外的 size/nm 工具。</p>
+                </div>
               </section>
+              <section class="cfg-group">
+                <div class="section">Static analysis (Cppcheck / clang-tidy)</div>
+                <label class="field"><span>Analyze command（留空则隐藏运行分析）</span><input id="cfg-analyze_cmd" class="wide mono" type="text" spellcheck="false" placeholder="cppcheck --enable=warning,style --template=gcc --quiet ."></label>
+                <div class="row" style="margin-bottom:5px">
+                  <button id="btn-analyze-run" type="button" class="small" title="Run the configured analyzer; diagnostics appear in Output and are clickable">运行分析</button>
+                  <span id="analyze-hint" class="hint" style="margin:0"></span>
+                </div>
+                <p class="hint">命令按空格/引号拆分为 argv（不经过 shell），支持 <code>{build_dir}</code> / <code>{preset}</code> / <code>{cc}</code> / <code>{cxx}</code> / <code>{gdb}</code>；输出中的 <code>file:line:col: error|warning|note</code> 会解析为可点击问题。Cppcheck 建议加 <code>--template=gcc</code>，clang-tidy 默认即 GCC 风格。可在 Build → 检测工具链中查看 cppcheck / clang-tidy 是否可用。</p>
+              </section>
+              </div>
+              </div>
             </div>
           </div>
           <div id="tab-serialpane" class="tabpane"></div>
@@ -543,6 +689,7 @@
     <select id="serial-port" title="Serial port" style="max-width:120px"></select>
     <button id="btn-ports" title="Refresh ports">⟳</button>
     <select id="serial-baud" title="Baud rate"></select>
+    <button id="btn-serial-settings" class="small" title="展开串口参数：数据位 / 校验 / 停止位 / 流控 / DTR / RTS / TX 间隔 / RX 空闲">⚙ 参数</button>
     <button id="btn-serial-connect" class="primary">连接</button>
     <span id="serial-status" class="status muted"></span>
     <span class="spacer"></span>
@@ -555,6 +702,37 @@
     <button id="btn-output" class="small" title="在 IDE Output 面板显示（纯文本）">输出窗口</button>
     <button id="btn-quick-toggle" class="small active" title="显示 / 隐藏常用命令栏">常用命令</button>
   </header>
+  <div id="serial-settings" class="hidden">
+    <label class="sfield"><span>数据位</span>
+      <select id="serial-data-bits" title="数据位（5-8，默认 8）">
+        <option value="8">8</option><option value="7">7</option><option value="6">6</option><option value="5">5</option>
+      </select>
+    </label>
+    <label class="sfield"><span>校验</span>
+      <select id="serial-parity" title="校验位（默认 None；支持 None/Even/Odd）">
+        <option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option>
+      </select>
+    </label>
+    <label class="sfield"><span>停止位</span>
+      <select id="serial-stop-bits" title="停止位（默认 1）">
+        <option value="1">1</option><option value="2">2</option>
+      </select>
+    </label>
+    <label class="sfield"><span>流控</span>
+      <select id="serial-flow" title="流控（默认 None）">
+        <option value="none">None</option>
+        <option value="software">Software (XON/XOFF)</option>
+        <option value="hardware">Hardware (RTS/CTS)</option>
+      </select>
+    </label>
+    <label class="chk" title="DTR（部分板卡用于复位/下载/使能；默认开启）"><input type="checkbox" id="serial-dtr" checked>DTR</label>
+    <label class="chk" title="RTS（部分板卡用于复位/启动；默认开启，硬件流控时由驱动接管）"><input type="checkbox" id="serial-rts" checked>RTS</label>
+    <label class="chk" title="串口意外断开（如 USB-CDC 复位/拔插）后自动尝试重新连接；手动断开不会重连"><input type="checkbox" id="serial-auto-reconnect">断线重连</label>
+    <label class="sfield"><span>TX 间隔(ms)</span><input id="serial-tx-gap" type="number" min="0" max="5000" step="5" style="width:64px" title="连续排队发送之间的最小间隔；0 表示不额外等待"></label>
+    <label class="sfield"><span>RX 空闲(ms)</span><input id="serial-idle" type="number" min="0" max="5000" step="5" style="width:64px" title="发送下一条排队命令前等待接收静默的毫秒数"></label>
+    <div class="serial-settings-hint hint" id="serial-port-info" style="flex-basis:100%;margin:0"></div>
+    <div class="serial-settings-hint hint" id="serial-settings-hint"></div>
+  </div>
   <div id="serial-body">
     <div id="serial-main">
       <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
@@ -574,6 +752,8 @@
       <div class="q-head">
         <span>常用命令</span>
         <span class="spacer"></span>
+        <button id="btn-quick-export" class="small" title="导出常用命令为 JSON 并在编辑器打开">导出</button>
+        <button id="btn-quick-import" class="small" title="选择 JSON 文件导入常用命令（重复项自动跳过）">导入</button>
         <button id="btn-quick-add" class="small" title="新增常用命令">＋</button>
         <button id="btn-quick-close" class="small" title="关闭常用命令栏">✕</button>
       </div>
@@ -605,13 +785,13 @@
   const $ = (id) => document.getElementById(id);
   const send = (op, extra = {}) => window.embeddedUi.send(op, { ...extra });
 
-  const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "build_cmd", "rebuild_cmd",
+  const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "analyze_cmd", "build_cmd", "rebuild_cmd",
     "clean_cmd", "flash_cmd", "flash_file", "flash_address", "probe_rs_program", "jlink_device", "jlink_gdbserver",
-    "probe_rs_chip", "probe_rs_chip_yaml", "gdb_path"];
-  const NUM_FIELDS = ["debug_speed", "debug_port", "serial_command_gap_ms", "serial_idle_ms"];
-  const SELECT_FIELDS = ["debug_backend", "debug_protocol", "flash_backend"];
+    "probe_rs_chip", "probe_rs_chip_yaml", "gdb_path", "toolchain_gcc"];
+  const NUM_FIELDS = ["debug_speed", "debug_port"];
+  const SELECT_FIELDS = ["debug_backend", "debug_protocol", "flash_backend", "toolchain_family"];
   const CHECK_FIELDS = ["debug_build_before_start", "debug_load", "debug_reset_halt", "debug_run_to_main", "flash_erase", "flash_reset", "flash_run"];
-  const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash"]);
+  const JOB_OPS = new Set(["build.configure", "build.menuconfig", "build.build", "build.rebuild", "build.clean", "build.flash", "build.buildFlash", "analyze.run"]);
   const BAUD_CHOICES = [9600, 19200, 38400, 57600, 115200, 230400, 460800, 921600, 1000000, 2000000];
   const BUILD_LOG_CAP = 400000;
   const SERIAL_LINES_CAP = 4000;
@@ -632,7 +812,8 @@
 
   // serial state
   let lastPorts = [];
-  let activeTab = "output";
+  let activeTab = "config";
+  let activeConfigTab = "preset";
   let quickCommands = [];
   let quickVisible = true;
   let lastElf = null;
@@ -643,6 +824,8 @@
   let devicePacks = [];
   let deviceJlinkDefaults = {};
   let deviceWarnings = [];
+  let templates = [];
+  let templateWarnings = [];
   let buildDiagnostics = [];
   let quickEditing = -1;
   let serialLines = [];
@@ -659,6 +842,14 @@
   let serialFastUntil = 0;
   let serialConnectTimer = null;
   let serialRenderQueued = false;
+  let serialHistory = [];
+  let serialHistoryIndex = -1;
+  let serialHistoryDraft = "";
+  let serialAutoReconnectTimer = null;
+  let serialReconnectAttempts = 0;
+  let serialUserDisconnect = false;
+  let lastPortMeta = {};
+  let memoryReport = null;
   let lastThemeCheck = 0;
 
   // debug state
@@ -694,10 +885,112 @@
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
   }
 
+  function savedPresets() {
+    return (cfg && Array.isArray(cfg.saved_presets) ? cfg.saved_presets : [])
+      .map((name) => String(name || "").trim())
+      .filter(Boolean);
+  }
+
   function presetNames(extra) {
-    const names = [...presets];
-    if (extra && !names.includes(extra)) names.push(extra);
+    const names = [];
+    const add = (value) => {
+      const name = String(value || "").trim();
+      if (name && !names.some((existing) => existing.toLowerCase() === name.toLowerCase())) {
+        names.push(name);
+      }
+    };
+    for (const name of savedPresets()) add(name);
+    for (const name of presets) add(name);
+    add(extra);
     return names;
+  }
+
+  function rememberPreset(target, name) {
+    const clean = String(name || "").trim();
+    if (!clean) return target;
+    if (presets.some((preset) => String(preset || "").trim().toLowerCase() === clean.toLowerCase())) {
+      return target;
+    }
+    const list = Array.isArray(target.saved_presets) ? target.saved_presets.slice() : [];
+    if (!list.some((item) => String(item || "").trim().toLowerCase() === clean.toLowerCase())) {
+      if (list.length >= 32) {
+        toast("已保存预设最多 32 个，请先移除不用的预设", true);
+        return target;
+      }
+      list.push(clean);
+      target.saved_presets = list;
+    }
+    return target;
+  }
+
+  function renderSavedPresets() {
+    const row = $("preset-saved-row");
+    const list = $("preset-saved-list");
+    const names = savedPresets();
+    list.textContent = "";
+    row.classList.toggle("hidden", names.length === 0);
+    for (const name of names) {
+      const chip = document.createElement("span");
+      chip.className = "preset-chip";
+      const pick = document.createElement("button");
+      pick.type = "button";
+      pick.textContent = name;
+      pick.title = "选择此预设为当前预设";
+      pick.addEventListener("click", () => {
+        if (!cfg) return;
+        $("cfg-preset").value = name;
+        cfg = collectConfig();
+        fillPresetOptions(name);
+        renderSavedPresets();
+        defaultUi();
+        saveConfig();
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "preset-chip-remove";
+      remove.textContent = "×";
+      remove.title = "从已保存预设中移除";
+      remove.addEventListener("click", () => {
+        if (!cfg) return;
+        const next = collectConfig();
+        const wasCurrent = String(next.preset || "").trim().toLowerCase() === name.toLowerCase();
+        next.saved_presets = savedPresets().filter((item) => item !== name);
+        cfg = next;
+        send("config.save", { config: next });
+        renderSavedPresets();
+        fillPresetOptions(next.preset);
+        if (wasCurrent) toast("已从保存列表移除；当前预设值仍保留", false);
+      });
+      chip.append(pick, remove);
+      list.appendChild(chip);
+    }
+  }
+
+  function saveTypedPreset() {
+    if (!cfg) return;
+    const name = $("cfg-preset").value.trim();
+    if (!name) {
+      toast("请输入预设名称", true);
+      return;
+    }
+    const current = String(cfg.preset || "").trim();
+    const isDetected = presets.some((preset) => String(preset || "").trim().toLowerCase() === name.toLowerCase());
+    const wasSaved = savedPresets().some((item) => item.toLowerCase() === name.toLowerCase());
+    const next = collectConfig();
+    if (current === name && (isDetected || wasSaved)) {
+      cfg = next;
+      fillPresetOptions(name);
+      renderSavedPresets();
+      defaultUi();
+      return;
+    }
+    const updated = rememberPreset(next, name);
+    updated.preset = name;
+    cfg = updated;
+    send("config.save", { config: next });
+    fillPresetOptions(name);
+    renderSavedPresets();
+    defaultUi();
   }
 
   function fillPresetSelect(sel, current) {
@@ -742,6 +1035,29 @@
     }
     $("btn-config").classList.toggle("active", name === "config");
     if (name === "serialpane" && !serialPausedRender) renderSerial(true);
+  }
+
+  const CONFIG_TABS = ["preset", "build", "flash", "debug", "tools"];
+
+  function readConfigTab() {
+    try {
+      const value = window.localStorage.getItem("openidea.embedded.configTab");
+      return CONFIG_TABS.includes(value) ? value : "preset";
+    } catch {
+      return "preset";
+    }
+  }
+
+  function activateConfigTab(name) {
+    const valid = CONFIG_TABS.includes(name) ? name : "preset";
+    activeConfigTab = valid;
+    try { window.localStorage.setItem("openidea.embedded.configTab", valid); } catch {}
+    for (const button of document.querySelectorAll(".cfg-tab")) {
+      button.classList.toggle("active", button.dataset.cfgTab === valid);
+    }
+    for (const pane of document.querySelectorAll(".cfg-pane")) {
+      pane.classList.toggle("active", pane.dataset.cfgPane === valid);
+    }
   }
 
   function applySerialPlacement(pos) {
@@ -805,6 +1121,173 @@
     fillPresetSelect($("preset-quick"), cfg ? cfg.preset : "");
     const hasMenuconfig = !!(cfg && cfg.menuconfig_cmd && cfg.menuconfig_cmd.trim());
     $("btn-menuconfig").hidden = !hasMenuconfig;
+    syncToolsUi();
+  }
+
+  function currentElfLabel() {
+    if (cfg && cfg.elf_file) return cfg.elf_file;
+    if (lastElf && Array.isArray(lastElf.matches) && lastElf.matches.length) {
+      const preferred = lastElf.matches.find((item) => item.path === (cfg && cfg.elf_file)) || lastElf.matches[0];
+      return preferred.path || "";
+    }
+    return "";
+  }
+
+  function syncToolsUi() {
+    const elf = currentElfLabel();
+    const hint = $("memory-elf-hint");
+    if (hint) {
+      const pattern = cfg && cfg.elf_pattern ? `（规则 ${cfg.elf_pattern}）` : "";
+      hint.textContent = elf ? `当前 ELF: ${elf}` : `尚未找到 ELF${pattern}；先构建或在 Build 页设置 ELF 规则`;
+      hint.title = elf || pattern;
+    }
+    const input = $("cfg-analyze_cmd");
+    const button = $("btn-analyze-run");
+    const analyzeHint = $("analyze-hint");
+    if (!input || !button || !analyzeHint) return;
+    const hasCommand = !!input.value.trim();
+    button.hidden = !hasCommand;
+    button.disabled = busy || !hasCommand;
+    analyzeHint.textContent = hasCommand ? "" : "填写 Analyze 命令后显示运行按钮";
+  }
+
+  function memKindLabel(kind) {
+    if (kind === "flash+ram") return "Flash+RAM";
+    if (kind === "ram") return "RAM";
+    if (kind === "flash") return "Flash";
+    return kind || "";
+  }
+
+  function renderMemoryReport(report) {
+    const box = $("memory-report");
+    if (!box) return;
+    box.textContent = "";
+    if (!report) {
+      const placeholder = document.createElement("p");
+      placeholder.className = "hint";
+      placeholder.textContent = "点击“分析当前 ELF”查看 Flash/RAM 占用、各段大小与最大符号；直接解析 ELF 文件，不需要工程脚本或额外的 size/nm 工具。";
+      box.appendChild(placeholder);
+      return;
+    }
+    const summary = report.summary || {};
+    const cards = document.createElement("div");
+    cards.className = "mem-summary";
+    const addCard = (label, value, title) => {
+      const card = document.createElement("div");
+      card.className = "mem-card";
+      if (title) card.title = title;
+      const key = document.createElement("div");
+      key.className = "k";
+      key.textContent = label;
+      const val = document.createElement("div");
+      val.className = "v";
+      val.textContent = value;
+      card.append(key, val);
+      cards.appendChild(card);
+    };
+    addCard("Flash / ROM image", fmtSize(summary.flash ?? 0), "Allocated non-NOBITS sections; includes .data initializer");
+    addCard("RAM", fmtSize(summary.ram ?? 0), "Writable sections + NOBITS (.data + .bss)");
+    addCard(".text + .rodata", fmtSize(summary.text ?? 0));
+    addCard(".data", fmtSize(summary.data ?? 0));
+    addCard(".bss", fmtSize(summary.bss ?? 0));
+    addCard("Sections", String(summary.sectionCount ?? 0));
+    box.appendChild(cards);
+    const meta = document.createElement("div");
+    meta.className = "mem-note";
+    meta.textContent = `${report.path || ""} · ${report.class || ""} ${report.endian || ""}-endian · entry ${report.entry || ""}`;
+    box.appendChild(meta);
+    const sections = Array.isArray(report.sections) ? report.sections : [];
+    if (sections.length) {
+      const title = document.createElement("div");
+      title.className = "mem-section-title";
+      title.textContent = "Sections";
+      box.appendChild(title);
+      const table = document.createElement("div");
+      table.className = "mem-table";
+      const head = document.createElement("div");
+      head.className = "mem-row head";
+      ["Section", "Kind", "Size", "Address", "Share"].forEach((text, index) => {
+        const cell = document.createElement("span");
+        cell.textContent = text;
+        if (index === 2) cell.className = "num";
+        head.appendChild(cell);
+      });
+      table.appendChild(head);
+      const maxSize = Math.max(1, ...sections.map((item) => Number(item.size) || 0));
+      for (const section of sections) {
+        const row = document.createElement("div");
+        row.className = "mem-row";
+        const name = document.createElement("span");
+        name.className = "mem-name";
+        name.textContent = section.name || "";
+        name.title = `${section.name || ""} ${section.flags || ""}`;
+        const kind = document.createElement("span");
+        kind.textContent = memKindLabel(section.kind);
+        const size = document.createElement("span");
+        size.className = "num";
+        size.textContent = fmtSize(section.size || 0);
+        size.title = `${section.size || 0} bytes`;
+        const addr = document.createElement("span");
+        addr.textContent = section.address || "";
+        addr.title = `${section.flags || ""}`;
+        const barWrap = document.createElement("span");
+        barWrap.className = "mem-bar-track";
+        const bar = document.createElement("span");
+        bar.className = "mem-bar-fill " + (section.kind === "ram" ? "ram" : "flash");
+        bar.style.display = "block";
+        bar.style.width = Math.max(2, Math.round(100 * (Number(section.size) || 0) / maxSize)) + "%";
+        barWrap.appendChild(bar);
+        row.append(name, kind, size, addr, barWrap);
+        table.appendChild(row);
+      }
+      box.appendChild(table);
+    }
+    const symbols = Array.isArray(report.symbols) ? report.symbols : [];
+    if (symbols.length) {
+      const title = document.createElement("div");
+      title.className = "mem-section-title";
+      title.textContent = `Largest symbols (top ${Math.min(symbols.length, 25)})`;
+      box.appendChild(title);
+      const table = document.createElement("div");
+      table.className = "mem-table";
+      const head = document.createElement("div");
+      head.className = "mem-row sym head";
+      ["Symbol", "Section", "Size", "Address", "Share"].forEach((text, index) => {
+        const cell = document.createElement("span");
+        cell.textContent = text;
+        if (index === 2) cell.className = "num";
+        head.appendChild(cell);
+      });
+      table.appendChild(head);
+      const visible = symbols.slice(0, 25);
+      const maxSize = Math.max(1, ...visible.map((item) => Number(item.size) || 0));
+      for (const symbol of visible) {
+        const row = document.createElement("div");
+        row.className = "mem-row sym";
+        const name = document.createElement("span");
+        name.className = "mem-name";
+        name.textContent = symbol.name || "";
+        name.title = symbol.name || "";
+        const section = document.createElement("span");
+        section.textContent = symbol.section || "";
+        const size = document.createElement("span");
+        size.className = "num";
+        size.textContent = fmtSize(symbol.size || 0);
+        size.title = `${symbol.size || 0} bytes`;
+        const addr = document.createElement("span");
+        addr.textContent = symbol.address || "";
+        const barWrap = document.createElement("span");
+        barWrap.className = "mem-bar-track";
+        const bar = document.createElement("span");
+        bar.className = "mem-bar-fill " + (symbol.kind === "ram" ? "ram" : "flash");
+        bar.style.display = "block";
+        bar.style.width = Math.max(2, Math.round(100 * (Number(symbol.size) || 0) / maxSize)) + "%";
+        barWrap.appendChild(bar);
+        row.append(name, section, size, addr, barWrap);
+        table.appendChild(row);
+      }
+      box.appendChild(table);
+    }
   }
 
   function defaultUi() {
@@ -828,9 +1311,26 @@
     $("flash-cmd-field").style.display = method === "command" ? "" : "none";
   }
 
+  function syncToolchainSummary() {
+    const el = $("toolchain-summary");
+    if (!el || !cfg) return;
+    const family = cfg.toolchain_family || "auto";
+    const gcc = String(cfg.toolchain_gcc || "").trim() || "(auto / not detected)";
+    const gdb = String(cfg.gdb_path || "").trim() || "(default)";
+    const flash = cfg.flash_backend || "command";
+    el.textContent = `当前生效：Toolchain=${family} · GCC=${gcc} · GDB=${gdb} · Flash≈${flash}`;
+    el.title = el.textContent;
+  }
+
   function targetSummary(t) {
-    const flash = t.flashStart && t.flashSize != null ? `Flash ${t.flashStart} ${fmtSize(t.flashSize)}` : "";
-    const ram = t.ramStart && t.ramSize != null ? `RAM ${t.ramStart} ${fmtSize(t.ramSize)}` : "";
+    const flashCount = Array.isArray(t.flashRegions) ? t.flashRegions.length : 0;
+    const ramCount = Array.isArray(t.ramRegions) ? t.ramRegions.length : 0;
+    const flash = t.flashStart && t.flashSize != null
+      ? `Flash ${t.flashStart} ${fmtSize(t.flashSize)}${flashCount > 1 ? ` (+${flashCount - 1} region${flashCount > 2 ? "s" : ""})` : ""}`
+      : "";
+    const ram = t.ramStart && t.ramSize != null
+      ? `RAM ${t.ramStart} ${fmtSize(t.ramSize)}${ramCount > 1 ? ` (+${ramCount - 1} region${ramCount > 2 ? "s" : ""})` : ""}`
+      : "";
     const tool = t.jlinkDevice && t.jlinkDevice !== t.name ? `J-Link ${t.jlinkDevice}` : "";
     return [t.name || "(unnamed)", t.core || "", flash, ram, tool].filter(Boolean).join(" · ");
   }
@@ -905,10 +1405,11 @@
     $("device-info").textContent = `${deviceTargets.length} target profile(s)` +
       (probeRsChips.length ? `, ${probeRsChips.length} probe-rs chip(s)` : "") +
       (packNames.length ? ` · target packs: ${packNames.join(", ")}` : " · target packs: none loaded") +
-      (warnings.length ? ` · ${warnings[0]}` : "");
+      (warnings.length ? ` · ${warnings.length} warning(s)` : "");
     $("device-info").title = devicePacks
       .map((pack) => `${pack.name || pack.id} (${pack.variantCount || 0} variants): ${pack.dir}`)
       .join("\n");
+    $("device-warnings").textContent = warnings.join("\n");
   }
 
   function findConfigTarget(value) {
@@ -967,12 +1468,132 @@
     return chips.length === 1 ? chips[0] : "";
   }
 
+  function templateCoreId(core) {
+    return typeof core === "string" ? core : (core && core.id) || "";
+  }
+
+  function templateCoreLabel(core) {
+    return typeof core === "string" ? core : (core && (core.label || core.id)) || "";
+  }
+
+  function selectedTemplate() {
+    const id = ($("onb-template") && $("onb-template").value) || "";
+    return templates.find((template) => template.id === id) || null;
+  }
+
+  function selectOnbCore(coreId) {
+    const needle = String(coreId || "").trim().toLowerCase();
+    if (!needle) return false;
+    const match = [...$("onb-core").options].find((option) => option.value.toLowerCase() === needle);
+    if (!match) return false;
+    $("onb-core").value = match.value;
+    return true;
+  }
+
+  function fillOnbCoreOptions(preferredCore) {
+    const sel = $("onb-core");
+    const previous = String(preferredCore || sel.value || "").toLowerCase();
+    sel.textContent = "";
+    const template = selectedTemplate();
+    if (!template) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "(no template)";
+      sel.appendChild(option);
+      return;
+    }
+    for (const core of template.cores || []) {
+      const id = templateCoreId(core);
+      if (!id) continue;
+      const option = document.createElement("option");
+      option.value = id;
+      option.textContent = templateCoreLabel(core) || id;
+      sel.appendChild(option);
+    }
+    const ids = [...sel.options].map((option) => option.value);
+    const chosen = ids.find((id) => id.toLowerCase() === previous) ||
+      ids.find((id) => id.toLowerCase() === String(template.defaultCore || "").toLowerCase()) ||
+      ids[0] || "";
+    if (chosen) sel.value = chosen;
+  }
+
+  function updateOnbTemplateInfo() {
+    const info = $("onb-template-info");
+    if (!info) return;
+    const template = selectedTemplate();
+    const create = $("btn-onboard-create");
+    const warnings = templateWarnings.filter(Boolean);
+    if (!template) {
+      info.textContent = warnings.length
+        ? warnings.join(" · ")
+        : "未加载模板包：请把模板目录放入 templates/（Agent 可执行文件旁、用户目录或 OPENIDEA_EMBEDDED_TEMPLATE_DIRS），再点刷新。";
+      info.style.color = "#d29922";
+      if (create) create.disabled = true;
+      return;
+    }
+    const parts = [template.description || "", `模板目录: ${template.dir || "(unknown)"}`];
+    if (warnings.length) parts.push(...warnings);
+    info.textContent = parts.filter(Boolean).join(" · ");
+    info.title = info.textContent;
+    info.style.color = warnings.length ? "#d29922" : "";
+    if (create) create.disabled = false;
+  }
+
+  function fillOnbTemplateOptions(preferredId) {
+    const sel = $("onb-template");
+    if (!sel) return;
+    const previous = preferredId || sel.value;
+    sel.textContent = "";
+    if (!templates.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "(no template packs loaded)";
+      sel.appendChild(option);
+      fillOnbCoreOptions();
+      updateOnbTemplateInfo();
+      return;
+    }
+    for (const template of templates) {
+      const option = document.createElement("option");
+      option.value = template.id || "";
+      option.textContent = template.name || template.id || "";
+      if (template.description) option.title = template.description;
+      sel.appendChild(option);
+    }
+    if (preferredId && templates.some((template) => template.id === preferredId)) sel.value = preferredId;
+    else if (previous && templates.some((template) => template.id === previous)) sel.value = previous;
+    else sel.value = templates[0].id || "";
+    fillOnbCoreOptions();
+    updateOnbTemplateInfo();
+  }
+
+  function findTemplateForCore(core) {
+    const needle = String(core || "").trim().toLowerCase();
+    if (!needle) return null;
+    const exact = templates.find((template) =>
+      (template.cores || []).some((item) => templateCoreId(item).toLowerCase() === needle));
+    if (exact) return exact;
+    if (needle.startsWith("riscv") || needle.startsWith("rv")) {
+      return templates.find((template) => template.coreFamily === "riscv") || null;
+    }
+    if (needle.startsWith("cortex") || needle.startsWith("arm")) {
+      return templates.find((template) => template.coreFamily === "arm") || null;
+    }
+    return templates.find((template) => template.coreFamily === needle) || null;
+  }
+
   function applyTargetToOnboard() {
     const index = parseInt($("onb-target").value, 10);
     const target = Number.isFinite(index) ? deviceTargets[index] : null;
     if (!target) return;
-    if (target.core && [...$("onb-core").options].some((option) => option.value === target.core)) {
-      $("onb-core").value = target.core;
+    const template = findTemplateForCore(target.core);
+    if (template) {
+      $("onb-template").value = template.id;
+      fillOnbCoreOptions();
+      selectOnbCore(target.core);
+      updateOnbTemplateInfo();
+    } else if (target.core) {
+      selectOnbCore(target.core);
     }
     if (target.name) {
       $("onb-device").value = target.jlinkDevice || target.name;
@@ -1013,6 +1634,7 @@
   function renderConfig() {
     if (!cfg) return;
     fillPresetOptions(cfg.preset);
+    renderSavedPresets();
     if (document.activeElement !== $("cfg-preset")) $("cfg-preset").value = cfg.preset || "";
     for (const key of TEXT_FIELDS) {
       const el = $("cfg-" + key);
@@ -1033,6 +1655,8 @@
     }
     syncDebugFields();
     syncFlashFields();
+    syncToolchainSummary();
+    syncToolsUi();
     defaultUi();
     const compileCommands = detected && Array.isArray(detected.compileCommands) ? detected.compileCommands : [];
     let detectedInfo = presets.length
@@ -1066,6 +1690,7 @@
     const endings = { CRLF: "\r\n", LF: "\n", NONE: "" };
     next.serial_line_ending = Object.prototype.hasOwnProperty.call(endings, $("serial-ending").value)
       ? endings[$("serial-ending").value] : "\r\n";
+    Object.assign(next, serialSettingsFromControls());
     next.serial_position = $("serial-position").value;
     next.serial_quick_visible = quickVisible;
     next.serial_quick_commands = quickCommands.map((q) => ({ name: q.name || "", text: q.text || "", ending: q.ending || "CRLF" }));
@@ -1099,6 +1724,11 @@
   function updateJobButtons() {
     for (const id of ["btn-configure", "btn-menuconfig", "btn-build", "btn-rebuild", "btn-clean", "btn-flash", "btn-build-flash"]) {
       $(id).disabled = busy;
+    }
+    const analyze = $("btn-analyze-run");
+    if (analyze) {
+      const hasCommand = !!($("cfg-analyze_cmd").value || "").trim();
+      analyze.disabled = busy || !hasCommand;
     }
     $("btn-cancel").disabled = !running;
   }
@@ -1378,7 +2008,9 @@
     list.className = "list";
     for (const r of debugRegisters) {
       const line = document.createElement("div");
-      line.textContent = `r${r.number} = ${r.value}`;
+      const label = r.name || `r${r.number}`;
+      line.textContent = `${label} = ${r.value}`;
+      line.title = `register #${r.number}${r.name ? ` (${r.name})` : ""}`;
       list.appendChild(line);
     }
   }
@@ -1548,6 +2180,43 @@
     return cut >= 0 ? raw.slice(cut + 1) : raw;
   }
 
+  function serialFramingLabel() {
+    const parity = ({ none: "N", even: "E", odd: "O" })[$("serial-parity").value] || "N";
+    const base = `${$("serial-data-bits").value}${parity}${$("serial-stop-bits").value}`;
+    const flow = $("serial-flow").value;
+    return base + (flow === "software" ? " XON/XOFF" : flow === "hardware" ? " RTS/CTS" : "");
+  }
+
+  function syncSerialSettingsState() {
+    const hw = $("serial-flow").value === "hardware";
+    $("serial-rts").disabled = hw;
+    $("serial-rts").title = hw
+      ? "硬件流控（RTS/CTS）时 RTS 由驱动接管"
+      : "RTS（部分板卡用于复位/启动；默认开启）";
+    $("serial-settings-hint").textContent =
+      `当前格式：${serialFramingLabel()} · 常用 8N1；7E1/7O1 用于部分旧设备；` +
+      "硬件流控使用 RTS/CTS，DTR/RTS 可关闭以适配自动复位/下载电路；修改连接参数后重新连接生效。";
+  }
+
+  function serialSettingsFromControls() {
+    const dataBits = parseInt($("serial-data-bits").value, 10);
+    const txGap = parseInt($("serial-tx-gap").value, 10);
+    const rxIdle = parseInt($("serial-idle").value, 10);
+    return {
+      serial_data_bits: [5, 6, 7, 8].includes(dataBits) ? dataBits : 8,
+      serial_parity: ["none", "even", "odd"].includes($("serial-parity").value)
+        ? $("serial-parity").value : "none",
+      serial_stop_bits: ["1", "2"].includes($("serial-stop-bits").value) ? $("serial-stop-bits").value : "1",
+      serial_flow_control: ["none", "software", "hardware"].includes($("serial-flow").value)
+        ? $("serial-flow").value : "none",
+      serial_dtr: $("serial-dtr").checked,
+      serial_rts: $("serial-rts").checked,
+      serial_auto_reconnect: $("serial-auto-reconnect").checked,
+      serial_command_gap_ms: Number.isFinite(txGap) ? Math.max(0, Math.min(5000, txGap)) : 60,
+      serial_idle_ms: Number.isFinite(rxIdle) ? Math.max(0, Math.min(5000, rxIdle)) : 50,
+    };
+  }
+
   function renderBaudOptions(selected) {
     const sel = $("serial-baud");
     const values = [...BAUD_CHOICES];
@@ -1563,10 +2232,45 @@
     sel.value = String(selected || 115200);
   }
 
+  function usbId(value) {
+    return typeof value === "number" && Number.isFinite(value)
+      ? value.toString(16).toUpperCase().padStart(4, "0")
+      : "";
+  }
+
+  function describePort(meta) {
+    if (!meta || typeof meta !== "object") return "";
+    const parts = [];
+    if (meta.kind) parts.push(String(meta.kind).toUpperCase());
+    if (meta.vid != null && meta.pid != null) parts.push(`${usbId(meta.vid)}:${usbId(meta.pid)}`);
+    if (meta.manufacturer) parts.push(meta.manufacturer);
+    if (meta.product) parts.push(meta.product);
+    if (meta.serialNumber) parts.push("SN " + meta.serialNumber);
+    return parts.join(" · ");
+  }
+
+  function syncSerialPortInfo() {
+    const el = $("serial-port-info");
+    const sel = $("serial-port");
+    if (!el || !sel) return;
+    const port = sel.value || "";
+    const desc = describePort(lastPortMeta[port]);
+    el.textContent = port ? `${port}${desc ? " · " + desc : ""}` : "未选择串口";
+    el.title = el.textContent;
+    sel.title = port ? (desc ? `${port} · ${desc}` : port) : "Serial port";
+  }
+
   function renderPortOptions(ports, selected) {
     const sel = $("serial-port");
     const current = selected || sel.value || (cfg ? cfg.serial_port : "") || "";
-    const list = (ports || []).map((p) => (typeof p === "string" ? p : p.port)).filter(Boolean);
+    const list = [];
+    lastPortMeta = {};
+    for (const item of ports || []) {
+      const port = typeof item === "string" ? item : (item && item.port) || "";
+      if (!port) continue;
+      if (!list.includes(port)) list.push(port);
+      if (item && typeof item === "object") lastPortMeta[port] = item;
+    }
     if (current && !list.includes(current)) list.unshift(current);
     sel.innerHTML = "";
     if (list.length === 0) {
@@ -1579,10 +2283,13 @@
         const o = document.createElement("option");
         o.value = port;
         o.textContent = port;
+        const meta = lastPortMeta[port];
+        if (meta) o.title = describePort(meta);
         sel.appendChild(o);
       }
     }
     if (current) sel.value = current;
+    syncSerialPortInfo();
   }
 
   function syncSerialControls() {
@@ -1590,6 +2297,23 @@
     renderBaudOptions(cfg.serial_baud || 115200);
     renderPortOptions(lastPorts, cfg.serial_port || "");
     $("serial-ending").value = ({ "\r\n": "CRLF", "\n": "LF", "\r": "CRLF", "": "NONE" })[cfg.serial_line_ending] || "CRLF";
+    const dataBits = [5, 6, 7, 8].includes(cfg.serial_data_bits) ? cfg.serial_data_bits : 8;
+    $("serial-data-bits").value = String(dataBits);
+    $("serial-parity").value = ["none", "even", "odd"].includes(cfg.serial_parity)
+      ? cfg.serial_parity : "none";
+    const stopBits = String(cfg.serial_stop_bits == null ? "1" : cfg.serial_stop_bits);
+    $("serial-stop-bits").value = ["1", "2"].includes(stopBits) ? stopBits : "1";
+    $("serial-flow").value = ["none", "software", "hardware"].includes(cfg.serial_flow_control)
+      ? cfg.serial_flow_control : "none";
+    $("serial-dtr").checked = cfg.serial_dtr !== false;
+    $("serial-rts").checked = cfg.serial_rts !== false;
+    $("serial-auto-reconnect").checked = cfg.serial_auto_reconnect === true;
+    const txGap = $("serial-tx-gap");
+    if (document.activeElement !== txGap) txGap.value = cfg.serial_command_gap_ms != null ? cfg.serial_command_gap_ms : 60;
+    const rxIdle = $("serial-idle");
+    if (document.activeElement !== rxIdle) rxIdle.value = cfg.serial_idle_ms != null ? cfg.serial_idle_ms : 50;
+    syncSerialSettingsState();
+    syncSerialPortInfo();
   }
 
   function markSerialFast(ms = 700) {
@@ -1624,16 +2348,54 @@
     }
   }
 
+  function clearReconnectTimer() {
+    if (serialAutoReconnectTimer != null) {
+      clearTimeout(serialAutoReconnectTimer);
+      serialAutoReconnectTimer = null;
+    }
+  }
+
   function setSerialConnected(connected, label) {
     serialConnected = connected;
     serialConnecting = false;
     if (serialConnectTimer != null) { clearTimeout(serialConnectTimer); serialConnectTimer = null; }
     $("btn-serial-connect").disabled = false;
-    if (connected) { markSerialFast(1500); startSerialTick(); } else stopSerialTick();
+    if (connected) {
+      clearReconnectTimer();
+      serialReconnectAttempts = 0;
+      serialUserDisconnect = false;
+      markSerialFast(1500);
+      startSerialTick();
+    } else {
+      stopSerialTick();
+    }
     $("btn-serial-connect").textContent = connected ? "断开" : "连接";
     $("btn-serial-connect").className = connected ? "danger" : "primary";
     $("serial-status").textContent = label || (connected ? "已连接" : "未连接");
     $("serial-status").className = "status " + (connected ? "ok" : "muted");
+  }
+
+  function scheduleSerialReconnect(reason) {
+    if (!cfg || !cfg.serial_auto_reconnect || serialUserDisconnect) return;
+    if (serialAutoReconnectTimer != null || serialConnecting || serialConnected) return;
+    const port = $("serial-port").value || cfg.serial_port || "";
+    if (!port) return;
+    if (serialReconnectAttempts >= 5) {
+      $("serial-status").textContent = `自动重连失败（5 次）: ${reason || "已断开"}`;
+      $("serial-status").className = "status error";
+      return;
+    }
+    serialReconnectAttempts += 1;
+    const attempt = serialReconnectAttempts;
+    const delay = Math.min(5000, 1000 * attempt);
+    $("serial-status").textContent = `已断开，${Math.round(delay / 1000)}s 后自动重连 (${attempt}/5)`;
+    $("serial-status").className = "status error";
+    serialAutoReconnectTimer = setTimeout(() => {
+      serialAutoReconnectTimer = null;
+      if (serialConnected || serialConnecting || serialUserDisconnect) return;
+      if (!cfg || !cfg.serial_auto_reconnect) return;
+      connectSerial(true);
+    }, delay);
   }
 
   function pushSerialLine(raw, ts, tx = false) {
@@ -1846,6 +2608,36 @@
     persistQuick();
   }
 
+  function pushSerialHistory(text) {
+    if (!text) return;
+    if (serialHistory[serialHistory.length - 1] !== text) serialHistory.push(text);
+    if (serialHistory.length > 50) serialHistory.shift();
+    serialHistoryIndex = -1;
+    serialHistoryDraft = "";
+  }
+
+  function recallSerialHistory(direction) {
+    const input = $("serial-send-input");
+    if (!serialHistory.length) return false;
+    if (serialHistoryIndex === -1) {
+      if (direction > 0) return false;
+      serialHistoryDraft = input.value;
+      serialHistoryIndex = serialHistory.length - 1;
+    } else {
+      serialHistoryIndex += direction;
+      if (serialHistoryIndex < 0) serialHistoryIndex = 0;
+      if (serialHistoryIndex >= serialHistory.length) {
+        serialHistoryIndex = -1;
+        input.value = serialHistoryDraft;
+        input.setSelectionRange(input.value.length, input.value.length);
+        return true;
+      }
+    }
+    input.value = serialHistory[serialHistoryIndex];
+    input.setSelectionRange(input.value.length, input.value.length);
+    return true;
+  }
+
   function sendSerialInput() {
     if (!serialConnected) { toast("先连接串口", true); return; }
     const input = $("serial-send-input");
@@ -1855,6 +2647,7 @@
     send("serial.send", { text });
     send("serial.tick");
     for (const line of text.split(/\r?\n/)) pushSerialLine("→ " + line, new Date(), true);
+    pushSerialHistory(text);
     input.value = "";
     renderSerial();
   }
@@ -1903,6 +2696,7 @@
     lastElf = elf;
     lastElfMatches = matches;
     renderElfChoices(matches);
+    syncToolsUi();
     el.title = "";
     if (elf && elf.error) {
       el.textContent = "error: " + elf.error;
@@ -1931,6 +2725,8 @@
     el.title = text;
     el.className = "mono" + (p.available === false ? " status error" : "");
     $("btn-probe").textContent = "检测探针";
+    $("flash-probe-info").textContent = text.replace(/\s*\n\s*/g, " · ");
+    $("flash-probe-info").title = text;
   }
 
   // ---------- new-project onboarding ----------------------------------------------
@@ -1987,6 +2783,12 @@
         deviceJlinkDefaults = (msg.devices && msg.devices.jlinkDefaults && typeof msg.devices.jlinkDefaults === "object") ? msg.devices.jlinkDefaults : {};
         deviceWarnings = Array.isArray(msg.devices && msg.devices.warnings) ? msg.devices.warnings : [];
         renderDeviceOptions();
+        break;
+      case "templates":
+        templates = Array.isArray(msg.templates) ? msg.templates : [];
+        templateWarnings = Array.isArray(msg.warnings) ? msg.warnings : (msg.error ? [msg.error] : []);
+        $("btn-template-refresh").disabled = false;
+        fillOnbTemplateOptions();
         break;
       case "scaffold":
         if (msg.ok) {
@@ -2054,17 +2856,33 @@
           const riscvReady = r.riscvReady != null ? !!r.riscvReady : !!(r.riscvGcc && r.riscvGcc.available && cmakeOk && ninjaOk);
           const armGdbOk = !!(r.gdb && r.gdb.available);
           const riscvGdbOk = !!(r.riscvGdb && r.riscvGdb.available);
+          const toolchains = Array.isArray(r.toolchains) ? r.toolchains : [];
+          fillDatalist("gcc-options", [
+            ...toolchains.map((t) => t.gcc || ""),
+            r.armGcc && r.armGcc.available ? r.armGcc.program : "",
+            r.riscvGcc && r.riscvGcc.available ? r.riscvGcc.program : ""
+          ]);
+          const families = [...new Set(toolchains.map((t) => t.family).filter(Boolean))];
+          const familyHint = families.length > 1 && (!cfg || (cfg.toolchain_family || "auto") === "auto")
+            ? "检测到多套工具链（ARM/RISC-V）：请在 Config → Build → Toolchain family 选择，或从 GCC 候选中选择具体工具链。"
+            : "";
+          const candidateLines = toolchains.length
+            ? ["", "Detected toolchain candidates:", ...toolchains.map((t) => `  [${t.family || "?"}] ${t.gcc || "(no gcc)"}${t.gdb ? "  +  " + t.gdb : ""}`)]
+            : [];
           toolchainOut = [
             line("arm-none-eabi-gcc", r.armGcc), line("RISC-V GCC", r.riscvGcc),
             line("cmake", r.cmake), line("ninja", r.ninja),
             line("arm-none-eabi-gdb", r.gdb), line("RISC-V GDB", r.riscvGdb),
-            line("probe-rs", r.probeRs), line("JLinkGDBServer", r.jlinkGdbserver), "",
+            line("probe-rs", r.probeRs), line("JLinkGDBServer", r.jlinkGdbserver),
+            line("cppcheck", r.cppcheck), line("clang-tidy", r.clangTidy),
             armReady ? "ARM (Cortex-M) toolchain ready." : "",
             riscvReady ? "RISC-V toolchain ready." : "",
             !armReady && !riscvReady ? "Core build toolchain incomplete (need ARM or RISC-V GCC + cmake + ninja)." : "",
             armGdbOk || riscvGdbOk ? "" : "ARM/RISC-V GDB not found on PATH (configure GDB program in Config).",
             r.probeRs && r.probeRs.available ? "" : "probe-rs not found on PATH (configure probe-rs program in Config for probe-rs debugging/flashing).",
-            r.jlinkGdbserver && r.jlinkGdbserver.available ? "" : "JLinkGDBServer not found (configure J-Link GDB Server path in Config for J-Link debugging)."
+            r.jlinkGdbserver && r.jlinkGdbserver.available ? "" : "JLinkGDBServer not found (configure J-Link GDB Server path in Config for J-Link debugging).",
+            familyHint,
+            ...candidateLines
           ].filter((v, i, a) => v !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
         } else {
           toolchainOut = "Error: " + (msg.error || "toolchain detection failed");
@@ -2087,13 +2905,35 @@
         loadSerialSnapshot(msg.text || "");
         break;
       case "serialStatus":
-        if (msg.connected) setSerialConnected(true, `已连接 ${msg.port || ""} @ ${msg.baud || ""}`.trim());
-        else {
+        if (msg.connected) {
+          const framing = msg.framing || serialFramingLabel();
+          setSerialConnected(true, `已连接 ${msg.port || ""} @ ${msg.baud || ""} ${framing}`.replace(/\s+/g, " ").trim());
+          if (Array.isArray(msg.warnings) && msg.warnings.length) {
+            toast("串口已打开，但部分控制线未生效: " + msg.warnings.join("; "), true);
+          }
+        } else {
           const err = msg.error;
+          const wasConnected = serialConnected;
           setSerialConnected(false, err ? `错误: ${err}` : "未连接");
-          if (err) { $("serial-status").className = "status error"; toast(err, true); }
+          if (err) {
+            $("serial-status").className = "status error";
+            toast(err, true);
+            if (wasConnected || cfg && cfg.serial_auto_reconnect) scheduleSerialReconnect(err);
+          } else {
+            clearReconnectTimer();
+            serialReconnectAttempts = 0;
+          }
         }
         break;
+      case "memoryReport": {
+        const button = $("btn-memory-analyze");
+        if (button) button.disabled = false;
+        if (msg.report) {
+          memoryReport = msg.report;
+          renderMemoryReport(memoryReport);
+        }
+        break;
+      }
       case "debugState":
         debugState = msg.state || "idle";
         if (debugState === "running" || debugState === "exited" || debugState === "idle") debugStop = null;
@@ -2208,6 +3048,19 @@
           $("serial-status").textContent = msg.message || "serial error";
           $("serial-status").className = "status error";
         }
+        if (msg.op === "memory.analyze") {
+          const button = $("btn-memory-analyze");
+          if (button) button.disabled = false;
+          const box = $("memory-report");
+          if (box) {
+            box.textContent = "";
+            const line = document.createElement("p");
+            line.className = "hint";
+            line.style.color = "#e5534b";
+            line.textContent = msg.message || "memory analysis failed";
+            box.appendChild(line);
+          }
+        }
         break;
       default:
         break;
@@ -2219,6 +3072,9 @@
 
   for (const tab of document.querySelectorAll(".tab")) {
     tab.addEventListener("click", () => { if (tab.dataset.tab) activateTab(tab.dataset.tab); });
+  }
+  for (const button of document.querySelectorAll(".cfg-tab")) {
+    button.addEventListener("click", () => activateConfigTab(button.dataset.cfgTab || ""));
   }
 
   makeSplitter($("split-v-serial"), {
@@ -2239,12 +3095,46 @@
     if (!cfg) return;
     const preset = $("preset-quick").value;
     if (preset === cfg.preset) return;
-    cfg = { ...cfg, preset };
+    cfg = rememberPreset({ ...cfg, preset }, preset);
     $("cfg-preset").value = preset;
     fillPresetOptions(preset);
+    renderSavedPresets();
+    defaultUi();
     send("config.save", { config: cfg });
   });
-  $("cfg-preset").addEventListener("change", () => { if (cfg) { cfg = collectConfig(); fillPresetOptions(cfg.preset); defaultUi(); saveConfig(); } });
+  $("cfg-preset").addEventListener("change", () => {
+    if (!cfg) return;
+    const value = $("cfg-preset").value.trim();
+    if (value === String(cfg.preset || "").trim()) {
+      fillPresetOptions(value);
+      renderSavedPresets();
+      defaultUi();
+      return;
+    }
+    cfg = rememberPreset(collectConfig(), value);
+    fillPresetOptions(cfg.preset);
+    renderSavedPresets();
+    defaultUi();
+    saveConfig();
+  });
+  $("cfg-preset").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveTypedPreset();
+      $("cfg-preset").blur();
+    }
+  });
+  $("btn-preset-save").addEventListener("click", saveTypedPreset);
+  $("btn-preset-clear").addEventListener("click", () => {
+    if (!cfg) return;
+    const next = collectConfig();
+    next.saved_presets = [];
+    cfg = next;
+    send("config.save", { config: next });
+    renderSavedPresets();
+    fillPresetOptions(next.preset);
+    defaultUi();
+  });
   $("btn-default").addEventListener("click", () => {
     const preset = $("cfg-preset").value.trim();
     if (preset) send("config.setDefault", { preset });
@@ -2256,6 +3146,24 @@
     const el = $(id);
     if (el) el.addEventListener("change", saveConfig);
   }
+  $("cfg-analyze_cmd").addEventListener("input", syncToolsUi);
+  $("btn-analyze-run").addEventListener("click", () => {
+    if (!cfg) return;
+    saveConfig();
+    startJob("analyze.run");
+  });
+  $("btn-memory-analyze").addEventListener("click", () => {
+    const button = $("btn-memory-analyze");
+    if (button.disabled) return;
+    button.disabled = true;
+    const box = $("memory-report");
+    box.textContent = "";
+    const line = document.createElement("p");
+    line.className = "hint";
+    line.textContent = "分析中…";
+    box.appendChild(line);
+    send("memory.analyze");
+  });
   $("cfg-debug_backend").addEventListener("change", () => {
     syncDebugFields();
     if (!cfg) return;
@@ -2277,13 +3185,35 @@
     }
     if (changed) saveConfig();
   });
-  $("cfg-flash_backend").addEventListener("change", syncFlashFields);
+  $("cfg-flash_backend").addEventListener("change", () => {
+    syncFlashFields();
+    syncToolchainSummary();
+  });
   $("cfg-flash_file_select").addEventListener("change", () => {
     if (!cfg) return;
     $("cfg-flash_file").value = $("cfg-flash_file_select").value || "";
     saveConfig();
   });
   $("cfg-target-select").addEventListener("change", applyTargetToConfig);
+  $("btn-target-clear").addEventListener("click", () => {
+    if (!cfg) return;
+    const next = collectConfig();
+    next.target_profile = "";
+    next.jlink_device = "";
+    next.probe_rs_chip = "";
+    next.probe_rs_chip_yaml = "";
+    cfg = next;
+    send("config.save", { config: next });
+    renderConfig();
+  });
+  $("onb-template").addEventListener("change", () => {
+    fillOnbCoreOptions();
+    updateOnbTemplateInfo();
+  });
+  $("btn-template-refresh").addEventListener("click", () => {
+    $("btn-template-refresh").disabled = true;
+    send("template.refresh");
+  });
   $("onb-target").addEventListener("change", applyTargetToOnboard);
   $("cfg-elf_file").addEventListener("change", () => {
     saveConfig();
@@ -2294,6 +3224,16 @@
     toolchainOut = "检测中…";
     $("toolchain-out").textContent = toolchainOut;
     send("toolchain.detect");
+  });
+  $("btn-toolchain-reset").addEventListener("click", () => {
+    if (!cfg) return;
+    const next = collectConfig();
+    next.toolchain_family = "auto";
+    next.toolchain_gcc = "";
+    next.gdb_path = "arm-none-eabi-gdb";
+    cfg = next;
+    send("config.save", { config: next });
+    renderConfig();
   });
   $("btn-redetect").addEventListener("click", () => {
     $("btn-redetect").disabled = true;
@@ -2317,11 +3257,22 @@
   $("btn-flash").addEventListener("click", () => startJob("build.flash"));
   $("btn-build-flash").addEventListener("click", () => startJob("build.buildFlash"));
   $("btn-cancel").addEventListener("click", () => send("job.cancel"));
-  $("btn-probe").addEventListener("click", () => {
+  function refreshProbe() {
     $("probe-summary").textContent = "检测中…";
     $("probe-summary").className = "mono muted";
     $("btn-probe").textContent = "检测中…";
+    $("flash-probe-info").textContent = "检测中…";
     send("probe.refresh");
+  }
+  $("btn-probe").addEventListener("click", refreshProbe);
+  $("btn-flash-probe").addEventListener("click", refreshProbe);
+  $("btn-gdb-reset").addEventListener("click", () => {
+    if (!cfg) return;
+    const next = collectConfig();
+    next.gdb_path = "arm-none-eabi-gdb";
+    cfg = next;
+    send("config.save", { config: next });
+    renderConfig();
   });
 
   // debugger buttons
@@ -2389,7 +3340,9 @@
         if (debugStop && debugStop.addr) $("mem-address").value = debugStop.addr;
         else toast("Stop the target first to use PC", true);
       } else if (kind === "sp") {
-        const reg = debugRegisters.find((item) => String(item.number) === "13");
+        // Prefer the GDB-reported SP register name (works for ARM and RISC-V);
+        // never hardcode an ARM register number.
+        const reg = debugRegisters.find((item) => String(item.name || "").toLowerCase() === "sp");
         if (reg && reg.value) $("mem-address").value = reg.value;
         else $("mem-address").value = "$sp";
       } else {
@@ -2416,7 +3369,12 @@
   $("btn-onboard-cancel").addEventListener("click", () => $("onboard-form").classList.add("hidden"));
   $("onb-backend").addEventListener("change", syncOnboardFields);
   $("btn-onboard-create").addEventListener("click", () => {
+    if (!selectedTemplate()) {
+      toast("未加载模板包，无法创建工程；请把模板目录放到 templates/ 并点刷新", true);
+      return;
+    }
     send("project.scaffold", {
+      templateId: $("onb-template").value,
       core: $("onb-core").value,
       debugBackend: $("onb-backend").value,
       device: $("onb-device").value.trim(),
@@ -2450,22 +3408,62 @@
     saveConfig();
   });
   $("btn-ports").addEventListener("click", () => send("serial.refresh"));
-  $("serial-port").addEventListener("change", saveConfig);
-  $("serial-baud").addEventListener("change", saveConfig);
+  $("btn-serial-settings").addEventListener("click", () => {
+    const hidden = $("serial-settings").classList.toggle("hidden");
+    $("btn-serial-settings").classList.toggle("active", !hidden);
+    $("btn-serial-settings").title = hidden
+      ? "展开串口参数：数据位 / 校验 / 停止位 / 流控 / DTR / RTS / TX 间隔 / RX 空闲"
+      : "收起串口参数";
+  });
+  function onSerialLinkChange() {
+    syncSerialSettingsState();
+    syncSerialPortInfo();
+    saveConfig();
+    if (serialConnected || serialConnecting) toast("串口连接参数已保存，重新连接后生效");
+  }
+  function onSerialPacingChange() {
+    saveConfig();
+  }
+  $("serial-port").addEventListener("change", onSerialLinkChange);
+  $("serial-baud").addEventListener("change", onSerialLinkChange);
+  for (const id of ["serial-data-bits", "serial-parity", "serial-stop-bits", "serial-flow", "serial-dtr", "serial-rts"]) {
+    $(id).addEventListener("change", onSerialLinkChange);
+  }
+  $("serial-auto-reconnect").addEventListener("change", () => {
+    saveConfig();
+    if (!cfg || !cfg.serial_auto_reconnect) {
+      clearReconnectTimer();
+      serialReconnectAttempts = 0;
+    }
+  });
+  $("serial-tx-gap").addEventListener("change", onSerialPacingChange);
+  $("serial-idle").addEventListener("change", onSerialPacingChange);
   $("serial-ending").addEventListener("change", saveConfig);
-  $("btn-serial-connect").addEventListener("click", () => {
-    if (serialConnected) { send("serial.disconnect"); return; }
-    if (serialConnecting) return;
+  function connectSerial(auto = false) {
+    if (serialConnected || serialConnecting) return;
     const port = $("serial-port").value;
-    if (!port) { toast("没有可用的串口，先点 ⟳ 刷新", true); return; }
+    if (!port) {
+      if (!auto) toast("没有可用的串口，先点 ⟳ 刷新", true);
+      return;
+    }
     const baud = parseInt($("serial-baud").value, 10) || 115200;
+    const line = serialSettingsFromControls();
     serialConnecting = true;
     $("btn-serial-connect").disabled = true;
-    $("serial-status").textContent = "连接中…";
+    $("serial-status").textContent = auto ? "自动重连中…" : "连接中…";
     $("serial-status").className = "status muted";
     markSerialFast(1500);
     startSerialTick();
-    send("serial.connect", { port, baud });
+    send("serial.connect", {
+      port,
+      baud,
+      dataBits: line.serial_data_bits,
+      parity: line.serial_parity,
+      stopBits: line.serial_stop_bits,
+      flowControl: line.serial_flow_control,
+      dtr: line.serial_dtr,
+      rts: line.serial_rts,
+    });
     if (serialConnectTimer != null) clearTimeout(serialConnectTimer);
     serialConnectTimer = setTimeout(() => {
       serialConnectTimer = null;
@@ -2476,6 +3474,20 @@
       $("serial-status").className = "status error";
       stopSerialTick();
     }, 6000);
+  }
+  $("btn-serial-connect").addEventListener("click", () => {
+    if (serialConnected) {
+      serialUserDisconnect = true;
+      clearReconnectTimer();
+      serialReconnectAttempts = 0;
+      send("serial.disconnect");
+      return;
+    }
+    if (serialConnecting) return;
+    serialUserDisconnect = false;
+    serialReconnectAttempts = 0;
+    clearReconnectTimer();
+    connectSerial(false);
   });
   $("serial-pause").addEventListener("change", () => {
     serialPausedRender = $("serial-pause").checked;
@@ -2499,8 +3511,26 @@
     $("btn-tx-expand").title = expanded ? "收起发送输入框" : "展开发送输入框";
   });
   $("serial-send-input").addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); }
+    if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); return; }
+    if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      const input = event.currentTarget;
+      const value = input.value;
+      const atStart = input.selectionStart === 0 && input.selectionEnd === 0;
+      const atEnd = input.selectionStart === value.length && input.selectionEnd === value.length;
+      if (serialHistoryIndex === -1) {
+        if (event.key !== "ArrowUp" || !atStart || (value.includes("\n") && value !== "")) return;
+      } else if (event.key === "ArrowDown" && !atEnd) {
+        return;
+      }
+      if (recallSerialHistory(event.key === "ArrowUp" ? -1 : 1)) event.preventDefault();
+    }
   });
+  $("btn-quick-export").addEventListener("click", () => {
+    send("serial.quickExport", {
+      commands: quickCommands.map((q) => ({ name: q.name || "", text: q.text || "", ending: q.ending || "CRLF" })),
+    });
+  });
+  $("btn-quick-import").addEventListener("click", () => send("serial.quickImport"));
   $("btn-quick-toggle").addEventListener("click", () => {
     quickVisible = !quickVisible;
     if (!quickVisible) closeQuickEditor();
@@ -2527,7 +3557,10 @@
   setSerialConnected(false, "未连接");
   applySerialPlacement("right");
   updateJobButtons();
+  fillOnbTemplateOptions();
   renderDebug();
+  activateTab(activeTab);
+  activateConfigTab(readConfigTab());
   send("init");
   // The page can outlive a plugin reload: ask again if no configuration arrived.
   setTimeout(() => { if (!cfg) send("init"); }, 1200);

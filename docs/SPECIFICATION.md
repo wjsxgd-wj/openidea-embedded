@@ -1,7 +1,7 @@
 # OpenIDEA Embedded 插件与 Agent 规格说明书
 
-状态：0.2.3 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
-版本：0.2.3
+状态：0.2.4 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
+版本：0.2.4
 目标仓库：`openidea-embedded`（<https://github.com/wjsxgd-wj/openidea-embedded>）
 正式落盘位置：`docs/SPECIFICATION.md`
 
@@ -19,8 +19,8 @@
    共用一套 GDB/MI 引擎，差异只在后端启动器及少量 reset/halt/load 命令。
 3. **调试、串口、构建互不干扰**：Agent 内子系统隔离，UI 渲染与数据接收解耦；高吞吐串口、
    构建输出或调试控制台不能阻塞 Halt、断点、串口收发或其它子系统。
-4. **空白工程可起步**：插件能引导用户使用已有 ELF 或生成最小可构建/可调试的 Cortex-M
-   工程，并复用当前工程与全新工程相同的自动检测与调试链路。
+4. **空白工程可起步**：插件能引导用户使用已有 ELF，或从外部模板包生成最小可构建/可调试的
+   Cortex-M / RISC-V 工程，并复用当前工程与全新工程相同的自动检测与调试链路。
 5. **可验证的可靠性**：以自动化测试和硬件压测矩阵作为交付门禁，不以单次演示作为通过标准。
 
 ## 2. 术语
@@ -35,6 +35,8 @@
 
 ## 3. 范围与优先级
 
+> 状态说明（0.2.4 本地基线）：P0 代码功能及下列 P1/P2 子集已实现并通过自动门禁；真实 J-Link/probe-rs/板卡/串口与 RISC-V 真机验收由用户执行；3.2/3.3 中明确标注“暂不实现”的项目保留为后续 AI/贡献者扩展范围，当前版本不投入开发。0.2.4 尚未提交插件市场。
+
 ### 3.1 V1（必须完成 / P0）
 
 - Agent 通信与并发隔离重构；串口拉取式有界缓冲；控制响应优先。
@@ -42,7 +44,7 @@
 - 串口收发、ANSI、时间戳、快捷命令、发送节流、按工程配置。
 - 4 个主工具栏按钮（Build / Clean / Flash / Debug）继续由插件提供，不依赖原生运行配置。
 - 项目/预设/ELF/工具/调试目标自动检测；工程内调试文件全部可选。
-- 新工程引导：已有 ELF、最小 Cortex-M CMake 工程生成、SDK/已有工程导入入口。
+- 新工程引导：已有 ELF、外部模板驱动的最小 Cortex-M / RISC-V CMake 工程生成（SDK/已有工程导入入口暂不实现，见 3.2/3.3）。
 - 可选 `project.write` 权限，仅用于用户确认后的脚手架生成。
 - 自动化验证门禁 `scripts/verify.ps1` 与 Agent 压测脚本。
 - J-Link / probe-rs 硬件循环压测、串口压测、并发压测、空白工程端到端验证。
@@ -51,21 +53,35 @@
 
 ### 3.2 V1.1（随后 / P1）
 
+已实现（0.2.4 本地增量）：
+- 通用自定义 shell 烧录命令（`flash_cmd` 自定义命令回退）。
+- 串口意外断连识别与可选自动重连（计划外提前完成；USB-CDC 复位断连依赖驱动上报断开事件，不保证区分复位原因）。
+
+暂不实现（保留在文档中，后续可由 AI/贡献者实现）：
 - SVD 外设寄存器视图。
-- 导入已有 CMake/Makefile/Eclipse 工程。
+- 导入已有 SDK / CMake / Makefile / Eclipse 工程入口。
 - 可选 CMSIS-Pack 导入（用于 SVD、内存布局、J-Link device、组件）。
-- 通用自定义 shell 烧录命令。
-- USB-CDC 复位断连识别与可选自动重连。
 
 ### 3.3 V2（按需 / P2）
 
+已实现（0.2.4 本地增量，自动门禁通过；真实工具/板卡待用户验证）：
+- **ELF 内存占用视图**：Config → Tools 直接解析当前 ELF（ELF32/64、大小端、section flags/符号表），显示 Flash/RAM/text/data/bss 汇总、sections 与最大符号；不依赖外部 `size`/`nm`，不要求工程调试脚本。
+- **静态分析**：可选 `analyze_cmd`（Cppcheck/clang-tidy 等），Config → Tools 一键运行，GCC 风格诊断进入 Output 并可点击跳转；`toolchain.detect` 报告 cppcheck / clang-tidy 可用性。
+- **RISC-V 最小工程脚手架（外部模板）**：模板与所有新工程文件内容都来自外部 `templates/<id>/template.json` 包，不再硬编码在插件或 Agent 中；内置仓库模板 `generic-cortex-m` / `generic-riscv32` / `generic-riscv64` 仅提供通用启动/链接骨架，引导页的 Template/Core 选项由模板 manifest 动态生成；`cmake/riscv-gcc.cmake` 多前缀探测，RISC-V RV32IMAC/ilp32 与 RV64IMAC/lp64 通过模板变量 `{{arch}}`/`{{abi}}` 渲染。真实 RISC-V 编译/烧录/调试由用户验证。
+- **平台数据全外部化**：Agent 不再内置 MCU target 表（原 14 项兜底迁至 `targets/base/target.json`），`device.list` 只扫描外部 `targets/<id>/target.json`（可覆盖/新增/删除）并调用 `probe-rs chip list`；`template.list` 只扫描外部 `templates/<id>/template.json` 并原样读取文件；插件负责通用模板占位符渲染与写入校验。芯片/模板数据更新无需重编译 Agent/插件。
+- **串口增强（计划外/提前项）**：USB 端口 VID/PID/序列号/厂商/产品、发送历史（↑/↓，会话 50 条）、可选断线自动重连（最多 5 次退避，手动断开不重连）、常用命令 JSON 导出/导入（去重、上限 64）。
+
+暂不实现（2026-12-28 范围决策：保留在文档中，当前版本不投入开发；后续可由 AI/贡献者按以下范围实现）：
 - Keil MDK / IAR 工程导入。
-- 在线/本地工程模板库。
+- 板卡/RTOS 示例模板库与在线模板市场（通用外部模板机制 `templates/<id>/` 与 Cortex-M/RISC-V 通用模板已实现，可直接放本地模板包）。
 - Live Watch（非暂停刷新变量）。
-- ELF 查看器、Map 视图、Callgraph、Cppcheck、CMSIS 配置向导。
-- OpenOCD / ST-Link / PyOCD 等烧录/调试后端。
-- 多工程 workspace、MCP 工具。
-- 其它架构（8051/STM8/RISC-V/MIPS）与其它工具链（ARMCC/ARMClang 等）。
+- 完整 `.map` 视图、Callgraph、栈用量分析、单元测试运行器、CMSIS 配置向导（当前仅提供 ELF 内存占用视图、只读反汇编与 `analyze_cmd` 静态分析）。
+- OpenOCD / ST-Link / DAPLink / PyOCD 等烧录/调试后端及多探针选择。
+- 多工程 workspace / 导出项目。
+- MCP / AI 工具接口。
+- macOS Agent 完整验证与插件市场发布自动化（市场提交仍须用户验证后执行）。
+- 其它架构（8051/STM8/MIPS 等）与其它工具链（ARMCC/ARMClang 等）。
+- 串口进阶项：HEX 原始字节显示、搜索高亮、保存路径选择（当前已支持文本日志、USB 端口信息、发送历史、自动重连、常用命令导出/导入）。
 
 EIDE 功能对照详见 `docs/VERIFICATION.md` 的“对标 VS Code EIDE”章节。
 
@@ -74,7 +90,7 @@ EIDE 功能对照详见 `docs/VERIFICATION.md` 的“对标 VS Code EIDE”章�
 - 不把 4 个按钮映射到原生运行配置，不新增 `ide.commands`，不以 `.openidea/run.toml` 作为运行入口。
 - 不要求或生成工程内调试脚本/适配器。
 - 不生成完整板级 BSP（时钟、引脚、UART、看门狗等厂商外设初始化）；最小工程只保证可构建、
-  可烧录、可调试的最小 Cortex-M 启动与主循环。
+  可烧录、可调试的最小 Cortex-M / RISC-V 启动与主循环。
 - 不把 EIDE 的全部工具一次性堆叠进来。
 
 ## 4. 用户工作流
@@ -89,9 +105,8 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 打开空白文件夹 → 引导页：
 
 1. **已有 ELF**：选择 ELF、设备/芯片、调试后端，直接调试。
-2. **生成最小工程**：选择目标设备、Flash/RAM（自动或手填）、调试后端、工具链 → 预览文件 →
-   确认生成 → 自动检测 → Build / Debug 可用。
-3. **导入已有 SDK/工程**：指向现有 CMake 工程或 SDK 目录，复用现有构建。
+2. **生成最小工程**：从外部 `templates/` 模板包选择 Template（Core 选项随模板 manifest 动态变化，如 Cortex-M 系列或 RISC-V RV32/RV64）、选择外部 `targets/` 目标设备或手填 Flash/RAM/调试后端 → 插件按 `{{placeholder}}` 渲染模板文件 → 确认生成 → 写入工程 → 自动检测 → Build / Debug 可用。板级外设/具体内存布局由用户调整；新增/修改模板无需重编译插件或 Agent。
+3. **导入已有 SDK/工程**（暂不实现）：指向现有 CMake 工程或 SDK 目录复用构建；当前可打开已有工程自动检测，或使用上方已有 ELF / 模板生成入口。
 
 ### 4.3 新工程调试
 
@@ -102,19 +117,21 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 
 ### 5.1 检测与配置
 
-- 自动检测：CMake 预设/活动预设、构建目录与 ELF、ARM 与 RISC-V GCC/GDB（常见 `riscv-none-elf`、`riscv-none-embed`、`riscv64/32-unknown-elf`、`riscv32/64-esp-elf` 前缀）、CMake/Ninja、JLinkGDBServer、
-  probe-rs、CMake 目标、调试芯片/设备、串口默认值。ARM GDB 缺失且当前 GDB 仍为空/默认值时自动采用检测到的 RISC-V GDB；显式路径不被覆盖。
+- 自动检测：CMake 预设/活动预设、构建目录与 ELF、ARM 与 RISC-V GCC/GDB（常见 `riscv-none-elf`、`riscv-none-embed`、`riscv64/32-unknown-elf`、`riscv32/64-esp-elf` 前缀；扫描 PATH/Windows 注册表 PATH 的全部候选及同目录 GDB）、CMake/Ninja、JLinkGDBServer、probe-rs、CMake 目标、调试芯片/设备、串口默认值。
+- 工具链选择：每工程保存 `toolchain_family`（`auto`/`arm`/`riscv`/`custom`）与可选 `toolchain_gcc`（可下拉选择检测候选或手填路径）；按 family/GCC 匹配对应 GCC/GDB，仅更新空/默认/此前自动填入的检测路径，保留显式自定义路径，`custom` 不自动改动；构建命令提供 `{cc}` 占位符。多个 ARM 工具链通过选择 GCC 候选区分；不增加全局 CPU/架构下拉（CPU 由 CMake 工程与目标配置决定）。`toolchain.detect` 同时报告 `cppcheck` / `clang-tidy` 可用性供 Tools → Static analysis 参考。
 - 检测结果只读；工程提示文件可作 fallback，但不得成为运行必需依赖。
 - 所有尺寸/路径/设备名通过每工程配置保存（sanitize 后），支持“恢复默认/清除”。
-- 不内置 SmartX/RTxx 的工程路径和专用配置；通用公开 MCU 目标数据外置为可单独加入的目标包（如 HC32F460、CIU32L0），Agent 不打包厂商 YAML，用户仍可覆盖全部字段。
+- 不内置 SmartX/RTxx 的工程路径和专用配置；Agent 不内置任何 MCU target 目录/表，全部目标数据外置为 `targets/<id>/target.json` + 可选 probe-rs YAML（仓库自带 `targets/base` 入门包及 HC32F460/CIU32L0 包），用户可新增/覆盖/删除并刷新目标，无需重编译 Agent/插件。
+- 不内置工程模板内容；新工程模板外置为 `templates/<id>/template.json` + 文件（仓库自带 `generic-cortex-m`、`generic-riscv32`、`generic-riscv64` 通用包），模板声明 `core_family`/`cores`/`variables`/`files`，插件只负责占位符渲染、路径/内存校验并写入工程。
 - 冲突或缺失时在 UI 明确提示并允许手工覆盖。
-- RISC-V 边界：无 CMakePresets/RISC-V 工程在 Config 手工配置 Configure/Build/Rebuild/Clean（可引用 `{build_dir}`/`{preset}`）和 ELF 规则；Preset 在未检测到时仍可手填并被 `{preset}` 引用；Target profile 支持选择检测到的目标或手动输入目标/芯片名（含 probe-rs 芯片名），持久化 `target_profile`；probe-rs YAML/外置目标包的 `riscv`/`rv32*`/`rv64*` core 类型映射为 `riscv`；脚手架、内置目标包、寄存器命名与 SP 快捷按钮仍以 Cortex-M 为主，RISC-V 硬件验收由用户执行。
+- RISC-V 边界：新工程脚手架支持通用 RISC-V（RV32IMAC/ilp32；`rv64*` 为 RV64IMAC/lp64），生成 `cmake/riscv-gcc.cmake` 自动探测常见 `riscv-*-gcc` 前缀、`_start` 启动代码、链接脚本与 CMakePresets，引导页可选择 RISC-V；无 CMakePresets/RISC-V 已有工程在 Config 手工配置 Configure/Build/Rebuild/Clean（可引用 `{build_dir}`/`{preset}`/`{cc}`/`{cxx}`/`{gdb}`）和 ELF 规则；Preset 在未检测到时仍可手填并可累积保存多个到 `saved_presets`（每工程最多 32 个），通过顶部下拉/datalist/已保存标签切换当前预设，`{preset}` 始终为当前选定值；Target profile 支持选择检测到的目标或手动输入目标/芯片名（含 probe-rs 芯片名），持久化 `target_profile`；probe-rs YAML/外置目标包的 `riscv`/`rv32*`/`rv64*` core 类型映射为 `riscv`；寄存器名称/SP 按钮为架构中立；具体 RISC-V 板卡内存布局、烧录与调试验收由用户执行。
 
 ### 5.2 主工具栏、构建、烧录
 
 - 插件声明并默认放入主工具栏的命令：Build、Clean、Flash、Debug（图标 SVG）。
 - Build/Clean/Flash 通过 Agent 任务执行，输出流式进入插件 Output，停止时杀整棵进程树。
 - Flash 支持 J-Link/probe-rs 及工程自定义 flash 命令（按工程配置）；可由项目脚本或 Agent 执行。
+- 可选 **Analyze** 命令（`analyze_cmd`，如 Cppcheck/clang-tidy）：在 Config → Tools 配置并运行，复用任务/取消/诊断解析，输出 `file:line:col: error|warning|note` 可点击跳转。
 - 4 个按钮不依赖原生运行配置，不需要 `ide.commands`。
 - Halt/Reset/Stop 等调试命令在工作台内提供，可按需加入主工具栏。
 
@@ -158,13 +175,15 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 
 ### 5.4 串口
 
-- 连接/断开、端口枚举、波特率/数据位/停止位/校验/流控（默认 115200 8N1）。
+- 连接/断开、端口枚举（USB 端口附带 VID/PID/序列号/厂商/产品）、波特率/数据位（5–8）/校验（None/Even/Odd）/停止位（1/2）/流控（None/Software XON-XOFF/Hardware RTS-CTS）/DTR/RTS 开关（默认 115200 8N1、无流控、DTR/RTS 开启）；线路参数与 TX 间隔/RX 空闲均在串口面板“参数”中配置并按工程保存。
+- 发送框支持会话内 ↑/↓ 历史（最多 50 条，保留草稿）；可选断线自动重连（`serial_auto_reconnect`，默认关，意外断线最多重试 5 次并退避；手动断开不重连）。
+- 常用命令支持 JSON 导出/导入：导出写入插件目录并在编辑器打开；导入通过宿主文件选择器 + Agent `file.read`（失败回退粘贴），按 text+ending 去重合并，总数上限 64。
 - 接收：Agent 每会话有界环形缓冲，数据块带序号和 Agent 侧接收时间；
   插件按序号拉取（`serial.read`），不再把大批数据推入 stdout。
-- 缓冲容量有界（建议 1–2 MiB 可配置）；溢出显式记录并提示，不能静默丢弃。
-- 插件宿主后台持续 drain 控制输出；页面 rAF 只负责可见渲染，不承担 Agent 通信正确性。
+- 缓冲容量固定上限 2 MiB（有界环形缓冲）；溢出显式记录并提示，不能静默丢弃。
+- 插件宿主后台持续 drain 控制输出；页面负责定时 tick 拉取与合帧渲染，不承担 Agent 通信正确性。
 - 发送：快捷命令与多行 TX 进入有序队列，逐条按配置间隔发送；支持每条结束符 CRLF/LF/NONE；
-  间隔默认值由真板压测确定，提供设置项。
+  TX 间隔与 RX 空闲等待在串口面板“参数”中设置（默认 60 ms / 50 ms）。
 - 显示：ANSI 颜色、UTF-8 跨包、CRLF 处理；时间戳/暂停/过滤/保存/镜像 Output；
   合帧渲染（只渲染可见面板），日志行数上限/虚拟化，刷屏不能阻塞调试按钮。
 - 调试物理影响：Halt 时固件停止输出属正常；Continue 恢复；调试操作不得关闭/重开外部串口；
@@ -173,27 +192,26 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 
 ### 5.5 新工程引导与最小工程生成
 
-- 空工程/无 ELF 时显示引导页，不展示不可用的构建/调试状态。
+- 空白工程/未检测到 CMake 构建时显示引导页，不展示不可用的构建/调试状态。
 - 已有 ELF：可只选择 ELF + 设备/芯片 + 后端进入调试，无需 CMake/tools/.openidea。
-- 最小工程生成（V1）：
-  - 目标：标准 Cortex-M，CMake + Ninja + arm-none-eabi-gcc。
-  - 输入：目录/名称、目标设备/芯片、Flash/RAM 布局（优先从 probe-rs 内置 target 获取，
-    缺失则用户填写）、调试后端、工具链路径（自动检测）。
-  - 输出：`CMakeLists.txt`、`CMakePresets.json`、工具链文件、最小启动代码、链接脚本、
-    `src/main.c`（最小入口/循环），可包含 `.gitignore`。
+- 最小工程生成（外部模板驱动）：
+  - 目标：仓库自带通用 Cortex-M / RISC-V (RV32/RV64) 模板；也可通过外部 `templates/<id>/template.json` 提供 CMake + Ninja + 自定义工具链/板卡骨架。
+  - 输入：名称、外部模板 Template、模板声明的 Core、外部 `targets/` 目标设备或手填 Flash/RAM、调试后端；Agent 仅通过 `template.list` 提供外部模板清单与文件文本，插件负责 `{{placeholder}}` 渲染、路径/内存校验与写入。
+  - 输出由模板 `files` 决定；仓库模板输出 `CMakeLists.txt`、`CMakePresets.json`、工具链文件、启动代码、链接脚本、`src/main.c`、README、`.gitignore` 等；插件统一补写 `.openidea/settings.toml`（启用生成的 Debug preset），模板包无需包含该文件。
   - 不生成任何工程内调试脚本；调试目标/后端保存在插件配置。
   - 生成前展示文件清单并确认；不覆盖已有文件；拒绝 `project.write` 时给出手工步骤。
   - 不声称生成板级外设初始化；真实板卡外设/SDK 通过导入已有工程完成。
-- 目标数据来源：probe-rs 内置 target、外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML，含 core/Flash/RAM 区域/J-Link device/多对一 `jlink_defaults`；schema 1/2，schema 2 可声明多 Flash/RAM 区域）、手填 Flash/RAM；CMSIS-Pack 导入为 P1。
-- 新工程默认由 Agent 原生执行 J-Link/probe-rs 烧录，不在工程内生成调试脚本或不完整的 CMake flash target；`.openidea/settings.toml` 仅用于启用生成的 Debug CMake preset。
+- 目标数据来源：Agent 不内置 MCU 表；全部来自外置目标包 `targets/<id>/target.json` + 可选 probe-rs YAML（含 core/Flash/RAM 区域/J-Link device/多对一 `jlink_defaults`；schema 1/2，schema 2 可声明多 Flash/RAM 区域；仓库 `targets/base` 仅是一个普通外置入门包）、`probe-rs chip list` 动态结果或手填 Flash/RAM；CMSIS-Pack 导入暂不实现（见 3.2）。
+- 模板数据来源：`templates/<id>/template.json`（`core_family`、`cores`、`default_core`、`variables`、`files`）+ 相对路径文件；更新模板或新增 Core/板卡模板只需改外部文件夹并刷新，不需要改 Agent/插件源码。
+- 新工程默认由 Agent 原生执行 J-Link/probe-rs 烧录，不在工程内生成调试脚本或不完整的 CMake flash target；`.openidea/settings.toml` 由插件统一补写，仅用于启用生成的 Debug CMake preset。
 
 ### 5.6 UI、配置与权限
 
 - 单 WebView `embedded.workbench`，不使用浮动工具窗口。
-- 页面：Output、Debug、Config 及串口面板；串口默认右侧/底部/页签可选。
+- 页面：Output、Debug、Config 及串口面板；Config 左侧标签为 Preset / Build / Flash / Debug / Tools（Tools 含 ELF 内存占用视图与静态分析）；串口默认右侧/底部/页签可选，面板内“⚙ 参数”配置线路参数/TX-RX 节流/断线重连。
 - 调试 UI：Start/Continue/Halt/Step Over/Into/Out/Reset/Stop、断点、调用栈、变量、寄存器、控制台。
 - 权限集合：`project.read`、`storage`、`process:openidea-embedded-agent`；生成工程时可选
-  `project.write`。不新增 `ide.commands`。
+  `project.write`，光标断点/Run to Cursor 命令可选 `editor.read`。不新增 `ide.commands`。
 - 未授权/拒绝时明确提示与降级路径。
 - 插件重载后首次点击：加载期间操作排队并在配置就绪后回放，不丢首击、不重复执行。
 
@@ -247,19 +265,22 @@ Output writer:
 插件侧：
 
 - host 持续读取 Agent 控制输出（timer/轮询兜底），与页面可见性无关；
-- 串口页面 rAF 负责拉取序号数据与合帧渲染；
+- 串口页面用 20/60 ms 定时 tick 拉取序号数据与合帧渲染；
 - Debug 事件与串口渲染队列分离，Debug 交互优先。
 
-协议扩展（相对现状）：
+协议与通道要点（已实现）：
 
-- `serial.read { sessionId, afterSeq?, maxBytes? }` → `{ chunks, nextSeq, overflow, closed }`；
+- `serial.read { sessionId, afterSeq?, maxChunks?, maxBytes? }` → `{ chunks, nextSeq, lastSeq, overflow, closed }`；
   数据块含接收时间；插件确认消费后推进序号。
-- Agent 启动/错误/状态通知与请求响应分优先级，响应不排在大批量事件之后。
-- 保留 `serial.tick` 兼容或移除（由实现阶段决定），但页面不再承担唯一 drain 责任。
+- 控制响应/状态事件走高优先级无界通道，构建/调试输出走有界低优先级通道，溢出显式通知；
+  `serial.read` 数据不经过 stdout 推送通道。
+- `serial.tick` 保留：页面高频 tick 触发控制输出轮询与串口读取，250 ms 宿主 timer 作为隐藏/后台兜底。
+- 外部数据/工具接口：`device.list` 只加载外部 `targets/` 包与 `probe-rs chip list`；`template.list` 只读取外部 `templates/` 包；
+  `memory.analyze` 解析 ELF 内存占用；`file.read` 读取用户选定文本文件（上限 1 MiB）。
 
 ## 8. 验收与压测矩阵
 
-完整清单以 `docs/VERIFICATION.md` 为准（当前清单暂存于 Plan 目录）。门禁概览：
+完整清单以 `docs/VERIFICATION.md` 为准。门禁概览：
 
 | 类别 | ID | 通过标准 |
 |---|---|---|
@@ -279,26 +300,21 @@ Output writer:
 1. **probe-rs GDB stub 运行中中断**：先以真实 GDB/MI 与真实硬件验证；若 stub 不支持可靠中断，
    需要评估切换到 probe-rs DAP 传输或其它通用方案，不能仅靠重试掩盖。
 2. **J-Link 全速中断**：启用 `mi-async` 后以 Ctrl-C/`-exec-interrupt` 验证；保留后端特定的可靠路径。
-3. **设备靶标数据**：probe-rs 内置 target 是否覆盖目标芯片；不覆盖时需要用户提供 target YAML 或
-   P1 导入 CMSIS-Pack。J-Link device 名与内存布局可能需用户输入。
-4. **USB-CDC 复位断连**：属硬件行为，需 UI 识别/重连；外置 USB-UART 不应受影响。
-5. **最小工程范围**：仅通用 Cortex-M 最小启动；不承诺厂商外设初始化，避免“生成的工程不能用”。
-6. **`project.write` 权限**：为可选权限，拒绝时需无权限引导路径。
+3. **设备靶标数据**：probe-rs 内置 target 是否覆盖目标芯片；不覆盖时需要用户提供外部 target pack/YAML 或手填 Flash/RAM（CMSIS-Pack 导入暂不实现）。Agent 不含内置 MCU 表，外部 `targets/` 包数据质量由用户/包维护者负责。
+4. **USB-CDC 复位断连**：属硬件行为，已实现可选自动重连；不同 USB-CDC 驱动是否上报断开事件以及 30 分钟串口稳定性仍需真机验证。
+5. **最小工程范围**：外部模板仅提供通用 Cortex-M/RISC-V 启动与链接骨架；不承诺厂商外设初始化，真实板卡/寄存器/烧录路径需用户验证。
+6. **`project.write` / `editor.read` 权限**：均为可选权限，拒绝时需无权限引导/降级路径。
+7. **RISC-V 真机与外部工具数据**：RISC-V 工具链/模板已支持，但具体板卡内存布局、J-Link/probe-rs 烧录调试以及 Qwen 等外部工具链前缀差异仍需用户实测。
 
 ## 10. 交付物
 
-- `agent/`：重构后的 Agent（串口缓冲/后端抽象/并发隔离）。
-- `plugin/`：插件 wasm、单 WebView、配置/引导/最小工程模板。
+- `agent/`：Agent（串口缓冲/后端抽象/并发隔离、外部 target/template 加载、ELF 内存解析、原生烧录/调试）。
+- `plugin/`：插件 wasm、单 WebView、配置/引导/通用外部模板渲染器（不含硬编码工程模板）。
+- `targets/`：外置目标包目录（`base` 入门包 + 厂商包；构建后打包为 `openidea-embedded-targets-<version>.zip`）。
+- `templates/`：外置工程模板包目录（通用 Cortex-M / RISC-V 模板；构建后打包为 `openidea-embedded-templates-<version>.zip`）。
 - `docs/SPECIFICATION.md`、`docs/IMPLEMENTATION_PLAN.md`、`docs/VERIFICATION.md`、
-  `docs/STRESS.md`（压测方法与结果记录模板）。
-- `scripts/verify.ps1`、压力测试脚本（Agent JSON-RPC 驱动）。
-- 更新后的 README/权限说明、签名 `.oiplugin`、Windows/Linux Agent、`SHA256SUMS.txt`。
+  `docs/STRESS.md`（压测方法与结果记录模板）、`docs/PRODUCTIZATION_PLAN.md`、`docs/REVIEW_REMEDIATION_PLAN.md`。
+- `scripts/verify.ps1`、压力测试脚本（Agent JSON-RPC 驱动）、`scripts/ui_smoke.mjs`（无头浏览器 UI 冒烟）。
+- 更新后的 README/权限说明、签名 `.oiplugin`、Windows/Linux Agent、targets/templates zip、`SHA256SUMS.txt`。
 
-
-## 11. P0 产品化补充（2026-12-25）
-
-- **Agent 原生烧录**：新增 `flash.start`，J-Link Commander 使用临时脚本（`loadfile`/`loadbin` + erase/reset/run），probe-rs 使用 `download`（ELF/HEX/BIN、地址、verify/chip-erase/reset）；任务完成/取消/启动失败自动清理临时文件。`ProjectConfig.flash_backend` 默认 `command`，旧工程保留 `flash_cmd`，新工程默认使用 Agent 原生后端。
-- **目标数据**：Agent 只保留通用 fallback 目录与**外置目标包（Target Pack）加载器**；每个芯片家族是一个独立目录（`target.json` + 可选 probe-rs YAML），运行时从 `targets/`、用户目标包目录或项目 `.openidea/embedded-targets` 扫描，无需重编译 Agent。仓库 `targets/` 提供 `hc32f460`（9 型号）与 `ciu32l0`（CIU32L051 等 18 型号）示例包；插件 Config/新工程向导使用目标选择器填充设备/芯片和 Flash/RAM，仍保留手动覆盖。
-- **调试工具**：Debug 页按需展开 Watch（`debug.watch`）、Memory（`debug.read_memory`）与只读 Disassembly（`debug.disassemble`）；支持栈帧切换、条件/日志/禁用断点（`debug.break_update`）以及 Run to Cursor（`embedded.debug.run-to-cursor` / `debug.run_to`）。
-- **构建体验**：Debug 前自动 Build（默认关）、`project.inspect.compileCommands` 检测、`file.glob` 的 `.elf/.hex/.bin` 扩展名过滤与产物选择。
-- **安全边界**：探针/板卡/真实串口验证仍由用户执行；未验证的硬件项在 `docs/VERIFICATION.md` 中明确标注。
+> 历史补充说明（0.2.0 产品化增量如 Agent 原生 J-Link/probe-rs 烧录、Watch/Memory/Disassembly、Run to Cursor、Build-before-Debug 与 clickable diagnostics）已并入 5.2/5.3/5.5 与 `docs/VERIFICATION.md` 的 U 系列记录；原 0.2.0 附录已删除，避免与当前外部化架构（Agent 无内置 MCU/模板数据）产生过期描述。

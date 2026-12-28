@@ -70,13 +70,20 @@ $binDir = Split-Path $agentDst
 New-Item -ItemType Directory -Force $binDir | Out-Null
 Copy-Item $agentSrc $agentDst -Force
 
-Write-Host "== Syncing external target packs =="
+Write-Host "== Syncing external target packs and project templates =="
 $targetsSrc = Join-Path $repo "targets"
 $targetsDst = Join-Path $binDir "targets"
 if (Test-Path $targetsSrc) {
     if (Test-Path $targetsDst) { Remove-Item $targetsDst -Recurse -Force }
     Copy-Item $targetsSrc $targetsDst -Recurse -Force
     Write-Host "Target packs: $targetsDst"
+}
+$templatesSrc = Join-Path $repo "templates"
+$templatesDst = Join-Path $binDir "templates"
+if (Test-Path $templatesSrc) {
+    if (Test-Path $templatesDst) { Remove-Item $templatesDst -Recurse -Force }
+    Copy-Item $templatesSrc $templatesDst -Recurse -Force
+    Write-Host "Project templates: $templatesDst"
 }
 
 $srcHash = (Get-FileHash $agentSrc -Algorithm SHA256).Hash.ToLower()

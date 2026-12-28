@@ -1,8 +1,9 @@
 # External target packs
 
-MCU target data is loaded at runtime from external **target packs**. Agent only
-contains the generic loader and a small fallback catalogue; adding a chip family
-does not require rebuilding or repackaging Agent or the plugin.
+MCU target data is loaded at runtime from external **target packs**. Agent
+contains no built-in MCU catalogue — only the generic loader and probe-rs YAML
+parser. Adding or changing a chip family means editing/adding pack files, not
+rebuilding or repackaging Agent or the plugin.
 
 ## Where Agent looks for packs
 
@@ -137,6 +138,9 @@ Rules and compatibility:
 
 ## Included packs
 
+- `base/` — small generic starter pack (14 common Cortex-M boards) that used to
+  be compiled into Agent; schema 2 `variants[]` only, editable/replaceable like
+  any other pack.
 - `hc32f460/` — HC32F460 family (9 variants, 256/512 KB flash). probe-rs YAML
   from `probe-rs/probe-rs` master; J-Link names `HC32F460xC` / `HC32F460xE`.
 - `ciu32l0/` — CIU32L0 family from `HED.CIU32L0xx_DFP 1.2.6`, including

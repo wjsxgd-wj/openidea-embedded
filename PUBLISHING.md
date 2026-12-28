@@ -83,33 +83,38 @@ openidea-plugin keygen wjsxgd.key
 ```sh
 openidea-plugin build
 openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
-# 产出：wjsxgd.embedded-0.2.3.oiplugin
+# 产出：wjsxgd.embedded-0.2.4.oiplugin
 ```
 
 产物包内应包含：`plugin.toml`、`dist/plugin.wasm`、`web/*`、`icons/*`、`README.md`、`LICENSE`、
 `SIGNATURE.json`（`publisher` / `key` / `signature`）。
 
-本次 v0.2.3 已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
+本次 v0.2.4（本地验证构建，尚未上架）已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.2.3.oiplugin`（317,322 字节，已签名 by `wjsxgd`）
-- 插件包 SHA-256：`083871ec59c547a1cab94326736344e7e5a50d9307e61964113ec9a3080e6d09`
-- `release-out/openidea-embedded-targets-0.2.3.zip`（9,676 字节，包含 `targets/` 下 HC32F460/CIU32L0 及说明）
-- 目标包 SHA-256：`d8885eb3b155c0dd7a2e0747b1452565e2b9074462385447e9fd33bad949b1b0`
-- `release-out/openidea-embedded-agent-windows-x86_64.exe`（4,941,855 字节）
-- Windows Agent SHA-256：`8a1877bad1889d47697d6ff860bd20d3037bd667c6a84279f3ca524c9a0f6de8`
-- `release-out/openidea-embedded-agent-linux-x86_64`（3,178,088 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
-- Linux Agent SHA-256：`dcfae96305fed8984fea96115dd15dfac264f40f878d819ec0dda39ea0767a6c`
+- `release-out/wjsxgd.embedded-0.2.4.oiplugin`（368,023 字节，已签名 by `wjsxgd`）
+- 插件包 SHA-256：`a00d55cc25e66240c627514f61de26169d39f7ecbf4704dbd9de047db3068a7d`
+- `release-out/openidea-embedded-targets-0.2.4.zip`（10,407 字节，包含 `targets/` 下 base 入门包、HC32F460/CIU32L0 及说明）
+- 目标包 SHA-256：`3bcab50a04df1691e01b6f4425977b85f8ffac87f954c75056a632079ec40907`
+- `release-out/openidea-embedded-templates-0.2.4.zip`（12,833 字节，包含 `templates/` 下通用 Cortex-M/RV32/RV64 模板包及说明）
+- 模板包 SHA-256：`250589cfcc1f190d5779eed22c9f2a90abc5d572767aa3ae40ad94c141723f95`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,064,850 字节）
+- Windows Agent SHA-256：`2746b4fcd016014e0b0751329b24675432c1b002a075bed0fbec4e2959faeef5`
+- `release-out/openidea-embedded-agent-linux-x86_64`（3,298,888 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
+- Linux Agent SHA-256：`fec4043a181e67199603e87b6269a824c1b0081616ef635cb71dee35150a9be1`
 - `release-out/SHA256SUMS.txt`（包含上述全部资产）
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
 
+> 范围说明（2026-12-28）：0.2.4 已实现 P0/P1、P2 子集（ELF 内存占用、Cppcheck/clang-tidy、外部模板驱动的 RISC-V 最小工程脚手架）与串口增强；Agent 不含内置 MCU target 表，全部目标/模板位于外部 `targets/`、`templates/` 文件包（`targets/base` 入门包、`templates/generic-*` 模板）。**Keil/IAR 导入、板卡/RTOS 示例模板库与在线模板市场、Live Watch、完整 .map/Callgraph/栈用量/单测运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等其它架构暂不实现**，保留在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md` 供后续 AI/贡献者实现。本地 0.2.4 尚未提交插件市场，需用户验证后再发布。
+
 ## 4. 创建 GitHub Release
 
-在仓库 Releases 创建 tag（如 `v0.2.3`），上传同一版本的全部资产：
+在仓库 Releases 创建 tag（如 `v0.2.4`），上传同一版本的全部资产：
 
 ```
-wjsxgd.embedded-0.2.3.oiplugin
-openidea-embedded-targets-0.2.3.zip
+wjsxgd.embedded-0.2.4.oiplugin
+openidea-embedded-targets-0.2.4.zip
+openidea-embedded-templates-0.2.4.zip
 openidea-embedded-agent-windows-x86_64.exe
 openidea-embedded-agent-linux-x86_64
 SHA256SUMS.txt
@@ -118,7 +123,7 @@ SHA256SUMS.txt
 生成校验和：
 
 ```sh
-shasum -a 256 wjsxgd.embedded-0.2.3.oiplugin openidea-embedded-targets-0.2.3.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64
+shasum -a 256 wjsxgd.embedded-0.2.4.oiplugin openidea-embedded-targets-0.2.4.zip openidea-embedded-templates-0.2.4.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64
 ```
 
 注意：
@@ -154,9 +159,9 @@ repository = "https://github.com/wjsxgd-wj/openidea-embedded"
 suggest = ["CMakePresets.json", "mcu-tools.toml", "Kconfig", "chips"]
 
 [[versions]]
-version = "0.2.3"
-package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.3/wjsxgd.embedded-0.2.3.oiplugin"
-sha256 = "083871ec59c547a1cab94326736344e7e5a50d9307e61964113ec9a3080e6d09"
+version = "0.2.4"
+package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.4/wjsxgd.embedded-0.2.4.oiplugin"
+sha256 = "a00d55cc25e66240c627514f61de26169d39f7ecbf4704dbd9de047db3068a7d"
 ```
 
 提交 PR 后，登记仓库 CI 会：
@@ -185,7 +190,7 @@ pwsh -File scripts/release.ps1 -Version 0.2.3
 1. 检查 git 工作区（未提交改动默认拒绝，`-AllowDirty` 可跳过），把 `Cargo.toml`、`plugin/Cargo.toml`、`plugin/plugin.toml`、`plugin/Cargo.lock` 的版本更新为 `-Version`，并替换 README/README.zh-CN/SPECIFICATION 中当前版本号引用；
 2. 运行 Agent 测试并构建 Windows release Agent；运行插件测试并构建 wasm；
 3. 在 WSL 构建 Linux release Agent；用 WSL 中的 `openidea-plugin` 对插件签名打包并 `check` 验证产物；
-4. 生成 `openidea-embedded-targets-<version>.zip`、`SHA256SUMS.txt`，并在 `release-out/registry/plugins/wjsxgd.embedded.toml` 生成登记条目草稿；
+4. 生成 `openidea-embedded-targets-<version>.zip`、`openidea-embedded-templates-<version>.zip`、`SHA256SUMS.txt`，并在 `release-out/registry/plugins/wjsxgd.embedded.toml` 生成登记条目草稿；
 5. 默认写入 `release-out/` 并运行 `scripts/verify.ps1`（`-SkipVerify` 跳过；`-SkipLinux` 可只做 Windows/插件部分；`-ReleaseDir <dir>` 可输出到临时目录演练，临时目录不会生成 registry 草稿或运行 verify）。
 
 脚本完成后仍需人工确认：
@@ -193,7 +198,7 @@ pwsh -File scripts/release.ps1 -Version 0.2.3
 1. 检查 `git diff`（尤其 README/SPECIFICATION 中自动替换的版本号与 `PUBLISHING.md` 中旧的哈希/大小说明）；
 2. 把本次资产大小与 SHA-256 更新到本文件；
 3. 提交改动并创建 tag：`git tag -a v<version> -m "OpenIDEA Embedded <version>"`，然后 `git push origin main refs/tags/v<version>`；
-4. 创建 GitHub Release，上传新 `.oiplugin`、`openidea-embedded-targets-<version>.zip`、Windows/Linux Agent 与 `SHA256SUMS.txt`；
+4. 创建 GitHub Release，上传新 `.oiplugin`、`openidea-embedded-targets-<version>.zip`、`openidea-embedded-templates-<version>.zip`、Windows/Linux Agent 与 `SHA256SUMS.txt`；
 5. 在登记仓库 `plugins/wjsxgd.embedded.toml` 追加一个 `[[versions]]` 表（使用脚本草稿里的 `package` / `sha256`，**保留旧版本**以兼容旧 IDE）；
 6. PR 通过后生效。
 
@@ -222,7 +227,8 @@ pwsh -File scripts/release.ps1 -Version 0.2.3
 
 ## 外置目标包
 
-- 目标包目录：`targets/`（仓库）；发布时打包为 `openidea-embedded-targets-<version>.zip` 上传到同一 GitHub Release，并纳入 `SHA256SUMS.txt`；每个家族一个子目录（`target.json` + 可选 probe-rs YAML）。
+- 目标包目录：`targets/`（仓库）；发布时打包为 `openidea-embedded-targets-<version>.zip` 上传到同一 GitHub Release，并纳入 `SHA256SUMS.txt`；每个家族一个子目录（`target.json` + 可选 probe-rs YAML），含 `base` 入门包。
+- 模板包目录：`templates/`（仓库）；发布时打包为 `openidea-embedded-templates-<version>.zip` 上传到同一 GitHub Release，并纳入 `SHA256SUMS.txt`；每个模板子目录含 `template.json` + 模板文件（详见 `templates/README.md`）。
 - 本地脚本 `scripts/update-local.ps1` 会把 `targets/` 同步到 Agent 可执行文件旁的 `targets/`；用户下载 zip 后也可解压到 Agent 旁，或放入 `%APPDATA%\openidea-embedded\targets`、`~/.config/openidea-embedded/targets` 或项目 `.openidea/embedded-targets`。
 - 已包含示例包：`hc32f460`（9 型号，含 `jlink_defaults` 歧义默认映射）、`ciu32l0`（CIU32L051 等 18 型号）。新增家族只需增加目标包并刷新目标，无需重编译 Agent；包通过 schema 1 校验（core/Flash/RAM 必填，非法 variant 会告警并跳过）。
 - 干净机器安装必须同时安装插件 `.oiplugin`、Agent 和 targets zip，并在 Config 点击 Refresh targets 确认目标包已加载。

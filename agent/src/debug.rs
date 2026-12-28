@@ -26,6 +26,7 @@ const TOKEN_TBREAK: u32 = 5;
 const TOKEN_MEMORY: u32 = 6;
 const TOKEN_DISASM: u32 = 7;
 const TOKEN_RUN_TO: u32 = 8;
+const TOKEN_REG_NAMES: u32 = 9;
 const TOKEN_SELECT: u32 = 0;
 const TOKEN_WATCH_BASE: u32 = 100;
 const MAX_WATCH_EXPRS: usize = 32;
@@ -33,10 +34,11 @@ const MAX_MEMORY_BYTES: u64 = 1024;
 const MAX_DISASM_RANGE: u64 = 0x400;
 const LOG_BP_TOKEN_START: u32 = 1000;
 
-fn query_lines() -> [String; 4] {
+fn query_lines() -> [String; 5] {
     [
         format!("{TOKEN_STACK}-stack-list-frames"),
         format!("{TOKEN_VARIABLES}-stack-list-variables --all-values"),
+        format!("{TOKEN_REG_NAMES}-data-list-register-names"),
         format!("{TOKEN_REGISTERS}-data-list-register-values x"),
         format!("{TOKEN_BREAKPOINTS}-break-list"),
     ]
@@ -370,7 +372,7 @@ impl DebugBackend for JLinkDebugBackend {
         if device.is_empty() {
             return Err((
                 -32602,
-                "debug.start needs 'device' (J-Link device name, e.g. HC32F460xE)".into(),
+                "debug.start needs 'device' (J-Link device name from the target pack)".into(),
             ));
         }
         Ok(DebugServerSpec {
@@ -726,6 +728,7 @@ impl DebugManager {
         let next_bp_token = Arc::new(AtomicU32::new(LOG_BP_TOKEN_START));
         let deferred_continue = Arc::new(AtomicBool::new(false));
         let watch_exprs = Arc::new(std::sync::Mutex::new(parse_watch_exprs(params, "watch")));
+        let register_names: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
         let out_reader = out.clone();
         let gdb_in_reader = gdb_in.clone();
         let running_reader = running.clone();
@@ -735,6 +738,7 @@ impl DebugManager {
         let token_reader = next_bp_token.clone();
         let deferred_reader = deferred_continue.clone();
         let watch_reader = watch_exprs.clone();
+        let register_names_reader = register_names.clone();
         let server_reader = server.clone();
         let reader = tokio::spawn(async move {
             read_gdb_output(
@@ -748,6 +752,7 @@ impl DebugManager {
                 token_reader,
                 deferred_reader,
                 watch_reader,
+                register_names_reader,
                 server_reader,
             )
             .await;
@@ -1535,6 +1540,7 @@ async fn read_gdb_output(
     next_bp_token: Arc<AtomicU32>,
     deferred_continue: Arc<AtomicBool>,
     watch_exprs: Arc<std::sync::Mutex<Vec<String>>>,
+    register_names: Arc<std::sync::Mutex<Vec<String>>>,
     server: Arc<AsyncMutex<Option<Child>>>,
 ) {
     let mut lines = BufReader::new(stdout).lines();
@@ -1664,8 +1670,23 @@ async fn read_gdb_output(
                             let variables = map_variables(&record.fields);
                             let _ = out.send(notify_line("debug.variables", json!({ "variables": variables })));
                         }
+                        Some(TOKEN_REG_NAMES) => {
+                            let names: Vec<String> = record.fields["register-names"]
+                                .as_array()
+                                .map(|items| {
+                                    items
+                                        .iter()
+                                        .map(|item| item.as_str().unwrap_or("").trim().to_string())
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            if let Ok(mut guard) = register_names.lock() {
+                                *guard = names;
+                            }
+                        }
                         Some(TOKEN_REGISTERS) => {
-                            let registers = map_registers(&record.fields);
+                            let names = register_names.lock().map(|guard| guard.clone()).unwrap_or_default();
+                            let registers = map_registers_with_names(&record.fields, &names);
                             let _ = out.send(notify_line("debug.registers", json!({ "registers": registers })));
                         }
                         Some(TOKEN_BREAKPOINTS) => {
@@ -1759,14 +1780,24 @@ fn map_variables(fields: &Value) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(test)]
 fn map_registers(fields: &Value) -> Vec<Value> {
+    map_registers_with_names(fields, &[])
+}
+
+fn map_registers_with_names(fields: &Value, names: &[String]) -> Vec<Value> {
     let list = fields["register-values"].as_array().cloned().unwrap_or_default();
     list.iter()
         .filter_map(|item| {
-            Some(json!({
-                "number": item.get("number").and_then(Value::as_str).unwrap_or(""),
-                "value": item.get("value").and_then(Value::as_str).unwrap_or(""),
-            }))
+            let number = item.get("number").and_then(Value::as_str).unwrap_or("");
+            let value = item.get("value").and_then(Value::as_str).unwrap_or("");
+            let mut register = json!({ "number": number, "value": value });
+            if let Ok(index) = number.parse::<usize>()
+                && let Some(name) = names.get(index).map(String::as_str).filter(|name| !name.is_empty())
+            {
+                register["name"] = json!(name);
+            }
+            Some(register)
         })
         .collect()
 }
@@ -2191,6 +2222,16 @@ mod tests {
         let regs = parse_mi_line(r#"3^done,register-values=[{number="0",value="0x0"},{number="15",value="0x20001000"}]"#).unwrap();
         let regs = map_registers(&regs.fields);
         assert_eq!(regs[1]["value"], "0x20001000");
+
+        let names = vec![
+            "zero".to_string(), "ra".to_string(), "sp".to_string(),
+        ];
+        let named = parse_mi_line(r#"3^done,register-values=[{number="0",value="0x0"},{number="1",value="0x1"},{number="2",value="0x20001000"},{number="9",value="0x9"}]"#).unwrap();
+        let named = map_registers_with_names(&named.fields, &names);
+        assert_eq!(named[0]["name"], "zero");
+        assert_eq!(named[1]["name"], "ra");
+        assert_eq!(named[2]["name"], "sp");
+        assert!(named[3].get("name").is_none());
 
         let table = r#"4^done,BreakpointTable={nr_rows="1",nr_cols="6",hdr=[],body=[bkpt={number="1",type="breakpoint",disp="keep",enabled="y",addr="0x08000100",func="main",file="main.c",line="42",thread-groups=["i1"],times="0"}]}"#;
         let bp = parse_mi_line(table).unwrap();

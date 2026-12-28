@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 pub const ELF_PATTERN_WITH_PRESET: &str = "{build_dir}/{preset}/*.elf";
 pub const ELF_PATTERN_PLAIN: &str = "{build_dir}/*.elf";
+pub const QUICK_COMMANDS_FORMAT: &str = "openidea-embedded-quick-commands";
 
 /// Optional per-breakpoint behavior. Kept in a map keyed by the saved location
 /// so existing `debug_breakpoints: Vec<String>` configs migrate without a
@@ -43,8 +44,15 @@ pub struct ProjectConfig {
     pub preset: String,
     /// Preset remembered as the project default (the star in the workbench).
     pub default_preset: String,
+    /// Manually entered preset names remembered for this project (detected
+    /// CMake presets are supplied separately by project inspection).
+    pub saved_presets: Vec<String>,
     /// Target profile name chosen in Config, or a manually typed target/chip name.
     pub target_profile: String,
+    /// Build toolchain family: "auto" | "arm" | "riscv" | "custom".
+    pub toolchain_family: String,
+    /// Optional explicit GCC executable path (selected from detection or typed).
+    pub toolchain_gcc: String,
     pub build_dir: String,
     pub elf_pattern: String,
     /// Preferred artifact from the detected matches; empty means the first match.
@@ -52,6 +60,9 @@ pub struct ProjectConfig {
     pub configure_cmd: String,
     /// Optional Kconfig task (e.g. RT-Thread `menuconfig`). Empty hides the button.
     pub menuconfig_cmd: String,
+    /// Optional static-analysis command (for example cppcheck/clang-tidy with
+    /// GCC-style `file:line: message` output). Empty hides the Analyze button.
+    pub analyze_cmd: String,
     pub build_cmd: String,
     pub rebuild_cmd: String,
     pub clean_cmd: String,
@@ -76,6 +87,18 @@ pub struct ProjectConfig {
     pub probe_rs_program: String,
     pub serial_port: String,
     pub serial_baud: u32,
+    /// Serial data bits: 5 | 6 | 7 | 8 (default 8).
+    pub serial_data_bits: u8,
+    /// Serial parity: "none" | "even" | "odd".
+    pub serial_parity: String,
+    /// Serial stop bits: "1" | "2".
+    pub serial_stop_bits: String,
+    /// Serial flow control: "none" | "software" (XON/XOFF) | "hardware" (RTS/CTS).
+    pub serial_flow_control: String,
+    /// Assert DTR on open (some boards use DTR for reset/boot; default true).
+    pub serial_dtr: bool,
+    /// Assert RTS on open when hardware flow control is off (default true).
+    pub serial_rts: bool,
     /// Appended to every line sent to the serial port: "\r\n", "\n", "\r" or "".
     pub serial_line_ending: String,
     /// Minimum gap between queued serial TX payloads, in milliseconds.
@@ -87,6 +110,9 @@ pub struct ProjectConfig {
     pub serial_idle_ms: u32,
     /// Where the serial pane sits inside the Embedded page: "right" | "bottom" | "tab".
     pub serial_position: String,
+    /// Automatically retry opening the serial port after an unexpected
+    /// disconnect (USB-CDC reset, cable replug). Manual Disconnect never retries.
+    pub serial_auto_reconnect: bool,
     /// Show the quick-command column next to the serial terminal.
     pub serial_quick_visible: bool,
     /// User-defined serial quick commands; `ending` is "CRLF" | "LF" | "NONE".
@@ -125,12 +151,16 @@ impl Default for ProjectConfig {
         Self {
             preset: String::new(),
             default_preset: String::new(),
+            saved_presets: Vec::new(),
             target_profile: String::new(),
+            toolchain_family: "auto".into(),
+            toolchain_gcc: String::new(),
             build_dir: "build".into(),
             elf_pattern: ELF_PATTERN_PLAIN.into(),
             elf_file: String::new(),
             configure_cmd: "cmake -S . -B {build_dir}".into(),
             menuconfig_cmd: String::new(),
+            analyze_cmd: String::new(),
             build_cmd: "cmake --build {build_dir}".into(),
             rebuild_cmd: "cmake --build {build_dir} --clean-first".into(),
             clean_cmd: "cmake --build {build_dir} --target clean".into(),
@@ -144,10 +174,17 @@ impl Default for ProjectConfig {
             probe_rs_program: "probe-rs".into(),
             serial_port: String::new(),
             serial_baud: 115200,
+            serial_data_bits: 8,
+            serial_parity: "none".into(),
+            serial_stop_bits: "1".into(),
+            serial_flow_control: "none".into(),
+            serial_dtr: true,
+            serial_rts: true,
             serial_line_ending: "\r\n".into(),
             serial_command_gap_ms: 60,
             serial_idle_ms: 50,
             serial_position: "right".into(),
+            serial_auto_reconnect: false,
             serial_quick_visible: true,
             serial_quick_commands: Vec::new(),
             debug_backend: "jlink".into(),
@@ -196,7 +233,25 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     let clean = |s: String, max: usize| s.trim().chars().take(max).collect::<String>();
     config.preset = clean(config.preset, 128);
     config.default_preset = clean(config.default_preset, 128);
+    let saved_presets = std::mem::take(&mut config.saved_presets);
+    config.saved_presets = saved_presets
+        .into_iter()
+        .map(|name| clean(name, 128))
+        .filter(|name| !name.is_empty())
+        .fold(Vec::new(), |mut acc, name| {
+            if acc.len() < 32 && !acc.iter().any(|existing: &String| existing.eq_ignore_ascii_case(&name)) {
+                acc.push(name);
+            }
+            acc
+        });
     config.target_profile = clean(config.target_profile, 200);
+    config.toolchain_family = match config.toolchain_family.trim().to_ascii_lowercase().as_str() {
+        "arm" => "arm".into(),
+        "riscv" | "risc-v" => "riscv".into(),
+        "custom" => "custom".into(),
+        _ => "auto".into(),
+    };
+    config.toolchain_gcc = clean(config.toolchain_gcc, 500);
     config.build_dir = clean(config.build_dir, 260);
     config.elf_file = clean(config.elf_file, 500);
     if config.build_dir.is_empty() {
@@ -206,6 +261,7 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     for command in [
         &mut config.configure_cmd,
         &mut config.menuconfig_cmd,
+        &mut config.analyze_cmd,
         &mut config.build_cmd,
         &mut config.rebuild_cmd,
         &mut config.clean_cmd,
@@ -227,8 +283,26 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     }
     config.serial_port = clean(config.serial_port, 64);
     config.serial_baud = config.serial_baud.clamp(300, 4_000_000);
-config.serial_command_gap_ms = config.serial_command_gap_ms.min(5000);
-config.serial_idle_ms = config.serial_idle_ms.min(5000);
+    config.serial_data_bits = match config.serial_data_bits {
+        5..=8 => config.serial_data_bits,
+        _ => 8,
+    };
+    config.serial_parity = match config.serial_parity.trim().to_ascii_lowercase().as_str() {
+        "even" => "even".into(),
+        "odd" => "odd".into(),
+        _ => "none".into(),
+    };
+    config.serial_stop_bits = match config.serial_stop_bits.trim().to_ascii_lowercase().as_str() {
+        "2" | "2.0" | "two" => "2".into(),
+        _ => "1".into(),
+    };
+    config.serial_flow_control = match config.serial_flow_control.trim().to_ascii_lowercase().as_str() {
+        "software" | "xonxoff" | "x_on_xoff" => "software".into(),
+        "hardware" | "rtscts" | "rts_cts" => "hardware".into(),
+        _ => "none".into(),
+    };
+    config.serial_command_gap_ms = config.serial_command_gap_ms.min(5000);
+    config.serial_idle_ms = config.serial_idle_ms.min(5000);
     config.serial_line_ending = match config.serial_line_ending.as_str() {
         "\\n" | "\n" => "\n".into(),
         "\\r" | "\r" => "\r".into(),
@@ -304,6 +378,95 @@ config.serial_idle_ms = config.serial_idle_ms.min(5000);
             acc
         });
     config
+}
+
+/// Serial quick commands JSON export shared between projects/workspaces.
+pub fn export_quick_commands_json(commands: &[QuickCommand]) -> String {
+    let sanitized = sanitize(ProjectConfig {
+        serial_quick_commands: commands.to_vec(),
+        ..Default::default()
+    })
+    .serial_quick_commands;
+    serde_json::to_string_pretty(&serde_json::json!({
+        "format": QUICK_COMMANDS_FORMAT,
+        "version": 1,
+        "commands": sanitized,
+    }))
+    .unwrap_or_else(|_| "{}".into())
+}
+
+/// Parses an exported/pasted quick-command document and merges it into the
+/// current list. Entries with the same text+ending are skipped (re-import is
+/// idempotent); the combined list stays within the 64-item config limit.
+/// Returns `(merged, added, skipped)`.
+pub fn merge_quick_commands(
+    current: &[QuickCommand],
+    text: &str,
+) -> Result<(Vec<QuickCommand>, usize, usize), String> {
+    let trimmed = text.trim_start_matches('\u{feff}').trim();
+    if trimmed.is_empty() {
+        return Err("Import text is empty".into());
+    }
+    let value: Value = serde_json::from_str(trimmed)
+        .map_err(|error| format!("Invalid quick-command JSON: {error}"))?;
+    let items = match &value {
+        Value::Array(items) => items.clone(),
+        Value::Object(map) => {
+            if let Some(format) = map.get("format").and_then(Value::as_str)
+                && format != QUICK_COMMANDS_FORMAT
+            {
+                return Err(format!(
+                    "Unsupported quick-command format `{format}` (expected `{QUICK_COMMANDS_FORMAT}`)"
+                ));
+            }
+            if let Some(version) = map.get("version").and_then(Value::as_u64)
+                && version > 1
+            {
+                return Err(format!("Unsupported quick-command version {version}"));
+            }
+            map.get("commands")
+                .and_then(Value::as_array)
+                .cloned()
+                .ok_or("JSON object has no `commands` array")?
+        }
+        _ => return Err("Quick-command JSON must be an array or an object with `commands`".into()),
+    };
+    let clean = |s: &str, max: usize| s.trim().chars().take(max).collect::<String>();
+    let sanitized: Vec<QuickCommand> = items
+        .into_iter()
+        .take(4096)
+        .filter_map(|item| {
+            let object = item.as_object()?;
+            let text = clean(object.get("text")?.as_str()?, 500);
+            if text.is_empty() {
+                return None;
+            }
+            let name = clean(object.get("name").and_then(Value::as_str).unwrap_or(""), 64);
+            let ending = match object.get("ending").and_then(Value::as_str).unwrap_or("CRLF") {
+                "LF" => "LF",
+                "NONE" => "NONE",
+                _ => "CRLF",
+            };
+            Some(QuickCommand { name, text, ending: ending.to_string() })
+        })
+        .collect();
+    let mut merged = current.to_vec();
+    let mut added = 0usize;
+    let mut skipped = 0usize;
+    for command in sanitized {
+        if merged
+            .iter()
+            .any(|existing| existing.text == command.text && existing.ending == command.ending)
+        {
+            skipped += 1;
+        } else if merged.len() >= 64 {
+            skipped += 1;
+        } else {
+            merged.push(command);
+            added += 1;
+        }
+    }
+    Ok((merged, added, skipped))
 }
 
 /// Fills a fresh (or untouched) configuration with what was detected in the
@@ -644,6 +807,107 @@ mod tests {
     }
 
     #[test]
+    fn quick_commands_export_import_roundtrip_and_merge() {
+        let commands = vec![
+            QuickCommand { name: "help".into(), text: "help".into(), ending: "CRLF".into() },
+            QuickCommand { name: "reset".into(), text: "reset".into(), ending: "LF".into() },
+        ];
+        let exported = export_quick_commands_json(&commands);
+        assert!(exported.contains(QUICK_COMMANDS_FORMAT));
+        let (merged, added, skipped) = merge_quick_commands(&commands[..1], &exported).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(skipped, 1);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[1].text, "reset");
+        assert_eq!(merged[1].ending, "LF");
+        // Re-importing is idempotent.
+        let (again, added, skipped) = merge_quick_commands(&merged, &exported).unwrap();
+        assert_eq!(added, 0);
+        assert_eq!(skipped, 2);
+        assert_eq!(again.len(), 2);
+
+        // Bare array is accepted; unknown ending/oversized fields are sanitized.
+        let bare = r#"[{"name":"  ","text":"  ping  ","ending":"weird"},{"name":"empty","text":" "}]"#;
+        let (merged, added, _) = merge_quick_commands(&[], bare).unwrap();
+        assert_eq!(added, 1);
+        assert_eq!(merged[0].text, "ping");
+        assert_eq!(merged[0].ending, "CRLF");
+
+        // Limit is 64 total; extras are counted as skipped.
+        let many = json!({
+            "format": QUICK_COMMANDS_FORMAT,
+            "commands": (0..70).map(|i| json!({"name": format!("c{i}"), "text": format!("cmd{i}"), "ending": "CRLF"})).collect::<Vec<_>>()
+        })
+        .to_string();
+        let (merged, added, skipped) = merge_quick_commands(&[], &many).unwrap();
+        assert_eq!(merged.len(), 64);
+        assert_eq!(added, 64);
+        assert_eq!(skipped, 6);
+
+        assert!(merge_quick_commands(&[], "").is_err());
+        assert!(merge_quick_commands(&[], "not json").is_err());
+        assert!(merge_quick_commands(&[], r#"{"format":"other","commands":[]}"#).is_err());
+        assert!(merge_quick_commands(&[], r#"{"version":2,"commands":[]}"#).is_err());
+    }
+
+    #[test]
+    fn sanitize_serial_line_options_and_defaults() {
+        let defaults = ProjectConfig::default();
+        assert_eq!(defaults.serial_data_bits, 8);
+        assert_eq!(defaults.serial_parity, "none");
+        assert_eq!(defaults.serial_stop_bits, "1");
+        assert_eq!(defaults.serial_flow_control, "none");
+        assert!(defaults.serial_dtr);
+        assert!(defaults.serial_rts);
+
+        let config = sanitize(ProjectConfig {
+            serial_baud: 57600,
+            serial_data_bits: 7,
+            serial_parity: " EVEN ".into(),
+            serial_stop_bits: "two".into(),
+            serial_flow_control: "RTSCTS".into(),
+            serial_dtr: false,
+            serial_rts: false,
+            ..Default::default()
+        });
+        assert_eq!(config.serial_data_bits, 7);
+        assert_eq!(config.serial_parity, "even");
+        assert_eq!(config.serial_stop_bits, "2");
+        assert_eq!(config.serial_flow_control, "hardware");
+        assert!(!config.serial_dtr);
+        assert!(!config.serial_rts);
+
+        let xon = sanitize(ProjectConfig {
+            serial_parity: "ODD".into(),
+            serial_flow_control: "xonxoff".into(),
+            ..Default::default()
+        });
+        assert_eq!(xon.serial_parity, "odd");
+        assert_eq!(xon.serial_flow_control, "software");
+
+        let invalid = sanitize(ProjectConfig {
+            serial_data_bits: 4,
+            serial_parity: "mark".into(),
+            serial_stop_bits: "1.5".into(),
+            serial_flow_control: "dsr".into(),
+            ..Default::default()
+        });
+        assert_eq!(invalid.serial_data_bits, 8);
+        assert_eq!(invalid.serial_parity, "none");
+        assert_eq!(invalid.serial_stop_bits, "1");
+        assert_eq!(invalid.serial_flow_control, "none");
+
+        let old = json!({ "serial_port": "COM3", "serial_baud": 115200 });
+        let migrated: ProjectConfig = serde_json::from_value(old).unwrap();
+        assert_eq!(migrated.serial_data_bits, 8);
+        assert_eq!(migrated.serial_parity, "none");
+        assert_eq!(migrated.serial_stop_bits, "1");
+        assert_eq!(migrated.serial_flow_control, "none");
+        assert!(migrated.serial_dtr);
+        assert!(migrated.serial_rts);
+    }
+
+    #[test]
     fn debug_breakpoints_are_trimmed_deduplicated_and_bounded() {
         let config = sanitize(ProjectConfig {
             debug_breakpoints: vec![
@@ -685,11 +949,24 @@ mod tests {
     fn sanitize_preserves_custom_preset_and_target_profile() {
         let config = sanitize(ProjectConfig {
             preset: "  riscv-custom  ".into(),
+            saved_presets: vec![
+                "  custom-preset  ".into(),
+                "Custom-Preset".into(),
+                "".into(),
+                "debug-rv".into(),
+            ],
             target_profile: "  demo-rv32  ".into(),
+            toolchain_family: "  RISC-V  ".into(),
+            toolchain_gcc: "  C:/Tools/riscv/bin/riscv-none-elf-gcc.exe  ".into(),
             ..Default::default()
         });
         assert_eq!(config.preset, "riscv-custom");
+        assert_eq!(config.saved_presets, vec!["custom-preset", "debug-rv"]);
         assert_eq!(config.target_profile, "demo-rv32");
+        assert_eq!(config.toolchain_family, "riscv");
+        assert_eq!(config.toolchain_gcc, "C:/Tools/riscv/bin/riscv-none-elf-gcc.exe");
+        let unknown = sanitize(ProjectConfig { toolchain_family: "mips".into(), ..Default::default() });
+        assert_eq!(unknown.toolchain_family, "auto");
     }
 
     #[test]
@@ -709,6 +986,26 @@ mod tests {
         assert_eq!(config.debug_port, 0);
         assert_eq!(config.serial_position, "right");
         assert_eq!(config.gdb_path, "arm-none-eabi-gdb");
+    }
+
+    #[test]
+    fn build_command_substitutes_toolchain_placeholders() {
+        let (program, args) = build_command(
+            "cmake -S . -B {build_dir} -DCMAKE_C_COMPILER={cc} -DCMAKE_CXX_COMPILER={cxx} --debugger={gdb}",
+            &[
+                ("build_dir", "build-rv"),
+                ("cc", "C:/Tools/riscv-none-elf-gcc.exe"),
+                ("cxx", "C:/Tools/riscv-none-elf-g++.exe"),
+                ("gdb", "C:/Tools/riscv-none-elf-gdb.exe"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(program, "cmake");
+        assert!(args.contains(&"build-rv".to_string()));
+        assert!(args.contains(&"-B".to_string()));
+        assert!(args.contains(&"-DCMAKE_C_COMPILER=C:/Tools/riscv-none-elf-gcc.exe".to_string()));
+        assert!(args.contains(&"-DCMAKE_CXX_COMPILER=C:/Tools/riscv-none-elf-g++.exe".to_string()));
+        assert!(args.contains(&"--debugger=C:/Tools/riscv-none-elf-gdb.exe".to_string()));
     }
 
     #[test]

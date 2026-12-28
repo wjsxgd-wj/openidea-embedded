@@ -223,7 +223,9 @@ fi
     Write-Host "Skipping Linux Agent and signed package (SkipLinux)."
 }
 
-# 5) External target packs zip (contents at root: README.md, hc32f460/, ciu32l0/).
+# 5) External target packs + project templates zip (contents at root:
+#    targets files and templates files are kept in separate archives so they can
+#    be unpacked beside the Agent as sibling `targets/` and `templates/` folders).
 Write-Step "Target packs zip"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $targetsZip = Join-Path $ReleaseDir "openidea-embedded-targets-$Version.zip"
@@ -234,6 +236,15 @@ if (Test-Path -LiteralPath $targetsZip) { Remove-Item -LiteralPath $targetsZip -
     [System.IO.Compression.CompressionLevel]::Optimal,
     $false
 )
+Write-Step "Project templates zip"
+$templatesZip = Join-Path $ReleaseDir "openidea-embedded-templates-$Version.zip"
+if (Test-Path -LiteralPath $templatesZip) { Remove-Item -LiteralPath $templatesZip -Force }
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+    (Join-Path $repo 'templates'),
+    $templatesZip,
+    [System.IO.Compression.CompressionLevel]::Optimal,
+    $false
+)
 
 # 6) SHA256SUMS and registry entry.
 Write-Step "SHA256SUMS.txt"
@@ -241,11 +252,12 @@ $assets = [ordered]@{}
 $assetFiles = @(
     $pluginPackageName,
     "openidea-embedded-targets-$Version.zip",
+    "openidea-embedded-templates-$Version.zip",
     'openidea-embedded-agent-windows-x86_64.exe',
     'openidea-embedded-agent-linux-x86_64'
 )
 if ($SkipLinux) {
-    $assetFiles = @($pluginPackageName, "openidea-embedded-targets-$Version.zip", 'openidea-embedded-agent-windows-x86_64.exe') | Where-Object {
+    $assetFiles = @($pluginPackageName, "openidea-embedded-targets-$Version.zip", "openidea-embedded-templates-$Version.zip", 'openidea-embedded-agent-windows-x86_64.exe') | Where-Object {
         Test-Path -LiteralPath (Join-Path $ReleaseDir $_)
     }
 }

@@ -263,6 +263,34 @@ pub fn file_stat(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
     }
 }
 
+/// `file.read` — reads a UTF-8 text file (for example a user-picked JSON file
+/// during quick-command import), capped at 1 MiB. Absolute paths are allowed
+/// because the caller obtained them from the host's native file picker.
+pub fn file_read(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
+    let raw = params
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or((-32602, "file.read needs a non-empty 'path'".to_string()))?;
+    let path = if Path::new(raw).is_absolute() { Path::new(raw).to_path_buf() } else { root.join(raw) };
+    let meta = std::fs::metadata(&path)
+        .map_err(|error| (-32000, format!("cannot read `{raw}`: {error}")))?;
+    if !meta.is_file() {
+        return Err((-32000, format!("`{raw}` is not a file")));
+    }
+    if meta.len() > 1024 * 1024 {
+        return Err((-32000, format!("`{raw}` is larger than 1 MiB")));
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| (-32000, format!("cannot read `{raw}` as UTF-8: {error}")))?;
+    Ok(json!({
+        "path": forward_slashes(&path.to_string_lossy()),
+        "size": meta.len(),
+        "text": text,
+    }))
+}
+
 /// `file.glob` — resolves a project-relative pattern such as
 /// `build/SS10/*.elf`. Only `*` and `?` inside one path segment are supported;
 /// `..` and absolute patterns are refused.
@@ -442,6 +470,21 @@ fn read_mcu_tools(root: &Path) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_read_reads_text_and_enforces_the_size_cap() {
+        let dir = std::env::temp_dir().join(format!("openidea-file-read-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("commands.json");
+        std::fs::write(&path, r#"{"commands":[{"text":"help"}]}"#).unwrap();
+        let result = file_read(&dir, &json!({"path": path.to_string_lossy()})).unwrap();
+        let expected = r#"{"commands":[{"text":"help"}]}"#;
+        assert_eq!(result["text"], expected);
+        assert_eq!(result["size"], expected.len());
+        assert_eq!(file_read(&dir, &json!({})).unwrap_err().0, -32602);
+        assert!(file_read(&dir, &json!({"path": "missing.json"})).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn falls_back_when_files_are_missing() {

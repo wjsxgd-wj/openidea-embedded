@@ -237,7 +237,7 @@ impl FlashBackend for JLinkFlashBackend {
         let params = request.params;
         let device = string(params, "device");
         if device.is_empty() {
-            return Err((-32602, "J-Link flash needs 'device' (e.g. STM32F407VG)".into()));
+            return Err((-32602, "J-Link flash needs 'device' (from the target pack or manual)".into()));
         }
         let protocol_upper = if request.protocol == "jtag" { "JTAG" } else { "SWD" };
         let program = jlink_commander(params, &string(params, "jlink_gdbserver"));

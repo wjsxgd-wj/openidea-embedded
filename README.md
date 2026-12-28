@@ -2,13 +2,13 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-An OpenIDEA plugin plus a local native helper process (Agent) for Cortex-M / embedded
-development: **project configuration, CMake build, flashing, in-IDE GDB/MI debugging and
-an ANSI serial terminal** live in one `Embedded` tool window. Project settings are
-auto-detected and nothing is tied to a specific firmware project.
+An OpenIDEA plugin plus a local native helper process (Agent) for Cortex-M / RISC-V embedded
+development: **project configuration, CMake build, flashing, in-IDE GDB/MI debugging, ELF
+memory/static-analysis tools and an ANSI serial terminal** live in one `Embedded` tool window.
+Project settings are auto-detected and nothing is tied to a specific firmware project.
 
 - Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62 and 0.1.63)
-- Current release: **0.2.3** (<https://github.com/wjsxgd-wj/openidea-embedded/releases>)
+- Current local version: **0.2.4** (verified locally; **not yet submitted to the marketplace** — wait for user verification; latest public GitHub release: `v0.2.3`)
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -51,16 +51,18 @@ to enable the generated `Debug` CMake preset for OpenIDEA's native build panel.
 |---|---|---|
 | Preset | preset dropdown, `Set as default` | Presets come from `CMakePresets.json`; the default is `.openidea/settings.toml`'s `activeProfile` or the first preset; switching in the toolbar dropdown applies immediately |
 | Build | `build_dir`, `elf_pattern` | Defaults `build`, `{build_dir}/*.elf` (`{build_dir}/{preset}/*.elf` when presets exist); `*`/`?` wildcards |
-| Build | `configure_cmd` `menuconfig_cmd` `build_cmd` `rebuild_cmd` `clean_cmd` `flash_cmd` | Command templates with `{preset}` `{build_dir}` `{elf}` placeholders; split on whitespace/quotes without a shell; an empty `menuconfig_cmd` hides the button |
+| Build | `configure_cmd` `menuconfig_cmd` `analyze_cmd` `build_cmd` `rebuild_cmd` `clean_cmd` `flash_cmd` | Command templates with `{preset}` `{build_dir}` `{elf}` `{cc}` `{cxx}` `{gdb}` placeholders; split on whitespace/quotes without a shell; an empty `menuconfig_cmd` / `analyze_cmd` hides its button |
+| Tools | `analyze_cmd` + current ELF | Optional Cppcheck/clang-tidy command (Config → Tools **Run analysis**, diagnostics in Output) and ELF memory usage report parsed directly from the current ELF |
 | Debug | `debug_backend` | `jlink` (J-Link GDBServer) or `probe-rs` (`probe-rs gdb`) |
 | Debug | `jlink_device`, `jlink_gdbserver` | J-Link device name (e.g. `HC32F460xE`) and `JLinkGDBServerCL` path (auto-detected when empty) |
 | Debug | `probe_rs_chip`, `probe_rs_chip_yaml`, `probe_rs_program` | probe-rs target chip, optional custom chip-description YAML, probe-rs executable path |
 | Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = auto-pick a free loopback port, preferring 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
 | Debug | `debug_load`, `debug_reset_halt`, `debug_run_to_main`, `debug_build_before_start` | Whether to `load` the ELF after connecting, whether to reset and halt, whether to stop at `main` like a native run configuration, and optional Build-before-Debug (default off) |
 | Flash | `flash_backend`, `flash_file`, `flash_address`, `flash_erase`, `flash_reset`, `flash_run` | `command` (legacy project command), `auto`, `jlink`, or `probe-rs`; preferred artifact and .bin load address. New projects use Agent-native flash; probe-rs has one combined `--reset` option |
-| Target | Target profile selector / **Refresh targets** | Common Cortex-M profiles plus external target packs (`targets/<id>/target.json` + optional probe-rs YAML; schema 1/2, schema 2 supports multiple Flash/RAM regions). Selecting a profile fills core, device/chip and primary memory layout; values remain editable |
-| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_line_ending`, `serial_command_gap_ms`, `serial_idle_ms` | Serial pane position `right` / `bottom` / `tab`, default port/baud/line ending, TX pacing and RX-quiet wait |
-| Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`) |
+| Target | Target profile selector / **Refresh targets** | All targets come from external target packs (`targets/<id>/target.json` + optional probe-rs YAML; schema 1/2, schema 2 supports multiple Flash/RAM regions); Agent has no built-in MCU table. `targets/base` is an ordinary editable starter pack; selecting a profile fills core, device/chip and primary memory layout; values remain editable |
+| New project | External template packs / **Refresh templates** | Files and Core options come from `templates/<id>/template.json` + files (`templates/README.md`); repo packs include generic Cortex-M, RISC-V RV32 and RV64. No template text or core list is hardcoded in plugin/Agent; rendered by the plugin with `{{placeholder}}` substitution and written only after confirmation |
+| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_data_bits`, `serial_parity`, `serial_stop_bits`, `serial_flow_control`, `serial_dtr`, `serial_rts`, `serial_auto_reconnect`, `serial_line_ending`, `serial_command_gap_ms`, `serial_idle_ms` | Serial pane position `right` / `bottom` / `tab`; default port/baud/line format (5–8 data bits, None/Even/Odd parity, 1/2 stop bits, None/Software/Hardware flow control, DTR/RTS), auto-reconnect after unexpected disconnect, line ending, TX pacing and RX-quiet wait — all editable in the serial pane's **⚙ 参数** panel |
+| Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`); export/import JSON buttons in the column header |
 
 **Auto-detection (read-only)**: on first project open the Agent's `project.inspect` reads
 `CMakePresets.json`, `.openidea/settings.toml`, `mcu-tools.toml`, `.vscode/launch.json`,
@@ -68,9 +70,12 @@ to enable the generated `Debug` CMake preset for OpenIDEA's native build panel.
 `Kconfig` (and generates a `menuconfig` template when present). Detection only fills empty
 or default fields and never overwrites user-edited values; older saved configurations are
 automatically extended with new fields. `Detect toolchain` calls `toolchain.detect`
-(ARM and common RISC-V GCC/GDB toolchains, CMake, Ninja, probe-rs, J-Link); when ARM GDB
-is missing and the saved GDB program is still the ARM default, a detected RISC-V GDB is
-selected automatically. `Re-detect project` re-reads the project files.
+(ARM and common RISC-V GCC/GDB toolchains, including all PATH/Windows-registry candidates,
+CMake, Ninja, probe-rs, J-Link). Config has a **Toolchain** group: Toolchain family
+`auto/arm/riscv/custom` and an optional GCC program field (pick a detected candidate or
+type a path); matching GCC/GDB are auto-filled while empty, still the ARM default, or
+previously auto-selected, while explicit custom paths are preserved. `{cc}` can be used
+in Configure/Build commands. `Re-detect project` re-reads the project files.
 
 ### 1.3 Build / flash jobs
 
@@ -110,16 +115,20 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 ### 1.5 Serial terminal
 
 - Three positions: **right** (default, 50% of the workspace width, draggable splitter), **bottom**, or **main-area tab**.
-- Connection: port dropdown + refresh, baud dropdown (9600...2000000, custom values accepted), connect/disconnect, status message. A 6-second timeout resets both the page and plugin state; unexpected disconnects release the Agent session/threads and allow immediate reconnect. A single command is sent immediately; back-to-back queued commands use the configurable TX gap / RX-idle pacing (Config > Advanced).
+- Connection: port dropdown + refresh (USB adapters show VID:PID/manufacturer/product/serial number in the **⚙ 参数** panel), baud dropdown (9600...2000000, custom values accepted), connect/disconnect, status message showing the effective framing (e.g. `8N1`). The **⚙ 参数** panel in the serial pane configures data bits (5–8), parity (None/Even/Odd), stop bits (1/2), flow control (None / Software XON-XOFF / Hardware RTS-CTS), DTR/RTS toggles (useful for auto-reset/download circuits; RTS is owned by the driver under hardware flow control), optional **断线重连** (up to 5 retries with 1–5 s backoff after unexpected disconnect; manual Disconnect never retries), and TX gap / RX-idle pacing. Changing connection parameters takes effect on reconnect. A 6-second timeout resets both the page and plugin state; unexpected disconnects release the Agent session/threads and allow immediate or automatic reconnect. A single command is sent immediately; back-to-back queued commands use the TX gap / RX-idle pacing.
 - Terminal: **ANSI colours** (SGR reset/bold/dim/italic/underline/inverse, 30-37/90-97 foreground, 40-47/100-107 background,
   `38;5;n` 256-colour and `38;2;r;g;b` true-colour, palette adapted to the IDE light/dark theme), timestamps toggle,
   auto-follow, pause rendering (buffers in background), keyword filter, clear, save log (written to the plugin directory and
   opened in the editor), and mirroring to the native Output channel `embedded-serial` (plain text with ANSI stripped,
   escape sequences split across chunks handled correctly).
 - TX box: multi-line textarea (~4 lines by default), one-click expand/collapse, resizable from the bottom-right corner;
-  `Enter` sends, `Shift+Enter` inserts a newline; line ending CRLF / LF / none.
+  `Enter` sends, `Shift+Enter` inserts a newline; line ending CRLF / LF / none; `↑`/`↓` recall up to 50 session commands
+  (draft preserved).
 - **Quick-command column** (right of the serial pane, closable): `+` adds a command (optional name, text, independent
-  terminator CRLF/LF/none), edit and delete; clicking sends `text + terminator`; visibility and list are persisted per project.
+  terminator CRLF/LF/none), edit and delete; **导出/导入** export the list as `{format:"openidea-embedded-quick-commands",version:1,commands:[...]}`
+  JSON (written to the plugin directory and opened in an editor) and import a picked JSON file via the Agent (merge,
+  dedupe by text+ending, max 64; paste-JSON fallback when the host file picker is unavailable); clicking sends `text + terminator`;
+  visibility and list are persisted per project.
 - UTF-8 is decoded across read chunks on the Agent side, so multi-byte characters are never split.
 
 ### 1.6 Misc
@@ -140,23 +149,26 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  └─ src/
 │     ├─ main.rs               # NDJSON service loop + method dispatch + async toolchain.detect
 │     ├─ jobs.rs               # long-running jobs, bounded output lanes, process-tree cleanup
-│     ├─ inspect.rs            # project.inspect / file.stat / file.glob / debugHints / compile_commands
-│     ├─ device.rs             # external target-pack loader, device.list, probe-rs YAML resolution
+│     ├─ inspect.rs            # project.inspect / file.stat / file.glob / file.read / debugHints / compile_commands
+│     ├─ device.rs             # external target-pack loader, device.list, probe-rs YAML resolution (no built-in MCU data)
+│     ├─ template.rs           # external project-template pack scanner/reader (template.list)
+│     ├─ memory.rs             # pure-Rust ELF32/64 memory-usage analyzer
 │     ├─ flash.rs              # Agent-native J-Link Commander / probe-rs download construction
 │     ├─ probe.rs              # probe.list
 │     ├─ serial.rs             # serial pull ring buffer, ordered TX, streaming UTF-8 decode
 │     ├─ diag.rs / toolpath.rs # diagnostics ring log / merged tool PATH
 │     └─ debug.rs              # GDB server + GDB/MI driver and MI parser
-├─ targets/                    # external MCU target packs (target.json + optional probe-rs YAML)
+├─ targets/                    # external MCU target packs (base starter + vendor packs)
+├─ templates/                  # external project-template packs (generic Cortex-M / RISC-V)
 ├─ plugin/                     # OpenIDEA WASM plugin (separate crate outside the root workspace)
 │  ├─ plugin.toml              # manifest: views/commands/mainToolbar menus/capabilities
 │  ├─ icons/*.svg              # plugin and main-toolbar icons (coloured)
 │  ├─ src/config.rs            # ProjectConfig, defaults, detection merge, template expansion, command splitting
-│  ├─ src/scaffold.rs          # minimal Cortex-M project generator
+│  ├─ src/scaffold.rs          # generic external-template renderer + validation (no embedded project templates)
 │  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
 │  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ docs/                       # specification, verification (U01–U72), plans
+├─ docs/                       # specification, verification (U01–U91), plans
 ├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py
 ├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, RustSec dependency audit
 └─ README.md / README.zh-CN.md
@@ -226,18 +238,21 @@ See [`PUBLISHING.md`](PUBLISHING.md) (Chinese) for the full release, signing and
 The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package contains the WASM plugin and web page only;
 **it does not contain the Agent** — the Agent is a companion binary published in the same repository's GitHub Releases.
 
-1. **Get the Agent executable and target packs**: download the assets for the current release from the GitHub Release
+1. **Get the Agent executable, target packs and templates**: download the assets for the current release from the GitHub Release
    (<https://github.com/wjsxgd-wj/openidea-embedded/releases>):
    - `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or `openidea-embedded-agent-linux-x86_64` (Linux x86-64);
-   - `openidea-embedded-targets-<version>.zip` (e.g. `openidea-embedded-targets-0.2.3.zip`);
+   - `openidea-embedded-targets-<version>.zip` (e.g. `openidea-embedded-targets-0.2.4.zip`);
+   - `openidea-embedded-templates-<version>.zip` (e.g. `openidea-embedded-templates-0.2.4.zip`);
    - `SHA256SUMS.txt` to verify the downloads (`Get-FileHash -Algorithm SHA256` / `sha256sum`).
 
    Unpack the Agent to a permanent location (optionally rename the Windows download to
-   `openidea-embedded-agent.exe` so it can be found on `PATH`) and unpack `targets/` next to it, or copy its pack
-   folders into `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` / the project's
-   `.openidea/embedded-targets` (see [`targets/README.md`](targets/README.md), including
-   `OPENIDEA_EMBEDDED_TARGET_DIRS`). The target pack zip is required for HC32F460/CIU32L0 profiles and probe-rs chip
-   descriptions; alternatively build Agent from source (section 3.3) and copy this repository's `targets/` beside it.
+   `openidea-embedded-agent.exe` so it can be found on `PATH`) and unpack `targets/` and `templates/` next to it, or copy
+   pack folders into `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` and
+   `%APPDATA%\openidea-embedded\templates` / `~/.config/openidea-embedded/templates` / the project's
+   `.openidea/embedded-targets` / `.openidea/embedded-templates` (see [`targets/README.md`](targets/README.md) and
+   [`templates/README.md`](templates/README.md), including `OPENIDEA_EMBEDDED_TARGET_DIRS` /
+   `OPENIDEA_EMBEDDED_TEMPLATE_DIRS`). Agent has no built-in MCU table or project templates;
+   alternatively build Agent from source (section 3.3) and copy this repository's `targets/` and `templates/` beside it.
 2. **Install/load the plugin**:
    - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`. The plugin and publisher key are listed in the official marketplace index, so both paths work with the default index (a custom marketplace URL must also include the `wjsxgd` publisher key);
    - Development mode: add the absolute path of this repository's `plugin` directory to the `paths` list in
@@ -322,18 +337,21 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 |---|---|---|
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
-| `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, probeRs, jlinkGdbserver, armReady, riscvReady, ready}`, each tool `{available, program, version?/error?, candidates?}` |
-| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads external target packs and probe-rs chip list |
+| `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, toolchains[], probeRs, jlinkGdbserver, cppcheck, clangTidy, armReady, riscvReady, ready}`; tool entries `{available, program, version?/error?, candidates?}`, `toolchains[]` entries `{family, prefix, gcc, gccVersion, gdb, gdbVersion}` |
+| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads only external target packs (no built-in MCU table) + runtime `probe-rs chip list` |
+| `template.list` | `{template_dirs?}` | `{templates[{id,name,description,core_family,cores,default_core,variables,files[{path,text}],dir}], warnings[]}`; scans only external `templates/<id>/template.json` packs |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}` (bounded diagnostic ring) |
 | `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | starts Agent-native flash job: `{jobId}`; creates/cleans J-Link temp scripts; J-Link tools are auto-discovered when omitted |
 | `project.inspect` | `{}` | `{root, cmakePresetsFile, presets[], activeProfile, enabledPresets, mcuTools, debugHints}`, read-only over the current working directory |
 | `file.stat` | `{path}` | `{exists, path, size?, modifiedMs?}` |
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}` (newest first, max 50; `*`/`?` per segment; rejects `..`/absolute paths) |
+| `file.read` | `{path}` | `{path, size, text}` (UTF-8 text file, max 1 MiB; absolute paths allowed for host-picked files) |
+| `memory.analyze` | `{elf}` | `{path, class, endian, entry, sections[], symbols[], summary{flash,ram,text,data,bss,sectionCount,symbolCount}}`; pure-Rust ELF32/64 parser, no external tools, 64 MiB cap |
 | `probe.list` | `{program?}` | runs `<program> list` (10 s timeout) -> `{available, program, exitCode, raw, error}` |
 | `job.start` | `{kind, label?, program, args[]}` | `{jobId}`; child output is streamed, see notifications |
 | `job.cancel` | `{jobId}` | `{cancelled: bool}` (kills the job process tree) |
-| `serial.list` | `{}` | `{ports:[{port, kind}]}` |
-| `serial.open` | `{port, baud}` | `{sessionId, port, baud}` (8N1, no flow control) |
+| `serial.list` | `{}` | `{ports:[{port, kind, vid?, pid?, serialNumber?, manufacturer?, product?}]}` (USB metadata when available) |
+| `serial.open` | `{port, baud, dataBits?, parity?, stopBits?, flowControl?, dtr?, rts?}` | `{sessionId, port, baud, dataBits, parity, stopBits, flowControl, dtr, rts, warnings[]}` (defaults 115200 8N1, no flow control, DTR/RTS on) |
 | `serial.write` | `{sessionId, text, gapMs?, idleMs?}` | `{written, queued:true}` (ordered TX queue with pacing) |
 | `serial.read` | `{sessionId, afterSeq?, maxChunks?, maxBytes?}` | `{chunks[{seq,ts,text}], nextSeq, lastSeq, oldestSeq, droppedBytes, overflow, closed, closedReason?}` |
 | `serial.close` | `{sessionId}` | `{closed, sessionId}` |
@@ -380,21 +398,33 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 59 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list,
-  inspect/glob/stat, job run/cancel/ordering and overflow notices, simulated high-throughput serial ring/UTF-8/overflow,
-  external target-pack loading/validation (schema 1/2, multi-Flash/RAM regions and J-Link defaults, RISC-V probe-rs YAML
-  core/regions), native flash command construction/cleanup and J-Link field validation, GDB/MI parsing
+- Agent (`cargo test --workspace`, 68 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list,
+  multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
+  simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
+  external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
+  RISC-V probe-rs YAML core/regions; no built-in target catalog), external template pack scanning/validation/reading,
+  native flash command construction/cleanup and J-Link field validation, GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 60 tests): response parsing, config defaults/detection merge/sanitize/template
-  expansion and argv-safe command splitting/substitution, editable preset/target_profile persistence, toolchain hint
-  auto-selection (RISC-V GDB fallback), ANSI stripping across chunks, flash parameters/legacy fallback, target mapping
-  ambiguity, scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
-- Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
+- Plugin (`cd plugin; cargo test --release`, 65 tests): response parsing, config defaults/detection merge/sanitize/template
+  expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}` included), editable preset/target_profile/toolchain fields
+  persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
+  settings persistence/connect overrides/agent `serial.open` parameters, quick-command export/import merge/dedupe/cap,
+  ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, generic external-template
+  rendering/validation (Cortex-M/RISC-V repo templates, CMake configure+build when toolchain available),
+  serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
+- Page: `web/workbench.html` passes `node --check` and every referenced element id exists; `scripts/ui_smoke.mjs` drives
+  45 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, target, toolchain, registers/SP, memory
+  report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata, quick-command export/import).
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
   fake J-Link GDB servers plus a fake GDB/MI process through start/query/breakpoint/continue/halt/read-memory/disassembly/stop;
   `job-cancel` starts a parent+child process tree and verifies cancel kills the child and emits exactly one cancelled exit.
+- Config layout: top tabs are ordered **Config / Debug / Output** (Config is the default page); Config uses a left-side
+  section tab bar (**Preset / Build / Flash / Debug / Tools**) with Toolchain and Probe/Toolchain under Build, Debug
+  backend/target under Debug, and ELF memory usage + static analysis under Tools; field labels sit left of inputs/selects
+  (left-aligned), narrow windows stack them, and the last Config subtab is remembered. Debug registers show GDB names
+  (e.g. `sp`) and the SP helper no longer assumes ARM `r13`; Target summaries show multi-region counts and all target-pack warnings.
 - Pure-software gate: `pwsh -File scripts/verify.ps1` (unit tests, wasm build, manifest/package files, target assets,
   page checks, Agent JSON-RPC smoke, concurrency stress, simulated debug/job-cancel stress, release asset SHA checks,
   signed package `openidea-plugin check`, release-script syntax/CI gate checks, and `cargo audit` when installed).
@@ -423,27 +453,56 @@ Examples:
   Watch, Memory, read-only Disassembly, Run to Cursor and reset-to-main are supported. SVD peripheral register view, Live Watch,
   and a line-number gutter dot (the plugin draws end-of-line `● BP` markers) are not implemented; native OpenIDEA DAP
   breakpoints are separate from plugin breakpoints.
-- **Target packs**: each pack is a directory with `target.json` + optional probe-rs YAML; `jlink_defaults` can pick the
-  preferred variant for an ambiguous J-Link device name. Schema 1 and schema 2 are supported; schema 2 adds validated
+- **Target packs**: Agent has no built-in MCU table; every target is a directory with `target.json` + optional probe-rs
+  YAML under external `targets/` (repo ships `targets/base` starter + HC32F460/CIU32L0 packs). `jlink_defaults` can pick
+  the preferred variant for an ambiguous J-Link device name. Schema 1 and schema 2 are supported; schema 2 adds validated
   `flashRegions`/`ramRegions` arrays (and probe-rs YAML multi-region maps are extracted automatically, e.g. HC32F460
   IROM1/IROM2 + IRAM1/IRAM2). Legacy scalar fields mirror region 0, so existing packs stay compatible; the new-project
-  scaffold still uses the primary Flash/RAM pair. See `targets/README.md`.
-- **RISC-V**: toolchain detection covers common RISC-V GCC/GDB prefixes, the plugin adopts a detected RISC-V GDB when
-  ARM GDB is absent (explicit GDB paths are preserved), and probe-rs target packs/YAML with `type: riscv` / `rv32` /
-  `rv64` are accepted. Config Preset and Target use editable controls/datalists: a preset can be typed when no
-  CMakePresets exist and referenced with `{preset}`; a target profile can be selected or a target/chip (e.g. a RISC-V
-  probe-rs chip) typed manually. Configure/Build commands remain manually configured in Config (use `{build_dir}`/`{preset}`),
-  `register` display is numbered and the SP shortcut assumes ARM `r13`, the project scaffold and built-in target packs
-  remain Cortex-M-focused, and RISC-V hardware paths are not yet user-verified.
+  form uses the primary Flash/RAM pair. See `targets/README.md`.
+- **Project templates**: Agent stores no template files; `template.list` only scans/reads external
+  `templates/<id>/template.json` packs (repo ships generic Cortex-M, RISC-V RV32 and RV64 skeleton packs). The plugin
+  renders `{{placeholder}}` values with single-pass substitution, validates output paths/memory values, and writes files
+  only after confirmation. Add or edit templates and click **Refresh templates**; no plugin/Agent rebuild. See
+  `templates/README.md`.
+- **RISC-V**: toolchain detection covers common RISC-V GCC/GDB prefixes (all PATH candidates), Config has explicit
+  `toolchain_family`/`toolchain_gcc` selection for ARM/RISC-V/multiple installations, the plugin adopts the matching
+  detected GDB (explicit GDB paths are preserved), and probe-rs target packs/YAML with `type: riscv` / `rv32` / `rv64`
+  are accepted. New-project templates are external `templates/<id>/template.json` packs; the repo ships
+  `generic-cortex-m`, `generic-riscv32` (RV32IMAC/ilp32, `cmake/riscv-gcc.cmake`, `_start`, linker) and
+  `generic-riscv64` (RV64IMAC/lp64). Config Preset and Target use editable controls/datalists: a preset can be typed
+  when no CMakePresets exist and referenced with `{preset}`; multiple manually typed preset names are accumulated in the
+  project's `saved_presets` list (up to 32) and can be selected from the toolbar dropdown, preset datalist or saved-preset
+  chips while `{preset}` always expands to the current selection; a target profile can be selected or a target/chip typed
+  manually. Configure/Build commands remain manually configured in Config (use
+  `{build_dir}`/`{preset}`/`{cc}`/`{cxx}`/`{gdb}`), Debug registers use GDB names and the SP shortcut is architecture-neutral;
+  repository target packs are Cortex-M starter/vendor examples and RISC-V real-hardware build/flash/debug paths are not yet
+  user-verified.
 - **probe-rs flashing**: `probe-rs download` exposes one combined `--reset` option, so Reset and Run are applied together
   for probe-rs; J-Link honours them independently. External chip descriptions are resolved from installed target packs.
 - **`menuconfig` is non-interactive**: job stdin is empty, so interactive TUIs need a terminal; the button suits non-interactive
   targets — use the project's own run configuration or a terminal for interactive menus.
-- **Serial**: 8N1, no flow control, one port per session; saved log is plain text with ANSI stripped; 2 MiB receive ring
-  buffer with explicit overflow notices.
+- **Serial**: defaults to 8N1, no flow control, DTR/RTS on; data bits 5–8, None/Even/Odd parity, 1/2 stop bits,
+  None/Software/Hardware flow control, DTR/RTS and optional auto-reconnect are configurable in the serial pane
+  (**Mark/Space parity is not supported by the serialport driver**). Send history is session-local (50 entries); auto
+  reconnect retries at most 5 times after unexpected disconnects and never after manual Disconnect; USB port VID/PID/
+  product metadata comes from the serialport driver when available. Quick commands export JSON to the plugin directory
+  (opened in an editor) and import via the host file picker + Agent `file.read` (paste fallback), deduped by text+ending,
+  max 64. One port per session; saved log is plain text with ANSI stripped; 2 MiB receive ring buffer with explicit
+  overflow notices.
+- **Tools (ELF memory / static analysis)**: `memory.analyze` reports allocated ELF sections and top symbols directly
+  from ELF headers (no external `size`/`nm`); Flash/RAM totals follow allocated non-NOBITS/writable section sizes and
+  do not replace the linker map for detailed region/stack analysis. Analyze command output is parsed for GCC-style
+  `file:line:col: error|warning|note` lines; Cppcheck/clang-tidy themselves must be installed and configured by the user.
+- **Intentionally deferred for now (documented for future AI/community work)**: Keil MDK/IAR import, board/RTOS example
+  template library & online template marketplace (the generic external `templates/` pack mechanism is implemented),
+  Live Watch, full `.map` view / Callgraph / stack-usage analysis / unit-test runner / CMSIS configuration
+  wizard, OpenOCD / ST-Link / DAPLink / PyOCD backends, multi-project workspace, MCP/AI tool interface, 8051/STM8/MIPS
+  and other architectures, ARMCC/ARMClang toolchains; also SVD peripheral view, serial HEX/search-highlight/save-path
+  options, and P1 items WP5/WP7/WP8/WP9. These remain listed in `docs/SPECIFICATION.md` and
+  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.4.
 - **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
   expressions; serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.2.3 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+- **Platforms**: the plugin UI is cross-platform; 0.2.4 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
   not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard

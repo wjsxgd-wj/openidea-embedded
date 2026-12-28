@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "id": "generic-cortex-m",
+  "name": "Generic Cortex-M minimal project",
+  "description": "Generic Cortex-M CMake project with startup, linker script and main loop; no board SDK/debug scripts.",
+  "core_family": "arm",
+  "cores": [
+    { "id": "cortex-m0", "label": "Cortex-M0" },
+    { "id": "cortex-m0plus", "label": "Cortex-M0+" },
+    { "id": "cortex-m3", "label": "Cortex-M3" },
+    { "id": "cortex-m4", "label": "Cortex-M4" },
+    { "id": "cortex-m7", "label": "Cortex-M7" }
+  ],
+  "default_core": "cortex-m4",
+  "variables": {
+    "target_desc": "Cortex-M"
+  },
+  "files": [
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "cmake/arm-gcc.cmake",
+    "linker.ld",
+    "startup/startup.s",
+    "src/main.c",
+    "README.md",
+    ".gitignore"
+  ]
+}

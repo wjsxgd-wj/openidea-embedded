@@ -98,3 +98,16 @@
 | U76 | RISC-V 工具链检测与调试辅助（GCC/GDB 探测、无 ARM GDB 时自动选 RISC-V GDB、probe-rs YAML core 映射） | 已完成：工具链检测/工作台显示/配置回退/core 映射与测试；构建命令仍需手工配置，真机待用户验收 |
 | U77 | Preset 手填与引用、Target profile 可选/可手输、目标选择写回修复 | 已完成：可编辑 Preset/Target 输入 + datalist、`target_profile` 持久化、目标选择保存修复；UI 交互待用户确认 |
 | U78 | 发版脚本未同步根 `Cargo.lock` workspace 包版本 | 已修复：`release.ps1` 同步根 lockfile 并重跑 0.2.3 发版全流程通过；`verify.ps1` 增加 lockfile 版本检查 |
+| U79 | Toolchain family/GCC 选择、多 ARM/RISC-V 候选检测与 `{cc}` 占位符 | 本机实现并自动验证通过；尚未提交市场，待本机 UI/用户验证后再发布 |
+| U80 | 多个手动 Preset 名称的保存、选择与 `{preset}` 当前值引用 | 本机实现并自动验证通过（`saved_presets` + 保存预设 + 下拉/标签选择）；尚未提交市场 |
+| U81 | Config 左侧标签栏（Preset/Build/Flash/Debug）与顶部 Config/Debug/Output 顺序 | 本机实现并自动验证通过；尚未提交市场 |
+| U82 | Config 字段标签居左、控件居右并左对齐 | 本机实现并自动验证通过；尚未提交市场 |
+| U83 | P0/P1 体验收口（文案/响应式/多预设边界/工具链提示/无头 UI 测试/寄存器名与 SP/Target 多区域与警告/清除与摘要） | 本机实现并自动验证通过（无头浏览器 45 项含 U84/U85–U89 + Agent 68/插件 65 测试）；尚未提交市场 |
+| U84 | 串口 TX 间隔/RX 空闲移入串口面板；补齐数据位/校验/停止位/流控/DTR/RTS 配置 | 本机实现并自动验证通过（Agent 68/插件 65 测试 + 无头浏览器 45 项）；真串口特殊参数待用户验证；尚未提交市场 |
+| U85 | P2：ELF 内存占用视图（纯 Rust ELF32/64 解析 + Config Tools 页） | 本机实现并自动验证通过（Agent/插件单测 + 无头 UI）；真实工程 ELF/大 ELF 待用户抽检；尚未提交市场 |
+| U86 | P2：Cppcheck/clang-tidy 静态分析命令、可点击诊断、工具链探测 | 本机实现并自动验证通过；真实 analyzer 输出待用户验证；尚未提交市场 |
+| U87 | 计划外：串口 USB VID/PID/厂商/序列号、发送历史、断线自动重连 | 本机实现并自动验证通过；真实 USB 串口拔插/复位重连待用户验证；尚未提交市场 |
+| U88 | 计划外：常用命令 JSON 导出/导入（文件导入 + 回退粘贴，去重/上限） | 本机实现并自动验证通过；真实文件选择器/编辑器打开待用户验证；尚未提交市场 |
+| U89 | P2：RISC-V 最小工程脚手架（RV32/RV64 通用启动/链接/CMake toolchain + 引导页选项） | 本机实现并自动验证通过；真实 RISC-V GCC 构建与板卡路径待用户验证；尚未提交市场 |
+| U90 | 文档范围收口：P2/P3 剩余项（Keil/IAR、模板/板卡库、Live Watch、完整 .map/Callgraph/栈用量/单测运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等）暂不实现但保留文档并标注；修正过期文档描述 | 文档更新完成，`verify.ps1` 新增 Deferred scope documented 检查通过；不涉及代码改动 |
+| U91 | 去除芯片/模板硬编码：Agent 内置 14 项目标表迁移外部 `targets/base`，新工程模板与 Core 选项从外置 `templates/` 加载，插件只做通用占位符渲染 | 本机实现并自动验证通过（Agent 68/插件 65 测试 + 无头浏览器 45 项 + verify 全通过）；外部模板/目标重新加载与真实构建待用户验证；尚未提交市场 |

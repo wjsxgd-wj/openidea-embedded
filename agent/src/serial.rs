@@ -18,6 +18,83 @@ const DEFAULT_READ_BYTES: usize = 64 * 1024;
 const MAX_READ_CHUNKS: usize = 512;
 const MAX_READ_BYTES: usize = 256 * 1024;
 
+fn parse_data_bits(value: u64) -> Result<DataBits, (i32, String)> {
+    match value {
+        5 => Ok(DataBits::Five),
+        6 => Ok(DataBits::Six),
+        7 => Ok(DataBits::Seven),
+        8 => Ok(DataBits::Eight),
+        other => Err((-32602, format!("serial.open dataBits must be 5, 6, 7 or 8 (got {other})"))),
+    }
+}
+
+fn parse_parity(value: &str) -> Result<Parity, (i32, String)> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "none" => Ok(Parity::None),
+        "even" => Ok(Parity::Even),
+        "odd" => Ok(Parity::Odd),
+        other => Err((-32602, format!("serial.open parity must be none/even/odd (got `{other}`)"))),
+    }
+}
+
+fn parse_stop_bits(value: &str) -> Result<StopBits, (i32, String)> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "1" | "1.0" => Ok(StopBits::One),
+        "2" | "2.0" => Ok(StopBits::Two),
+        other => Err((-32602, format!("serial.open stopBits must be 1 or 2 (got `{other}`)"))),
+    }
+}
+
+fn parse_flow_control(value: &str) -> Result<FlowControl, (i32, String)> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "none" => Ok(FlowControl::None),
+        "software" | "xonxoff" | "x_on_xoff" => Ok(FlowControl::Software),
+        "hardware" | "rtscts" | "rts_cts" => Ok(FlowControl::Hardware),
+        other => Err((-32602, format!("serial.open flowControl must be none/software/hardware (got `{other}`)"))),
+    }
+}
+
+/// Serial port descriptor exposed to the workbench. USB adapters also carry
+/// VID/PID and (when the driver reports them) serial number/manufacturer/product.
+fn port_json(port: serialport::SerialPortInfo) -> Value {
+    match port.port_type {
+        serialport::SerialPortType::UsbPort(info) => json!({
+            "port": port.port_name,
+            "kind": "usb",
+            "vid": info.vid,
+            "pid": info.pid,
+            "serialNumber": info.serial_number,
+            "manufacturer": info.manufacturer,
+            "product": info.product,
+        }),
+        serialport::SerialPortType::PciPort => {
+            json!({ "port": port.port_name, "kind": "pci" })
+        }
+        serialport::SerialPortType::BluetoothPort => {
+            json!({ "port": port.port_name, "kind": "bluetooth" })
+        }
+        serialport::SerialPortType::Unknown => {
+            json!({ "port": port.port_name, "kind": "unknown" })
+        }
+    }
+}
+
+fn text_param(params: &Value, keys: &[&str]) -> String {
+    for key in keys {
+        if let Some(value) = params.get(*key)
+            && !value.is_null()
+        {
+            return match value {
+                Value::String(text) => text.trim().to_string(),
+                Value::Number(number) => number.to_string(),
+                Value::Bool(flag) => flag.to_string(),
+                _ => String::new(),
+            };
+        }
+    }
+    String::new()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SerialChunk {
     seq: u64,
@@ -157,18 +234,7 @@ impl SerialManager {
     pub fn list(&self) -> Result<Value, (i32, String)> {
         match serialport::available_ports() {
             Ok(ports) => {
-                let list: Vec<Value> = ports
-                    .into_iter()
-                    .map(|p| {
-                        let kind = match p.port_type {
-                            serialport::SerialPortType::UsbPort(_) => "usb",
-                            serialport::SerialPortType::PciPort => "pci",
-                            serialport::SerialPortType::BluetoothPort => "bluetooth",
-                            serialport::SerialPortType::Unknown => "unknown",
-                        };
-                        json!({ "port": p.port_name, "kind": kind })
-                    })
-                    .collect();
+                let list: Vec<Value> = ports.into_iter().map(port_json).collect();
                 Ok(json!({ "ports": list }))
             }
             Err(error) => Err((-32000, format!("serial port enumeration failed: {error}"))),
@@ -184,16 +250,40 @@ impl SerialManager {
             .ok_or((-32602, "serial.open needs 'port'".to_string()))?
             .to_owned();
         let baud = params.get("baud").and_then(Value::as_u64).unwrap_or(115200) as u32;
+        let data_bits_raw = params
+            .get("dataBits")
+            .or_else(|| params.get("data_bits"))
+            .and_then(Value::as_u64)
+            .unwrap_or(8);
+        let data_bits = parse_data_bits(data_bits_raw)?;
+        let parity = parse_parity(&text_param(params, &["parity"]))?;
+        let stop_bits = parse_stop_bits(&text_param(params, &["stopBits", "stop_bits"]))?;
+        let flow_control = parse_flow_control(&text_param(params, &["flowControl", "flow_control"]))?;
+        let dtr = params.get("dtr").and_then(Value::as_bool).unwrap_or(true);
+        let rts = params.get("rts").and_then(Value::as_bool).unwrap_or(true);
 
         let io_timeout = Duration::from_millis(50);
-        let port = serialport::new(&name, baud)
+        let mut port = serialport::new(&name, baud)
             .timeout(io_timeout)
-            .data_bits(DataBits::Eight)
-            .parity(Parity::None)
-            .stop_bits(StopBits::One)
-            .flow_control(FlowControl::None)
+            .data_bits(data_bits)
+            .parity(parity)
+            .stop_bits(stop_bits)
+            .flow_control(flow_control)
+            .dtr_on_open(dtr)
             .open()
             .map_err(|error| (-32000, format!("cannot open {name} at {baud}: {error}")))?;
+        // Some virtual/USB-CDC drivers do not implement modem control lines.
+        // Apply DTR/RTS explicitly and surface a warning instead of failing the
+        // whole open, so the port still works for boards that do not use them.
+        let mut line_warnings: Vec<String> = Vec::new();
+        if let Err(error) = port.write_data_terminal_ready(dtr) {
+            line_warnings.push(format!("DTR {} not applied: {error}", if dtr { "on" } else { "off" }));
+        }
+        if flow_control != FlowControl::Hardware
+            && let Err(error) = port.write_request_to_send(rts)
+        {
+            line_warnings.push(format!("RTS {} not applied: {error}", if rts { "on" } else { "off" }));
+        }
         let mut reader_port = port
             .try_clone()
             .map_err(|error| (-32000, format!("cannot clone {name}: {error}")))?;
@@ -318,7 +408,18 @@ impl SerialManager {
                 baud,
             },
         );
-        Ok(json!({ "sessionId": session_id, "port": name, "baud": baud }))
+        Ok(json!({
+            "sessionId": session_id,
+            "port": name,
+            "baud": baud,
+            "dataBits": data_bits_raw,
+            "parity": text_param(params, &["parity"]).to_ascii_lowercase(),
+            "stopBits": text_param(params, &["stopBits", "stop_bits"]),
+            "flowControl": text_param(params, &["flowControl", "flow_control"]).to_ascii_lowercase(),
+            "dtr": dtr,
+            "rts": rts,
+            "warnings": line_warnings,
+        }))
     }
 
     /// Queues a TX payload. The writer thread sends requests in order; `gapMs`
@@ -534,7 +635,11 @@ pub fn decode_utf8_stream(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{decode_utf8_stream, RingBuffer};
+    use super::{
+        decode_utf8_stream, parse_data_bits, parse_flow_control, parse_parity, parse_stop_bits,
+        port_json, text_param, RingBuffer,
+    };
+    use serde_json::json;
 
     #[test]
     fn passes_ascii_through() {
@@ -621,6 +726,60 @@ mod tests {
         // Simulate the reader starting after a gap: only oldest->newest matter.
         let page = ring.read(0, 1, 1024);
         assert_eq!(page["nextSeq"], 1);
+    }
+
+    #[test]
+    fn includes_usb_metadata_in_port_list() {
+        let usb = serialport::SerialPortInfo {
+            port_name: "COM9".into(),
+            port_type: serialport::SerialPortType::UsbPort(serialport::UsbPortInfo {
+                vid: 0x1A86,
+                pid: 0x7523,
+                serial_number: Some("SN123".into()),
+                manufacturer: Some("QinHeng".into()),
+                product: Some("USB Serial".into()),
+            }),
+        };
+        let value = port_json(usb);
+        assert_eq!(value["port"], "COM9");
+        assert_eq!(value["kind"], "usb");
+        assert_eq!(value["vid"], 0x1A86);
+        assert_eq!(value["pid"], 0x7523);
+        assert_eq!(value["serialNumber"], "SN123");
+        assert_eq!(value["manufacturer"], "QinHeng");
+        assert_eq!(value["product"], "USB Serial");
+        let unknown = serialport::SerialPortInfo {
+            port_name: "COM1".into(),
+            port_type: serialport::SerialPortType::Unknown,
+        };
+        let value = port_json(unknown);
+        assert_eq!(value["port"], "COM1");
+        assert_eq!(value["kind"], "unknown");
+        assert!(value.get("vid").is_none());
+    }
+
+    #[test]
+    fn parses_serial_line_options_and_rejects_invalid_values() {
+        assert!(parse_data_bits(5).is_ok());
+        assert!(parse_data_bits(8).is_ok());
+        assert_eq!(parse_data_bits(4).unwrap_err().0, -32602);
+        assert!(parse_parity("none").is_ok());
+        assert!(parse_parity("EVEN").is_ok());
+        assert!(parse_parity("odd").is_ok());
+        assert_eq!(parse_parity("mark").unwrap_err().0, -32602);
+        assert_eq!(parse_parity("space").unwrap_err().0, -32602);
+        assert_eq!(parse_parity("bad").unwrap_err().0, -32602);
+        assert!(parse_stop_bits("1").is_ok());
+        assert!(parse_stop_bits("2").is_ok());
+        assert_eq!(parse_stop_bits("1.5").unwrap_err().0, -32602);
+        assert!(parse_flow_control("none").is_ok());
+        assert!(parse_flow_control("software").is_ok());
+        assert!(parse_flow_control("hardware").is_ok());
+        assert_eq!(parse_flow_control("bad").unwrap_err().0, -32602);
+        let params = json!({ "stopBits": 2, "flowControl": "RTSCTS", "parity": "Odd" });
+        assert_eq!(text_param(&params, &["stopBits", "stop_bits"]), "2");
+        assert_eq!(text_param(&params, &["flowControl"]), "RTSCTS");
+        assert_eq!(text_param(&params, &["parity"]), "Odd");
     }
 
     #[test]

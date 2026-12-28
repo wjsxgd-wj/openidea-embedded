@@ -1,6 +1,6 @@
 # OpenIDEA Embedded 方案实施计划
 
-状态：历史实施计划（0.2.0 已落库；当前状态以 `docs/VERIFICATION.md` 与 `docs/REVIEW_REMEDIATION_PLAN.md` 为准）
+状态：历史实施计划（0.2.0 已落库；当前状态以 `docs/VERIFICATION.md` 与 `docs/REVIEW_REMEDIATION_PLAN.md` 为准；0.2.4 本地增量见 `docs/PRODUCTIZATION_PLAN.md` 的 P2/P3 当前状态，未实现项已在 `docs/SPECIFICATION.md` 3.2/3.3 标注“暂不实现”）
 配套规格：`docs/SPECIFICATION.md`
 正式落盘位置：`docs/IMPLEMENTATION_PLAN.md`
 
@@ -56,7 +56,7 @@
 
 ### 出口
 
-- 自动测试（当前 52 个 Agent 测试、55 个插件测试）、wasm build、`openidea-plugin check` 等全通过。
+- 自动测试（该阶段基线为 52 个 Agent 测试、55 个插件测试；0.2.4 当前为 65 个 Agent 测试、68 个插件测试，见 README 第 7 节）、wasm build、`openidea-plugin check` 等全通过。
 - 可以在真板/真串口上运行一次基线脚本并产出报告（即使失败，也要有可读的失败证据）。
 
 ---

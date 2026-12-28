@@ -1,0 +1,121 @@
+{
+  "schema": 2,
+  "id": "base",
+  "name": "Generic starter targets",
+  "vendor": "generic",
+  "description": "Small starter target pack formerly built into the Agent. Edit freely or replace with vendor packs; no Agent rebuild is needed.",
+  "variants": [
+    {
+      "name": "STM32F030F4",
+      "core": "cortex-m0",
+      "flashStart": "0x08000000",
+      "flashSize": 16384,
+      "ramStart": "0x20000000",
+      "ramSize": 4096
+    },
+    {
+      "name": "STM32F103C8",
+      "core": "cortex-m3",
+      "flashStart": "0x08000000",
+      "flashSize": 65536,
+      "ramStart": "0x20000000",
+      "ramSize": 20480
+    },
+    {
+      "name": "STM32F407VG",
+      "core": "cortex-m4",
+      "flashStart": "0x08000000",
+      "flashSize": 1048576,
+      "ramStart": "0x20000000",
+      "ramSize": 131072
+    },
+    {
+      "name": "STM32F429ZI",
+      "core": "cortex-m4",
+      "flashStart": "0x08000000",
+      "flashSize": 2097152,
+      "ramStart": "0x20000000",
+      "ramSize": 262144
+    },
+    {
+      "name": "STM32G071RB",
+      "core": "cortex-m0plus",
+      "flashStart": "0x08000000",
+      "flashSize": 131072,
+      "ramStart": "0x20000000",
+      "ramSize": 36864
+    },
+    {
+      "name": "STM32L432KC",
+      "core": "cortex-m4",
+      "flashStart": "0x08000000",
+      "flashSize": 262144,
+      "ramStart": "0x20000000",
+      "ramSize": 65536
+    },
+    {
+      "name": "STM32H743VI",
+      "core": "cortex-m7",
+      "flashStart": "0x08000000",
+      "flashSize": 2097152,
+      "ramStart": "0x20000000",
+      "ramSize": 1048576
+    },
+    {
+      "name": "nRF52832_xxAA",
+      "core": "cortex-m4",
+      "flashStart": "0x00000000",
+      "flashSize": 524288,
+      "ramStart": "0x20000000",
+      "ramSize": 65536
+    },
+    {
+      "name": "nRF52840_xxAA",
+      "core": "cortex-m4",
+      "flashStart": "0x00000000",
+      "flashSize": 1048576,
+      "ramStart": "0x20000000",
+      "ramSize": 262144
+    },
+    {
+      "name": "RP2040",
+      "core": "cortex-m0plus",
+      "flashStart": "0x10000000",
+      "flashSize": 2097152,
+      "ramStart": "0x20000000",
+      "ramSize": 270336
+    },
+    {
+      "name": "SAMD21G18A",
+      "core": "cortex-m0plus",
+      "flashStart": "0x00000000",
+      "flashSize": 262144,
+      "ramStart": "0x20000000",
+      "ramSize": 32768
+    },
+    {
+      "name": "LPC1768",
+      "core": "cortex-m3",
+      "flashStart": "0x00000000",
+      "flashSize": 524288,
+      "ramStart": "0x10000000",
+      "ramSize": 65536
+    },
+    {
+      "name": "GD32F303RC",
+      "core": "cortex-m4",
+      "flashStart": "0x08000000",
+      "flashSize": 262144,
+      "ramStart": "0x20000000",
+      "ramSize": 49152
+    },
+    {
+      "name": "ATSAM3X8E",
+      "core": "cortex-m3",
+      "flashStart": "0x00080000",
+      "flashSize": 524288,
+      "ramStart": "0x20000000",
+      "ramSize": 98304
+    }
+  ]
+}

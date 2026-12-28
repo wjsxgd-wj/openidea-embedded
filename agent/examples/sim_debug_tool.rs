@@ -128,6 +128,9 @@ fn fake_gdb() -> Result<(), String> {
             )
         } else if body.starts_with("-stack-list-variables") {
             mi_response(token, "^done,variables=[{name=\"count\",value=\"3\"}]")
+        } else if body.starts_with("-data-list-register-names") {
+            let names: Vec<String> = (0..16).map(|index| format!("\"reg{index}\"")).collect();
+            mi_response(token, &format!("^done,register-names=[{}]", names.join(",")))
         } else if body.starts_with("-data-list-register-values") {
             mi_response(
                 token,

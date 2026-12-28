@@ -54,7 +54,7 @@
 |---|---|---|---|---|
 | C01 | 每工程配置持久化 | 串口默认值、映射、调试后端等按工程保存；重启后恢复；默认值可清理 | 自动：配置 sanitize/往返单测；手动：RTxx/SmartX 切换 | 待复验 |
 | C02 | 不引入原生配置依赖/高权限 | 保持现有权限集合，不新增 `ide.commands`；Agent 进程权限与说明一致；拒绝权限时明确提示 | 自动：manifest/权限单测；手动：拒绝授权后按钮行为 | 待复验 |
-| C03 | 插件/Agent 不含项目硬编码 | 不写死 SmartX/RTxx 的工程路径/专用配置；通用 MCU 目标数据放在外置目标包 `targets/`（可按家族单独加入，Agent 不含厂商 YAML 常量）；项目差异仍来自配置/探测 | 自动：目标包加载/解析单测 + 评审 | 已调整（自动单测通过） |
+| C03 | 插件/Agent 不含项目硬编码 | 不写死 SmartX/RTxx 的工程路径/专用配置；Agent 不内置任何 MCU target 表（目标数据全部在 `targets/<id>/`，含 `base` 入门包）；新工程模板全部在 `templates/<id>/`，插件只做通用渲染；项目差异仍来自配置/探测 | 自动：目标包/模板加载解析单测 + `verify.ps1` 外部化 wiring 检查 | 已调整（自动单测通过，U91） |
 
 ## Agent 并发与隔离
 
@@ -109,18 +109,33 @@
 
 | 能力 | EIDE | 当前/计划方案 | 决策 |
 |---|---|---|---|
-| 新建工程 | 空项目、内置模板、本地/远程 `.ept` 模板 | 引导：已有 ELF / 最小 Cortex-M 生成 / 导入 SDK（N01–N05） | P0：最小工程；P1：模板库 |
-| 芯片信息 | 安装 CMSIS-Pack，自动取 CPU、RAM/ROM、SVD、J-Link 器件/算法、外设源码组件 | probe-rs 内置 target + 可选工程 YAML + 用户填 Flash/RAM | P0：接入设备靶标数据（probe-rs target / 可选 CMSIS-Pack）用于内存布局和 SVD；否则空白工程生成不够便利 |
-| 导入工程 | Keil5、IAR、Eclipse、CubeMX 流程 | 当前主要 CMake 预设检测 | P1：导入 CMake/Makefile/Eclipse；P2：Keil/IAR（成本高） |
-| 构建/工具链 | 多架构多编译器（ARMCC/AC5/AC6/GCC/RISC-V/8051）、自定义构建器、前后置任务 | CMake + ARM GCC + Ninja；Agent 执行构建任务 | 保持 Cortex-M/CMake 聚焦；不追 ARMCC/8051/RISC-V |
-| 烧录 | J-Link、ST-Link、OpenOCD、PyOCD、自定义命令、多文件/擦除 | J-Link、probe-rs（含项目/Agent flash 任务） | P0 保 J-Link/probe-rs；P1 可加通用自定义 flash 命令；ST-Link/OpenOCD 按需 |
-| 调试 | 自动生成 Cortex-Debug/probe-rs-debugger 配置（依赖 VS Code 扩展）；Live Watch、SVD 外设寄存器 | 插件内置 J-Link + probe-rs GDB/MI；断点/栈/变量/寄存器/控制台 | P0：双后端稳定 + 隔离 + 压测；P1：SVD 外设寄存器、内存/反汇编；P2：Live Watch（成本高） |
-| 串口 | 已标为废弃，推荐装 Serial Monitor | 内置串口面板、ANSI、快捷命令、按工程配置 | 我方保留并作为优势；必须过 S01–S12 |
-| 工具 | 反汇编、ELF 查看器、Map 视图、Callgraph、CMSIS 配置向导、Cppcheck、IntelliSense 提供器、MSYS、MCP | 暂无 | P2：优先反汇编/Map/ELF；其余不一次性堆叠 |
-| 多工程/工作区 | 多工程 workspace、导出项目 | 当前按工程根目录会话 | P2 |
-| 架构范围 | 8051/STM8/Cortex-M/MIPS/RISC-V | 当前 Cortex-M、ARM GCC/CMake | 明确范围；不追求 EIDE 全架构 |
+| 新建工程 | 空项目、内置模板、本地/远程 `.ept` 模板 | 引导：已有 ELF / 最小 Cortex-M 或 RISC-V 生成 / 导入 SDK（N01–N05）；模板与 Core 选项来自外部 `templates/<id>/template.json`（U91） | 通用外置模板机制已实现；板卡/RTOS 示例库与在线模板市场**暂不实现**（保留文档，后续可由 AI/贡献者实现） |
+| 芯片信息 | 安装 CMSIS-Pack，自动取 CPU、RAM/ROM、SVD、J-Link 器件/算法、外设源码组件 | probe-rs 内置 target + 可选工程 YAML + 用户填 Flash/RAM + 外置目标包 `targets/` | P0：目标数据已外置为 `targets/<id>/` 目标包；CMSIS-Pack 导入**暂不实现** |
+| 导入工程 | Keil5、IAR、Eclipse、CubeMX 流程 | 当前主要 CMake 预设检测 | CMake/Makefile/Eclipse 导入与 Keil/IAR 导入**暂不实现**（保留文档，后续可由 AI/贡献者实现） |
+| 构建/工具链 | 多架构多编译器（ARMCC/AC5/AC6/GCC/RISC-V/8051）、自定义构建器、前后置任务 | CMake + ARM GCC / RISC-V GCC + Ninja；Agent 执行构建任务；工具链 family/GCC 可选 | ARM/RISC-V GCC 已有；8051/MIPS 等其它架构与 ARMCC/ARMClang**暂不实现** |
+| 烧录 | J-Link、ST-Link、OpenOCD、PyOCD、自定义命令、多文件/擦除 | J-Link、probe-rs（含项目/Agent flash 任务）+ 自定义 flash 命令 | J-Link/probe-rs/自定义命令已具备；ST-Link/OpenOCD/PyOCD**暂不实现** |
+| 调试 | 自动生成 Cortex-Debug/probe-rs-debugger 配置（依赖 VS Code 扩展）；Live Watch、SVD 外设寄存器 | 插件内置 J-Link + probe-rs GDB/MI；断点/栈/变量/寄存器/控制台/Watch/Memory/反汇编 | 双后端已具备；SVD 外设寄存器视图、Live Watch **暂不实现**（保留文档，后续可由 AI/贡献者实现） |
+| 串口 | 已标为废弃，推荐装 Serial Monitor | 内置串口面板、ANSI、快捷命令（JSON 导出/导入）、USB 端口信息、发送历史、自动重连、按工程配置 | 我方保留并作为优势；HEX 显示、搜索高亮、保存路径选择**暂不实现** |
+| 工具 | 反汇编、ELF 查看器、Map 视图、Callgraph、CMSIS 配置向导、Cppcheck、IntelliSense 提供器、MSYS、MCP | ELF 内存占用视图、Cppcheck/clang-tidy 分析命令、只读反汇编 | ELF 内存占用与静态分析已实现（U85/U86）；完整 `.map` 视图、Callgraph、栈用量分析、单元测试运行器、CMSIS 配置向导、MCP**暂不实现** |
+| 多工程/工作区 | 多工程 workspace、导出项目 | 当前按工程根目录会话 | 多工程 workspace **暂不实现** |
+| 架构范围 | 8051/STM8/Cortex-M/MIPS/RISC-V | Cortex-M 与 RISC-V 工具链检测/选择、双架构脚手架 | 8051/STM8/MIPS 等其它架构**暂不实现** |
 
-结论：核心“构建 + J-Link/probe-rs 调试 + 串口 + 空工程引导”可以对标 EIDE，但**设备靶标数据/模板库/调试配套工具**是与 EIDE 便利性差距最大的部分；设备数据是空白工程 P0，其它为 P1/P2。
+结论：核心“构建 + J-Link/probe-rs 调试 + 串口 + 空工程引导”已对标 EIDE 主干；设备数据通过外置目标包解决，RISC-V 工具链与通用脚手架已补齐。**Keil/IAR 导入、模板/板卡库、Live Watch、完整 Map/Callgraph/栈用量/单元测试运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等其它架构**按 2026-12-28 决策**暂不实现**，保留在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md` 中，后续可由 AI/贡献者实现。
+
+### 暂不实现范围（2026-12-28 决策，保留文档）
+
+以下功能当前版本明确**暂不实现**，不删除文档中的设计/待办记录；后续可由 AI 或贡献者按 `docs/SPECIFICATION.md` 3.2/3.3 与 `docs/PRODUCTIZATION_PLAN.md` 的 WP 条目继续实现（通用外部模板机制 `templates/` 与 `targets/base` 已由 U91 实现；下述“板卡/RTOS 示例与在线模板库”指更完整的示例库/市场）：
+
+- Keil MDK / IAR 工程导入（以及 P1 的 CMake/Makefile/Eclipse 导入、CMSIS-Pack 导入、SVD 外设视图）。
+- 板卡/RTOS 示例模板库与在线模板市场（通用外部模板包机制已实现）。
+- Live Watch（非暂停刷新变量）。
+- 完整 `.map` 视图、Callgraph、栈用量分析、单元测试运行器、CMSIS 配置向导。
+- OpenOCD / ST-Link / DAPLink / PyOCD 后端及多探针选择。
+- 多工程 workspace / 导出项目。
+- MCP / AI 工具接口、macOS Agent 完整验证、插件市场发布自动化（市场发布仍需用户验证后手动执行）。
+- 8051 / STM8 / MIPS 等其它架构与 ARMCC/ARMClang 工具链。
+- 串口 HEX 原始字节显示、搜索高亮、保存路径选择（当前已实现文本日志、ANSI、USB 端口信息、发送历史、自动重连、常用命令导出/导入）。
+- P1 未完成的 WP5/WP7/WP8/WP9（导入/设备 SVD/探针扩展/本地化）。
 
 
 ## 实施状态（feat/embedded-stability-plan）
@@ -135,8 +150,8 @@
 | A03/A05 清理隔离 | 已实现，待压力复验 | Serial actor 线程、Debug actor、Job 清理分属独立上下文 |
 | A06 UI 渲染简化 | 已实现 | 未调试时只显示 Debug 按钮；后端字段按选择显示；新工程引导按需展开 |
 | D01/D02/D07 调试 Halt | 已实现，待硬件压测 | GDB 启用 `mi-async`；Halt 等待真实 `*stopped`，Ctrl-C 回退，J-Link 最后 `monitor halt`；不再乐观显示状态 |
-| S01/S02/S03 串口 | 已实现，待硬件压测 | 环形缓冲/seq/溢出提示/接收时间戳；TX 队列与 `serial_command_gap_ms`（默认 30ms）；页面合帧接收时间戳 |
-| N01–N05 新工程 | 自动通过，真板待用户验收 | 空白目录引导；目标配置选择器（内置常用 Cortex-M + probe-rs chip list + 可选 YAML）；最小 Cortex-M 生成（模板单测含 CMake configure/build 通过）；生成后自动 Configure 可关闭；使用已有 ELF；`project.write` 可选权限；J-Link/probe-rs 烧录由 Agent 原生执行。真实板卡 Flash/Debug 步骤仍需用户执行 |
+| S01/S02/S03 串口 | 已实现，待硬件压测 | 环形缓冲/seq/溢出提示/接收时间戳；TX 队列与 `serial_command_gap_ms`（默认 60ms，可在串口面板 ⚙ 参数 调整）；页面合帧接收时间戳 |
+| N01–N05 新工程 | 自动通过，真板待用户验收 | 空白目录引导；模板由外部 `templates/` 包提供（Template/Core 动态选项，U91），目标由外部 `targets/` 包 + probe-rs chip list + 可选 YAML 提供；最小 Cortex-M/RISC-V 工程由外部模板渲染（模板单测含 CMake configure/build 通过）；生成后自动 Configure 可关闭；使用已有 ELF；`project.write` 可选权限；J-Link/probe-rs 烧录由 Agent 原生执行。真实板卡 Flash/Debug 步骤仍需用户执行 |
 | B01 精简 | 部分实现 | Agent 已做 actor/通道精简；插件 jobs/debug 完整保留，未删除功能；probe-rs 后端保留 |
 | B02 自动门禁 | 通过 | `pwsh -File scripts/verify.ps1` 全过（含 Agent/插件单测、wasm、manifest、page、JSON-RPC smoke、并发 stress、SHA、openidea-plugin check） |
 | 硬件 T01–T12 | 未执行 | 按用户要求，调用 J-Link/探针前必须另行通知并获批准；测试工程保持未修改 |
@@ -146,7 +161,7 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| S02 发送节流增强 | 已实现，待用户复测 | 发送前等待 RX 静默（`serial_idle_ms`，默认 50ms）+ 最小 TX 间隔（`serial_command_gap_ms`，默认 60ms，均可在 Config > Advanced 调整）；有界等待避免持续日志时饿死 |
+| S02 发送节流增强 | 已实现，待用户复测 | 发送前等待 RX 静默（`serial_idle_ms`，默认 50ms）+ 最小 TX 间隔（`serial_command_gap_ms`，默认 60ms，均可在串口面板 **⚙ 参数** 调整；U84 已从 Config 移入）；有界等待避免持续日志时饿死 |
 | S03 延迟诊断 | 已实现 | 插件记录 Agent RX 时间戳与当前时间差，>300ms 记录 `serial RX drain lag`；不再把“命令损坏无回复后的下一条数据”误判为真实响应延迟 |
 | D09 调试进程清理 | 已实现，待验证 | 监听 GDB Server 提前退出，发送 `-gdb-exit` 并上报 exited，避免遗留 `arm-none-eabi-gdb`；Stop 等待 GDB/Server 退出 |
 | R03 Flash 排障提示 | 已实现 | 检测到 `Could not connect to the target device` / `Failed to attach to CPU` 时提示检查软电源/VTref/SWD/复位/降速；Flash 命令仍来自工程配置，不修改测试工程 |
@@ -379,5 +394,18 @@
 | U74 | 缺少无硬件的调试/串口/长任务端到端自动化压测，关键交互只在真机路径覆盖 | 已修复：新增 `agent/examples/sim_debug_tool.rs` 与 `scripts/stress_agent.py` 的 `sim-debug`（伪 probe-rs attach/预烧录、伪 J-Link GDB Server、伪 GDB/MI，覆盖启动/查询/断点/继续/halt/读内存/反汇编/停止与辅助进程清理）和 `job-cancel`（父子进程树取消、仅一次 cancelled 退出）；新增串口环形缓冲高吞吐模拟单测；`verify.ps1` 与 CI 新增 hardware-free stress job | 自动：`verify.ps1` 全通过（sim-debug 每轮 3 场景 + job-cancel 2 轮 + 57 Agent 测试）；CI 全绿（run 52243011688，5 个 job 含 `Simulated integration stress` Linux 实跑） |
 | U75 | `job.cancel` 与进程自然退出存在竞态：`run_job` 可在取消前发送 `job.exit cancelled:false`，导致同一任务出现重复/先后矛盾的 `job.exit`；且取消流程必须先杀进程树再 abort 任务，否则 Windows 下 `taskkill /T` 会找不到已脱离的父进程而遗留子进程 | 已修复：`JobEntry` 共享 `exit_claimed: AtomicBool`，取消先原子 claim 再杀进程树/abort，`run_job` 仅在 claim 成功时发送正常退出；`cancel` 返回实际是否 claim 成功；`cancel_all` 同样先 kill 进程树再 abort | 自动：`stress_agent.py job-cancel` 2 轮通过（子进程已退出、仅一次 cancelled job.exit）；`verify.ps1` 全通过 |
 | U76 | 工具链检测只覆盖 ARM（`arm-none-eabi-gcc`/`gdb`）；RISC-V 工具链需要手工填写且检测结果不显示，RISC-V probe-rs YAML 的 core 类型（`type: riscv`）未映射；无 CMakePresets/RISC-V 工程使用门槛高 | 已修复（RISC-V 工具链检测/调试辅助）：`toolchain.detect` 新增 `riscvGcc`/`riscvGdb`（依次探测 `riscv-none-elf`、`riscv-none-embed`、`riscv64/32-unknown-elf`、`riscv32/64-esp-elf`，GDB 优先匹配已发现 GCC 前缀），返回 `armReady`/`riscvReady`/`ready`；工作台显示 ARM/RISC-V GCC/GDB 结果；ARM GDB 缺失且当前 GDB 仍为空/默认 `arm-none-eabi-gdb` 时自动采用检测到的 RISC-V GDB（显式路径/ARM GDB 存在时不覆盖）；`parse_chip_yaml_for` 将 `riscv`/`rv32*`/`rv64*` 映射为 `core=riscv`；更新 GDB placeholder 与文档。构建命令仍由用户在 Config 手工配置（支持 `{build_dir}`/`{preset}`）；无 RISC-V 脚手架/内置目标包/寄存器名称，真机未验收 | 自动：Agent 59 测试（RISC-V 候选列表、YAML core/区域解析）、插件 59 测试（GDB 自动回退与保留显式/ARM 路径）、`verify.ps1` 通过；真机烧录/调试验收待用户 |
-| U77 | 未检测到 Preset 时 Preset 只能下拉不能手填；Config 的 Target profile 只能从列表点选，RISC-V 目标/芯片只能另找字段手填；且选择目标后 `saveConfig()` 从 DOM 重新收集会覆盖刚设置的设备/芯片字段，导致目标选择不生效 | 已修复：Preset 改为可编辑输入框 + datalist（检测到的预设可选，手填值可保存并被 `{preset}` 在命令/ELF 规则中引用；顶部快捷 Preset 下拉同步当前值）；Target profile 改为可编辑输入框 + datalist（内置/外置目标别名及 probe-rs chip 列表；匹配已知目标时填充 J-Link device/probe-rs chip/YAML，未知字符串作为手动目标/芯片名同时写入 device/chip；新增 `target_profile` 配置持久化与 sanitize）；目标选择直接提交修改后的 config 并刷新 UI，避免 DOM 旧值覆盖 | 自动：插件 60 测试（含 `target_profile` sanitize 与工具链提示）、workbench 195 ids + `node --check`、`verify.ps1` 门禁；UI 交互（选择/手填目标、手填 preset 引用）待用户实机确认 |
+| U77 | 未检测到 Preset 时 Preset 只能下拉不能手填；Config 的 Target profile 只能从列表点选，RISC-V 目标/芯片只能另找字段手填；且选择目标后 `saveConfig()` 从 DOM 重新收集会覆盖刚设置的设备/芯片字段，导致目标选择不生效 | 已修复：Preset 改为可编辑输入框 + datalist（检测到的预设可选，手填值可保存并被 `{preset}` 在命令/ELF 规则中引用；顶部快捷 Preset 下拉同步当前值）；Target profile 改为可编辑输入框 + datalist（内置/外置目标别名及 probe-rs chip 列表；匹配已知目标时填充 J-Link device/probe-rs chip/YAML，未知字符串作为手动目标/芯片名同时写入 device/chip；新增 `target_profile` 配置持久化与 sanitize）；目标选择直接提交修改后的 config 并刷新 UI，避免 DOM 旧值覆盖 | 自动：插件 65 测试（含 `target_profile` sanitize 与工具链提示）、workbench 233 ids + `node --check`、`verify.ps1` 门禁；UI 交互（选择/手填目标、手填 preset 引用）待用户实机确认 |
 | U78 | 0.2.3 版本升级时 `release.ps1` 未同步根 `Cargo.lock` 中 workspace 包（`openidea-embedded-agent` / `embedded-protocol`）版本，导致后续 `--locked` 构建失败 | 已修复：`release.ps1` 升级版本时同时更新根 `Cargo.lock` 两个 workspace 包版本；`verify.ps1` 增加根/插件 lockfile 版本与 `plugin.toml` 一致性检查 | 自动：重跑 `release.ps1 -Version 0.2.3` 完成 Windows/Linux Agent、wasm、签名包、targets zip、SHA256SUMS、registry 草稿与 `verify.ps1` 全部通过 |
+| U79 | 缺少显式工具链选择：ARM/RISC-V 共存或多套 ARM 工具链安装时无法表达工程使用哪套；GDB 自动选择只在 ARM GDB 缺失时触发，且检测只返回 PATH 上第一个 ARM GCC | 已实现（仅本机验证，未发布市场）：`toolchain.detect` 扫描有效 PATH（含 Windows 注册表 PATH）枚举所有 ARM/RISC-V GCC 及同目录 GDB/版本到 `toolchains[]`；Config 新增 `toolchain_family`（`auto/arm/riscv/custom`）与 `toolchain_gcc`（可下拉选检测候选或手填路径）；插件按 family/GCC 匹配检测候选并自动填入 GCC/GDB（仅更新空值/ARM 默认值/此前自动填入的检测路径，保留显式自定义路径，Custom family 不改动）；`config.save` 使用最近一次检测结果重新应用选择；构建命令新增 `{cc}` 占位符；多 ARM 场景通过选择/手填 GCC 候选匹配同目录 GDB；不新增全局架构/CPU 下拉（CPU 由 CMake 与目标配置负责） | 自动：Agent 68 测试（工具链多候选扫描与去重）、插件 65 测试（family 切换、多 ARM 候选、显式路径保留、sibling GDB、`{cc}` 替换）、workbench 233 ids + `node --check`、无头浏览器 45 项、`verify.ps1` 全部通过；本机 OpenIDEA UI 交互待验证（未提交市场） |
+| U80 | 0.2.3 的 Preset 只能保留一个字符串：输入新预设名会覆盖旧值，无法累积多个手动预设名后再选择 | 已实现（仅本机验证，未发布市场）：`ProjectConfig` 新增 `saved_presets`（trim/去重/最多 32 个，每项 ≤128 字符）；Config Preset 支持输入后按 Enter 或点“＋ 保存预设”累积手动预设（与检测预设同名时不重复保存），顶部 Preset 下拉、输入 datalist 与“已保存预设”可点击标签均可选择当前预设（标签支持 × 移除）；始终只保留一个当前 `preset`，`{preset}` 引用当前选定值；切换当前预设仍触发 ELF/产物重新匹配 | 自动：插件 65 测试（含 `saved_presets` sanitize 去重）、workbench 233 ids + `node --check`、`verify.ps1` 全部通过；本机 UI 多预设输入/切换待用户验证（未提交市场） |
+| U81 | Config 页四个分组纵向铺开、与顶部 Config/Debug/Output 标签风格不一致，宽屏/窄屏都难快速定位；顶部标签顺序为 Output/Debug/Config，Config 不在最前 | 已实现（仅本机验证，未发布市场）：Config 内部改为左侧竖排标签栏（Preset / Build / Flash / Debug）+ 右侧内容区，Toolchain 与 Probe/Toolchain 归入 Build 页，Debug backend/target 与 Advanced 归入 Debug 页；顶部标签顺序改为 Config / Debug / Output（Config 第一并作为默认页），保留原有全部字段 id/自动化行为 | 自动：workbench 233 ids 平衡校验 + `node --check`、`verify.ps1` 全部通过；本机 UI 布局与交互待用户验证（未提交市场） |
+| U83 | 0.2.4 体验收口（P0/P1）：标签化后的文案/视觉细节、Preset 多值边界、Toolchain 提示、前端交互自动化验证；以及 RISC-V 寄存器/SP 适配、Target 多区域与警告展示、构建/烧录便利项、Config 记忆/清除 | 已实现（仅本机验证，未发布市场）：Flash 文案改指 Debug tab、重复标题调整、窄屏响应式、长提示折叠；Preset 保存去重/上限 32 提示/移除当前提示/清空；Toolchain 多家族提示/恢复自动工具链/生效摘要/GCC-GDB-G++ 占位符；Target 多区域摘要/完整 warnings/清除；GDB 恢复默认；Flash 探针检测按钮；记住上次 Config 子标签；新增无头浏览器 UI 冒烟测试（真实 DOM 交互，U84/U85–U89 扩充至 45 项）；Debug 查询 GDB 寄存器名称并在寄存器面板显示、SP 按钮按名称 `sp` 而非 ARM r13 | 自动：Agent 68 测试、插件 65 测试、`scripts/ui_smoke.mjs` 45 项（Edge/Chrome 无头）通过、workbench 233 ids、`verify.ps1` 全部通过；本机 OpenIDEA 实机 UI 与 RISC-V 真机仍待用户验证（未提交市场） |
+| U82 | Config 页每个字段的标签都在输入/选择框上方，纵向占用大；输入/选择控件需要统一左对齐 | 已实现（仅本机验证，未发布市场）：Config 字段改为两列网格（标签在左，输入/选择控件在右且占满剩余宽度），输入/下拉文字统一左对齐；Protocol/Speed/Port 与 Advanced 行内字段改为横向标签+控件；保持原有字段 id 与逻辑不变 | 自动：workbench 233 ids + `node --check`、`verify.ps1` 全部通过；本机 UI 视觉/交互待用户验证（未提交市场） |
+| U84 | 串口发送间隔（Serial TX gap）与 RX 静默等待（Wait for RX idle）放在 Config → Debug → Advanced，与串口面板分离；串口配置不完整，特殊设备无法设置数据位/校验/停止位/流控/DTR/RTS | 已实现（仅本机验证，未发布市场）：把 TX 间隔/RX 空闲移入串口面板“⚙ 参数”折叠区并从 Config 移除；串口面板新增数据位（5/6/7/8）、校验（None/Even/Odd，serialport 驱动不支持 Mark/Space）、停止位（1/2）、流控（None/Software XON-XOFF/Hardware RTS-CTS）、DTR/RTS 开关（硬件流控时 RTS 由驱动接管并禁用开关）、当前格式与适用场景提示（默认 8N1，7E1/7O1、DTR/RTS 自动复位/下载电路）；线路参数持久化到 `ProjectConfig` 并 sanitize/旧配置默认 8N1；`serial.connect` 把全部参数传给插件，`serial.open` 传给 Agent；Agent 应用数据位/校验/停止位/流控/`dtr_on_open` 并尽力设置 DTR/RTS（驱动不支持时返回 warnings 而非打开失败），插件/页面状态显示 `8N1` 等格式并提示 warnings；无头 UI 测试覆盖串口面板位置/保存/流控禁用 RTS/连接载荷/状态格式 | 自动：Agent 68 测试、插件 65 测试、`scripts/ui_smoke.mjs` 45 项、workbench 233 ids、`verify.ps1` 全部通过；真实串口 5/6/7/8 数据位、校验、停止位、硬件/软件流控、DTR/RTS 与特殊板卡待用户实机验证（未提交市场） |
+| U85 | P2：缺少 ELF 内存占用视图，只能依赖外部 size/nm 工具查看 Flash/RAM 与符号占用 | 已实现（仅本机验证，未发布市场）：Agent 新增纯 Rust `memory.analyze`（解析 ELF32/ELF64、大小端、节头/section flags/符号表，返回 Flash/RAM/text/data/bss 汇总、按地址排序的已分配 sections、最大 40 个符号；无外部工具依赖，64 MiB 上限，拒绝 `..` 路径）；插件新增 `memory.analyze` 请求（使用当前 ELF/首选产物）、状态缓存与 `memoryReport` 消息；Config 新增左侧 **Tools** 标签页，显示汇总卡片、sections 表（含占比条）与最大符号表，并支持重新分析/错误提示 | 自动：Agent 68 测试（合成 ELF32 `.text/.rodata/.data/.bss` + 符号/汇总/非法文件 + `file.read`）；插件 65 测试；`scripts/ui_smoke.mjs` 45 项（Tools 标签、分析按钮、memoryReport 渲染）；`verify.ps1` 全部通过；真实工程 ELF（ARM/RISC-V/大 ELF）与 `size` 对照待用户抽检（未提交市场） |
+| U86 | P2：未集成 Cppcheck/clang-tidy 静态分析；Build/Output 只有编译诊断 | 已实现（仅本机验证，未发布市场）：`ProjectConfig` 新增可选 `analyze_cmd`（默认空）；Config → Tools 提供 Analyze 命令输入与“运行分析”按钮（空命令隐藏按钮），`analyze.run` 复用 Agent job/取消/诊断解析链路，GCC 风格诊断进入 Output 可点击；`toolchain.detect` 增加 `cppcheck` / `clang-tidy` 探测并在检测结果中显示 | 自动：Agent 68 测试、插件 65 测试、`scripts/ui_smoke.mjs` 45 项（保存 analyze_cmd、按钮显示、发送 analyze.run）；`verify.ps1` 全部通过；真实 Cppcheck/clang-tidy 输出与 Windows 路径待用户验证（未提交市场） |
+| U87 | P1/计划外：串口端口列表只有端口名/kind，缺少 USB VID/PID/厂商/序列号；发送框无历史；USB-CDC 意外断线后需手动重连 | 已实现（仅本机验证，未发布市场）：Agent `serial.list` 对 USB 端口返回 `vid/pid/serialNumber/manufacturer/product`；串口面板显示所选端口详情与 option title；发送框支持 ↑/↓ 历史（会话内最多 50 条，保留草稿，Enter/Shift+Enter 行为不变）；Config 新增 `serial_auto_reconnect`（默认关），串口“⚙ 参数”新增“断线重连”，意外断线最多自动重试 5 次（1–5 s 退避），手动断开不重连；自动重连状态在状态栏显示 | 自动：Agent 68 测试（USB 元数据）、插件 65 测试、`scripts/ui_smoke.mjs` 45 项（端口信息、发送历史、自动重连配置与触发提示）；`verify.ps1` 全部通过；真实 USB 串口 VID/PID 与拔插/USB-CDC 复位重连待用户实机验证（未提交市场） |
+| U88 | 计划外：常用命令只保存在单工程配置中，无法导出/导入到其他工程或备份 | 已实现（仅本机验证，未发布市场）：格式 `{format:"openidea-embedded-quick-commands",version:1,commands:[{name,text,ending}]}`；第 1 轮“导出”把 sanitize 后的 JSON 写入插件目录 `embedded-serial-quick-commands.json` 并在编辑器打开；第 2 轮“导入”通过宿主文件选择器选取 JSON，由 Agent `file.read`（1 MiB 上限）读取解析，文件选择器不可用时回退到粘贴 JSON 输入框；导入按 text+ending 去重合并、幂等、总数上限 64，结果提示 added/skipped/total；非法 JSON/格式/版本给出错误 | 自动：插件 65 测试（导出/合并/去重/上限/非法输入与裸数组兼容）、Agent 68 测试（`file.read` 文本与限制）、`scripts/ui_smoke.mjs` 45 项（添加常用命令、导出 payload、导入请求）；`verify.ps1` 全部通过；真实文件选择器对话框与编辑器打开待用户实机验证（未提交市场） |
+| U89 | P2：新工程脚手架仅支持 Cortex-M；`onb-core` 无 RISC-V 选项 | 已实现（仅本机验证，未发布市场）：`scaffold::plan` 识别 `riscv`/`rv32*`/`rv64*` 核心，生成通用 RISC-V CMake 工程（RV32IMAC/ilp32，rv64 用 rv64imac/lp64）：`cmake/riscv-gcc.cmake` 自动在常见 RISC-V GCC 前缀中 `find_program` 并派生 g++/ar/objcopy/size，RISC-V `_start` 启动代码（gp/sp、.data 拷贝、.bss 清零、call main）、`ENTRY(_start)` 链接脚本、CMakePresets/README；引导页 Core 增加 RISC-V (RV32IMAC)，op_scaffold 写入 `toolchain_family=riscv` 并应用已有工具链检测结果 | 自动：插件 65 测试（`generates_riscv_minimal_project`：生成文件/架构 flags/链接脚本/启动代码/无 ARM 工具链文件）；`scripts/ui_smoke.mjs` 45 项（RISC-V 选项）；`verify.ps1` 全部通过；本机真实 RISC-V GCC 构建/烧录/调试与具体板卡内存布局待用户验证（未提交市场） |
+| U90 | 文档范围收口：P2/P3 剩余项（Keil/IAR 导入、模板/板卡库、Live Watch、完整 Map/Callgraph/栈用量/单元测试运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等）暂不实现，但须保留在文档中并明确标注 | 已更新（文档决策，无代码改动）：`docs/SPECIFICATION.md` 3.2/3.3、`docs/PRODUCTIZATION_PLAN.md` P1/P2 与“P2/P3 当前状态”、`docs/VERIFICATION.md` EIDE 对照与本节、`README.md`/`README.zh-CN.md`、`plugin/README*.md` 均明确列出“暂不实现（保留文档，后续可由 AI/贡献者实现）”；同时修正过期描述（S02 节流设置位置、默认 60ms、RISC-V 脚手架/寄存器名、本机 0.2.4 与已发布 0.2.3 的版本说明） | 自动：`scripts/verify.ps1` 新增“Deferred scope documented”检查（核对 U90 与中英文“暂不实现/Intentionally deferred”标记）并全部通过 |
+| U91 | 仍存在硬编码：Agent `device.rs` 内置 14 个 MCU 兜底表；插件 WASM `scaffold.rs` 硬编码 Cortex-M/RISC-V 工程模板、Core 下拉选项写死，新增芯片/模板需改代码重编译 | 已实现（仅本机验证，未发布市场）：Agent 删除 `catalog()` 及内置 target 函数，14 项迁到普通外部包 `targets/base/target.json`（schema 2 variants[]），`device.list` 只扫描外部 `targets/<id>/` 包 + 运行时 `probe-rs chip list`；新增 Agent `template.rs` / `template.list` 通用扫描并读取外部 `templates/<id>/template.json` + 文件（支持 `template_dirs`/`OPENIDEA_EMBEDDED_TEMPLATE_DIRS`/项目 `.openidea/embedded-templates`/用户目录/Agent 旁 `templates/`，拒绝 `..`/绝对路径，单文件 2 MiB、整包 8 MiB 上限）；插件删除硬编码工程模板与 Core 列表，新增 `scaffold::plan_from_template` 通用单次 `{{placeholder}}` 渲染、路径/内存/模板校验，并由插件统一补写 `.openidea/settings.toml`（模板包不再包含该文件）；新增 `templates/README.md` 及 `generic-cortex-m`、`generic-riscv32`、`generic-riscv64` 外部模板包；引导页新增动态 Template/Core 选择与“刷新”，创建时发送 `templateId`；`update-local.ps1` 同步 templates，release 增加 `openidea-embedded-templates-<version>.zip`；文档记录“通用外置模板已实现，板卡/RTOS 示例库与在线模板市场仍暂不实现” | 自动：Agent 68 测试（模板扫描/非法路径/重复 id/仓库模板加载、外置 base 包、无内置 catalog）、插件 65 测试（外部 Cortex-M/RISC-V 模板渲染、未知占位符/路径/内存校验、外部模板 CMake configure+build 测试）、`scripts/ui_smoke.mjs` 45 项（动态模板/Core 选项与 `project.scaffold.templateId`）、`verify.ps1` 新增外部化 wiring 检查；真实板卡/模板自定义仍需用户验证（未提交市场） |

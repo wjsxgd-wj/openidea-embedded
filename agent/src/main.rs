@@ -4,14 +4,16 @@ mod diag;
 mod flash;
 mod inspect;
 mod jobs;
+mod memory;
 mod probe;
 mod serial;
+mod template;
 mod toolpath;
 
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
 use jobs::{JobManager, Out};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
@@ -312,6 +314,15 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
             let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             inspect::file_glob(&root, &params)
         }
+        "file.read" => {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            inspect::file_read(&root, &params)
+        }
+        "memory.analyze" => {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            memory::analyze(&root, &params)
+        }
+        "template.list" => template::list(&params),
         "job.cancel" => app.jobs.cancel(&params, out),
         _ => Err((-32601, format!("Method not found: {}", request.method))),
     };
@@ -368,18 +379,86 @@ fn handle_serial(
 /// Common GNU RISC-V toolchain prefixes, ordered from most to least common.
 /// Detection only reports tools found on PATH; the user can still override the
 /// GDB program (and build commands) manually in Config.
-fn riscv_gcc_candidates() -> Vec<String> {
-    [
-        "riscv-none-elf-gcc",
-        "riscv-none-embed-gcc",
-        "riscv64-unknown-elf-gcc",
-        "riscv32-unknown-elf-gcc",
-        "riscv32-esp-elf-gcc",
-        "riscv64-esp-elf-gcc",
+fn riscv_toolchain_prefixes() -> Vec<&'static str> {
+    vec![
+        "riscv-none-elf",
+        "riscv-none-embed",
+        "riscv64-unknown-elf",
+        "riscv32-unknown-elf",
+        "riscv32-esp-elf",
+        "riscv64-esp-elf",
     ]
-    .into_iter()
-    .map(str::to_string)
-    .collect()
+}
+
+fn riscv_gcc_candidates() -> Vec<String> {
+    riscv_toolchain_prefixes()
+        .into_iter()
+        .map(|prefix| format!("{prefix}-gcc"))
+        .collect()
+}
+
+/// All toolchain families/prefixes scanned for multiple installations on PATH.
+fn toolchain_profiles() -> Vec<(&'static str, &'static str)> {
+    let mut profiles = vec![("arm", "arm-none-eabi")];
+    profiles.extend(
+        riscv_toolchain_prefixes()
+            .into_iter()
+            .map(|prefix| ("riscv", prefix)),
+    );
+    profiles
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DetectedToolchain {
+    family: &'static str,
+    prefix: String,
+    gcc: String,
+    gdb: String,
+}
+
+fn find_tool_in_dir(dir: &Path, stem: &str) -> Option<PathBuf> {
+    let with_suffix = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
+    if with_suffix.is_file() {
+        return Some(with_suffix);
+    }
+    let plain = dir.join(stem);
+    plain.is_file().then_some(plain)
+}
+
+/// Walks PATH directories in order and collects all matching GCC executables
+/// (with their sibling GDB when present), so multiple ARM/RISC-V installations
+/// remain selectable instead of only the first one on PATH.
+fn scan_toolchains_in_path_dirs(
+    dirs: &[PathBuf],
+    profiles: &[(&'static str, &'static str)],
+) -> Vec<DetectedToolchain> {
+    let mut entries = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for dir in dirs {
+        for (family, prefix) in profiles {
+            let Some(gcc_path) = find_tool_in_dir(dir, &format!("{prefix}-gcc")) else {
+                continue;
+            };
+            let gcc = gcc_path.to_string_lossy().into_owned();
+            let key = if cfg!(windows) { gcc.to_ascii_lowercase() } else { gcc.clone() };
+            if !seen.insert(key) {
+                continue;
+            }
+            let gdb = find_tool_in_dir(dir, &format!("{prefix}-gdb"))
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            entries.push(DetectedToolchain {
+                family,
+                prefix: (*prefix).to_string(),
+                gcc,
+                gdb,
+            });
+            if entries.len() >= 24 {
+                return entries;
+            }
+        }
+    }
+    entries
 }
 
 /// Prefer the GDB matching the discovered GCC prefix, then fall back to the
@@ -401,10 +480,8 @@ fn riscv_gdb_candidates(found_gcc: Option<&str>) -> Vec<String> {
             push_candidate(format!("{prefix}-gdb"));
         }
     }
-    for gcc in riscv_gcc_candidates() {
-        if let Some(prefix) = gcc.strip_suffix("-gcc") {
-            push_candidate(format!("{prefix}-gdb"));
-        }
+    for prefix in riscv_toolchain_prefixes() {
+        push_candidate(format!("{prefix}-gdb"));
     }
     candidates
 }
@@ -444,6 +521,8 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
     ))
     .await;
     let probe_rs = probe("probe-rs", &["--version"]).await;
+    let cppcheck = probe(if cfg!(windows) { "cppcheck.exe" } else { "cppcheck" }, &["--version"]).await;
+    let clang_tidy = probe(if cfg!(windows) { "clang-tidy.exe" } else { "clang-tidy" }, &["--version"]).await;
     let jlink = match debug::find_jlink_gdbserver() {
         Some(path) => json!({
             "available": true,
@@ -456,6 +535,32 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
             "error": "not found in standard install folders or JLINK_GDBSERVER; set the path in Config"
         }),
     };
+    let path_dirs: Vec<PathBuf> = std::env::split_paths(toolpath::effective_path()).collect();
+    let mut toolchains = Vec::new();
+    for entry in scan_toolchains_in_path_dirs(&path_dirs, &toolchain_profiles()) {
+        let gcc_probe = probe(&entry.gcc, &["--version"]).await;
+        if gcc_probe["available"] != true {
+            continue;
+        }
+        let (gdb, gdb_version) = if entry.gdb.is_empty() {
+            (String::new(), Value::Null)
+        } else {
+            let gdb_probe = probe(&entry.gdb, &["--version"]).await;
+            if gdb_probe["available"] == true {
+                (entry.gdb.clone(), gdb_probe.get("version").cloned().unwrap_or(Value::Null))
+            } else {
+                (String::new(), Value::Null)
+            }
+        };
+        toolchains.push(json!({
+            "family": entry.family,
+            "prefix": entry.prefix,
+            "gcc": entry.gcc,
+            "gccVersion": gcc_probe.get("version").cloned().unwrap_or(Value::Null),
+            "gdb": gdb,
+            "gdbVersion": gdb_version,
+        }));
+    }
     let cmake_ready = cmake["available"] == true;
     let ninja_ready = ninja["available"] == true;
     let arm_ready = gcc["available"] == true && cmake_ready && ninja_ready;
@@ -468,8 +573,11 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
         "ninja": ninja,
         "gdb": gdb,
         "riscvGdb": riscv_gdb,
+        "toolchains": toolchains,
         "probeRs": probe_rs,
         "jlinkGdbserver": jlink,
+        "cppcheck": cppcheck,
+        "clangTidy": clang_tidy,
         "armReady": arm_ready,
         "riscvReady": riscv_ready,
         "ready": arm_ready || riscv_ready
@@ -594,6 +702,36 @@ mod tests {
         let fallback = riscv_gdb_candidates(None);
         assert_eq!(fallback[0], "riscv-none-elf-gdb");
         assert_eq!(fallback.len(), gcc.len());
+    }
+
+    #[test]
+    fn toolchain_scan_finds_multiple_installs_with_sibling_gdb() {
+        let root = std::env::temp_dir().join(format!("openidea-toolchain-scan-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let arm_a = root.join("arm-a");
+        let arm_b = root.join("arm-b");
+        let riscv = root.join("riscv");
+        for dir in [&arm_a, &arm_b, &riscv] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let suffix = std::env::consts::EXE_SUFFIX;
+        std::fs::write(arm_a.join(format!("arm-none-eabi-gcc{suffix}")), b"").unwrap();
+        std::fs::write(arm_a.join(format!("arm-none-eabi-gdb{suffix}")), b"").unwrap();
+        std::fs::write(arm_b.join(format!("arm-none-eabi-gcc{suffix}")), b"").unwrap();
+        std::fs::write(riscv.join(format!("riscv-none-elf-gcc{suffix}")), b"").unwrap();
+        let dirs = vec![arm_a.clone(), arm_b.clone(), arm_a.clone(), riscv.clone()];
+        let entries = scan_toolchains_in_path_dirs(&dirs, &toolchain_profiles());
+        assert_eq!(entries.len(), 3, "{entries:?}");
+        assert_eq!(entries[0].family, "arm");
+        assert!(entries[0].gcc.ends_with(&format!("arm-none-eabi-gcc{suffix}")));
+        assert!(entries[0].gdb.ends_with(&format!("arm-none-eabi-gdb{suffix}")));
+        assert_eq!(entries[1].family, "arm");
+        assert!(entries[1].gcc.contains("arm-b"));
+        assert!(entries[1].gdb.is_empty(), "second ARM install has no sibling GDB");
+        assert_eq!(entries[2].family, "riscv");
+        assert_eq!(entries[2].prefix, "riscv-none-elf");
+        assert!(entries[2].gdb.is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

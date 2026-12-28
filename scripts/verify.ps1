@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -123,8 +123,19 @@ Check "Manifest + package files" {
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
     }
-    foreach ($packFile in @("targets\README.md", "targets\hc32f460\target.json", "targets\hc32f460\HC32F460-Series.yaml", "targets\ciu32l0\target.json", "targets\ciu32l0\CIU32L0_Series.yaml")) {
+    foreach ($packFile in @("targets\README.md", "targets\base\target.json", "targets\hc32f460\target.json", "targets\hc32f460\HC32F460-Series.yaml", "targets\ciu32l0\target.json", "targets\ciu32l0\CIU32L0_Series.yaml")) {
         if (-not (Test-Path (Join-Path $repo $packFile))) { throw "missing $packFile" }
+    }
+    foreach ($templateFile in @(
+        "templates\README.md",
+        "templates\generic-cortex-m\template.json",
+        "templates\generic-cortex-m\CMakeLists.txt",
+        "templates\generic-cortex-m\cmake\arm-gcc.cmake",
+        "templates\generic-riscv32\template.json",
+        "templates\generic-riscv32\cmake\riscv-gcc.cmake",
+        "templates\generic-riscv64\template.json"
+    )) {
+        if (-not (Test-Path (Join-Path $repo $templateFile))) { throw "missing $templateFile" }
     }
     $iconSize = (Get-Item (Join-Path $pluginDir "icons\embedded.svg")).Length
     if ($iconSize -gt 16384) { throw "icon exceeds 16 KiB" }
@@ -141,20 +152,175 @@ Check "Page script + element ids" {
     & $py.Source (Join-Path $PSScriptRoot "check_workbench.py")
 }
 
+Check "Workbench UI smoke (headless browser)" {
+    $node = Get-Command node -ErrorAction SilentlyContinue
+    if (-not $node) { throw "node not found" }
+    & $node.Source (Join-Path $PSScriptRoot "ui_smoke.mjs")
+    if ($LASTEXITCODE -ne 0) { throw "ui_smoke.mjs failed" }
+}
+
+Check "Serial line settings wiring" {
+    $agentSerial = Get-Content (Join-Path $repo "agent\src\serial.rs") -Raw
+    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
+    foreach ($needle in @("dataBits", "parity", "stopBits", "flowControl", "dtr_on_open", "write_data_terminal_ready", "write_request_to_send", '"warnings"')) {
+        if ($agentSerial -notmatch [regex]::Escape($needle)) { throw "Agent serial line handling missing $needle" }
+    }
+    foreach ($needle in @("serial_data_bits", "serial_parity", "serial_stop_bits", "serial_flow_control", "serial_dtr", "serial_rts")) {
+        if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing $needle" }
+    }
+    foreach ($needle in @("serial_framing_label", "apply_serial_connect_overrides", "serial_open_params", '"dataBits"', '"flowControl"', '"dtr"', '"rts"')) {
+        if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin serial wiring missing $needle" }
+    }
+    foreach ($id in @("btn-serial-settings", "serial-settings", "serial-data-bits", "serial-parity", "serial-stop-bits", "serial-flow", "serial-dtr", "serial-rts", "serial-tx-gap", "serial-idle")) {
+        if ($page -notmatch ('id="' + $id + '"')) { throw "workbench missing serial control $id" }
+    }
+    if ($page -match 'id="cfg-serial_command_gap_ms"' -or $page -match 'id="cfg-serial_idle_ms"') {
+        throw "serial pacing fields must live in the serial pane, not Config"
+    }
+    if ($page -notmatch 'serialSettingsFromControls') { throw "workbench missing serial settings collector" }
+}
+
+Check "Deferred scope documented" {
+    $spec = Get-Content (Join-Path $repo "docs\SPECIFICATION.md") -Raw -Encoding UTF8
+    $plan = Get-Content (Join-Path $repo "docs\PRODUCTIZATION_PLAN.md") -Raw -Encoding UTF8
+    $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
+    $readme = Get-Content (Join-Path $repo "README.md") -Raw -Encoding UTF8
+    $readmeZh = Get-Content (Join-Path $repo "README.zh-CN.md") -Raw -Encoding UTF8
+    $pluginReadme = Get-Content (Join-Path $pluginDir "README.md") -Raw -Encoding UTF8
+    $pluginReadmeZh = Get-Content (Join-Path $pluginDir "README.zh-CN.md") -Raw -Encoding UTF8
+    foreach ($doc in @($spec, $plan, $verification, $readmeZh, $pluginReadmeZh)) {
+        if ($doc -notmatch '暂不实现') { throw "deferred scope note missing '暂不实现'" }
+    }
+    foreach ($doc in @($readme, $pluginReadme)) {
+        if ($doc -notmatch 'Intentionally deferred for now') { throw "deferred scope note missing 'Intentionally deferred for now'" }
+    }
+    if ($spec -notmatch 'Keil MDK / IAR' -or $plan -notmatch 'Keil/IAR' -or $verification -notmatch '暂不实现范围') {
+        throw "deferred items list is incomplete in SPEC / PRODUCTIZATION / VERIFICATION"
+    }
+    if ($readme -notmatch 'not yet submitted to the marketplace' -or $readmeZh -notmatch '尚未提交插件市场') {
+        throw "README version status must clarify local 0.2.4 is not yet marketplace-submitted"
+    }
+    $armTemplate = Get-Content (Join-Path $repo "templates\generic-cortex-m\template.json") -Raw
+    $riscvTemplate = Get-Content (Join-Path $repo "templates\generic-riscv32\template.json") -Raw
+    if ($armTemplate -notmatch 'generic-cortex-m' -or $riscvTemplate -notmatch 'RISC-V' -or $readme -notmatch 'templates/<id>/template\.json' -or $readmeZh -notmatch 'templates/<id>/template\.json') {
+        throw "external template docs are out of sync"
+    }
+    if ($verification -notmatch '默认 60ms，可在串口面板 ⚙ 参数 调整') {
+        throw "VERIFICATION serial pacing location/default is stale"
+    }
+}
+
+Check "P2 tools, serial UX and RISC-V scaffold wiring" {
+    $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
+    $agentMemory = Get-Content (Join-Path $repo "agent\src\memory.rs") -Raw
+    $agentSerial = Get-Content (Join-Path $repo "agent\src\serial.rs") -Raw
+    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
+    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    $pluginScaffold = Get-Content (Join-Path $pluginDir "src\scaffold.rs") -Raw
+    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
+    if ($agentMain -notmatch 'memory\.analyze' -or $agentMain -notmatch 'file\.read' -or $agentMain -notmatch 'cppcheck' -or $agentMain -notmatch 'clangTidy') {
+        throw "Agent missing memory.analyze / file.read / static-analysis detection"
+    }
+    foreach ($needle in @("ELF32", "ELF64", "symbols", "sections")) {
+        if ($agentMemory -notmatch [regex]::Escape($needle)) { throw "Agent memory analyzer missing $needle" }
+    }
+    foreach ($needle in @("serialNumber", "manufacturer", "product")) {
+        if ($agentSerial -notmatch [regex]::Escape($needle)) { throw "Agent serial.list missing USB metadata $needle" }
+    }
+    if ($agentInspect -notmatch 'pub fn file_read') { throw "Agent inspect missing file_read" }
+    foreach ($needle in @("analyze_cmd", "serial_auto_reconnect", "export_quick_commands_json", "merge_quick_commands")) {
+        if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing $needle" }
+    }
+    foreach ($needle in @("Pending::MemoryAnalyze", "Pending::QuickCommandsRead", "Pending::TemplateList", '"memory.analyze"', '"analyze.run"', '"serial.quickExport"', '"serial.quickImport"', '"template.list"', '"template.refresh"', 'plan_from_template', 'template_metadata')) {
+        if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing $needle" }
+    }
+    foreach ($needle in @("plan_from_template", "render_text", "safe_output_path", "IDE_SETTINGS_PATH", "IDE_SETTINGS_TOML", "enabledPresets")) {
+        if ($pluginScaffold -notmatch [regex]::Escape($needle)) { throw "plugin scaffold missing generic template renderer: $needle" }
+    }
+    if ($pluginScaffold -match 'let cmake = format!' -or $pluginScaffold -match 'ENTRY\(Reset_Handler\)' -or $pluginScaffold -match 'MCU_FLAGS -mcpu') {
+        throw "plugin scaffold must not embed project template contents"
+    }
+    foreach ($tplManifest in @("templates\generic-cortex-m\template.json", "templates\generic-riscv32\template.json", "templates\generic-riscv64\template.json")) {
+        $tplText = Get-Content (Join-Path $repo $tplManifest) -Raw -Encoding UTF8
+        if ($tplText -match '\.openidea/settings\.toml') {
+            throw "$tplManifest must not ship .openidea/settings.toml (plugin injects it)"
+        }
+    }
+    if (Test-Path (Join-Path $repo "templates\generic-cortex-m\.openidea\settings.toml")) {
+        throw "template packs must not contain .openidea/settings.toml"
+    }
+    $agentTemplate = Get-Content (Join-Path $repo "agent\src\template.rs") -Raw
+    foreach ($needle in @("template_dirs_from_params", "scan_templates", "pub fn list")) {
+        if ($agentTemplate -notmatch [regex]::Escape($needle)) { throw "Agent template loader missing $needle" }
+    }
+    if ($agentMain -notmatch 'template\.list' -or $agentMain -notmatch 'mod template;') { throw "Agent main missing template.list dispatch" }
+    $agentDevice = Get-Content (Join-Path $repo "agent\src\device.rs") -Raw
+    if ($agentDevice -match 'pub fn catalog' -or $agentDevice -match 'fn target\(') {
+        throw "Agent device.rs must not contain a built-in MCU target catalog"
+    }
+    if ($agentDevice -notmatch 'let mut targets: Vec<Value> = Vec::new\(\)') {
+        throw "Agent device.list must start from an empty external-pack target list"
+    }
+    $basePack = Get-Content (Join-Path $repo "targets\base\target.json") -Raw -Encoding UTF8
+    if ($basePack -notmatch '"id":\s*"base"' -or $basePack -notmatch '"variants"') {
+        throw "targets/base/target.json must provide the external starter pack"
+    }
+    foreach ($id in @("cfg-analyze_cmd", "btn-analyze-run", "btn-memory-analyze", "memory-report", "btn-quick-export", "btn-quick-import", "serial-auto-reconnect", "serial-port-info", "onb-template", "btn-template-refresh", "onb-template-info")) {
+        if ($page -notmatch ('id="' + $id + '"')) { throw "workbench missing element $id" }
+    }
+    if ($page -notmatch 'data-cfg-tab="tools"') { throw "workbench missing Tools config tab" }
+    if ($page -match 'id="onb-core"><option' -or $page -match '<option value="cortex-m0">') {
+        throw "workbench must not hardcode onboarding core options"
+    }
+    foreach ($needle in @("renderMemoryReport", "recallSerialHistory", "scheduleSerialReconnect", "serial.quickExport", "serial.quickImport", 'case "templates"', "fillOnbTemplateOptions", "templateId")) {
+        if ($page -notmatch [regex]::Escape($needle)) { throw "workbench missing $needle" }
+    }
+    if ($page -match 'STM32F407VG|HC32F460|CIU32L0') {
+        throw "workbench page must not hardcode MCU model names"
+    }
+}
+
 Check "RISC-V toolchain detection wiring" {
     $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
     $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
     $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    foreach ($needle in @("riscvGcc", "riscvGdb", "riscvReady")) {
+    foreach ($needle in @("riscvGcc", "riscvGdb", "riscvReady", "toolchains", "toolchain_profiles")) {
         if ($agentMain -notmatch $needle) { throw "Agent toolchain detection missing $needle" }
+    }
+    foreach ($needle in @("riscvGcc", "riscvGdb", "riscvReady", "toolchain_gcc", "toolchain_family", "gcc-options")) {
         if ($page -notmatch $needle) { throw "workbench toolchain output missing $needle" }
     }
-    if ($pluginLib -notmatch "apply_toolchain_hints") { throw "plugin missing toolchain hint handling" }
+    foreach ($needle in @("apply_toolchain_hints", "toolchain_candidates_from_result", "sibling_gdb_from_gcc", "sibling_tool_from_gcc", '"cc"', '"cxx"', '"gdb"')) {
+        if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing toolchain handling: $needle" }
+    }
+    foreach ($id in @("btn-preset-clear", "btn-toolchain-reset", "btn-target-clear", "btn-gdb-reset", "btn-flash-probe", "toolchain-summary", "device-warnings")) {
+        if ($page -notmatch ('id="' + $id + '"')) { throw "workbench missing element $id" }
+    }
     if ($page -notmatch 'id="cfg-preset"[^>]*type="text"') { throw "preset field must be manually editable" }
+    if ($page -notmatch 'id="preset-saved-list"') { throw "saved preset list missing" }
+    if ($page -notmatch 'id="btn-preset-save"') { throw "save preset button missing" }
+    if ($page -notmatch 'saved_presets') { throw "workbench missing saved_presets handling" }
     if ($page -notmatch 'id="cfg-target-select"[^>]*type="text"') { throw "target field must support manual input" }
     if ($page -notmatch 'id="target-profiles"') { throw "target datalist missing" }
+    if ($page -notmatch 'id="cfg-toolchain_family"') { throw "toolchain_family selector missing" }
+    if ($page -notmatch 'id="cfg-toolchain_gcc"') { throw "toolchain_gcc input missing" }
+    if ($page -notmatch 'id="config-tabs"') { throw "Config left tab bar missing" }
+    foreach ($tab in @("preset", "build", "flash", "debug")) {
+        if ($page -notmatch ('data-cfg-tab="' + $tab + '"')) { throw "Config tab missing: $tab" }
+    }
+    if ($page -notmatch '(?s)data-tab="config".*?data-tab="debug".*?data-tab="output"') {
+        throw "top tabs must be ordered Config, Debug, Output"
+    }
+    if ($page -notmatch 'grid-template-columns:\s*minmax\(') {
+        throw "Config field labels must render to the left of controls"
+    }
     $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
-    if ($pluginConfig -notmatch "target_profile") { throw "config missing target_profile persistence" }
+    foreach ($needle in @("target_profile", "toolchain_family", "toolchain_gcc", "saved_presets")) {
+        if ($pluginConfig -notmatch $needle) { throw "config missing $needle persistence" }
+    }
 }
 
 if (-not $SkipAgentSmoke) {
@@ -198,7 +364,7 @@ if (-not $SkipAgentSmoke) {
             $out = $proc.StandardOutput.ReadToEnd()
             $proc.WaitForExit(5000) | Out-Null
             foreach ($needle in @(
-                '"protocolVersion":"1.0"', 'platform":"windows"', '"ready":true', 'riscvGcc', 'riscvGdb', '"presets":[', 'CMakeLists.txt',
+                '"protocolVersion":"1.0"', 'platform":"windows"', '"ready":true', 'riscvGcc', 'riscvGdb', '"toolchains":', '"presets":[', 'CMakeLists.txt',
                 'src/main.c', '"ports":[', '"jobId":1', '"method":"job.output"', '"method":"job.exit"', '"success":true'
             )) {
                 if ($out -notmatch [regex]::Escape($needle)) { throw "smoke output missing $needle" }
@@ -292,6 +458,7 @@ Check "Release SHA256SUMS consistency" {
     $requiredAssets = @(
         "wjsxgd.embedded-$pluginVersion.oiplugin",
         "openidea-embedded-targets-$pluginVersion.zip",
+        "openidea-embedded-templates-$pluginVersion.zip",
         "openidea-embedded-agent-windows-x86_64.exe",
         "openidea-embedded-agent-linux-x86_64"
     )

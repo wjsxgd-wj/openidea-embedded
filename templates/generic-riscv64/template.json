@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "id": "generic-riscv64",
+  "name": "Generic RISC-V (RV64IMAC) minimal project",
+  "description": "Generic RV64IMAC CMake project with startup, linker script and main loop; no board SDK/debug scripts.",
+  "core_family": "riscv",
+  "cores": [
+    { "id": "riscv64", "label": "RISC-V (RV64IMAC)" }
+  ],
+  "default_core": "riscv64",
+  "variables": {
+    "target_desc": "RISC-V",
+    "arch": "rv64imac",
+    "abi": "lp64"
+  },
+  "files": [
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "cmake/riscv-gcc.cmake",
+    "linker.ld",
+    "startup/startup.s",
+    "src/main.c",
+    "README.md",
+    ".gitignore"
+  ]
+}
