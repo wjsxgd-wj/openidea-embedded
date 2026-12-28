@@ -365,11 +365,84 @@ fn handle_serial(
     }
 }
 
+/// Common GNU RISC-V toolchain prefixes, ordered from most to least common.
+/// Detection only reports tools found on PATH; the user can still override the
+/// GDB program (and build commands) manually in Config.
+fn riscv_gcc_candidates() -> Vec<String> {
+    [
+        "riscv-none-elf-gcc",
+        "riscv-none-embed-gcc",
+        "riscv64-unknown-elf-gcc",
+        "riscv32-unknown-elf-gcc",
+        "riscv32-esp-elf-gcc",
+        "riscv64-esp-elf-gcc",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect()
+}
+
+/// Prefer the GDB matching the discovered GCC prefix, then fall back to the
+/// remaining common RISC-V prefixes.
+fn riscv_gdb_candidates(found_gcc: Option<&str>) -> Vec<String> {
+    let mut candidates = Vec::new();
+    let mut push_candidate = |name: String| {
+        if !name.is_empty() && !candidates.contains(&name) {
+            candidates.push(name);
+        }
+    };
+    if let Some(found) = found_gcc {
+        let path = PathBuf::from(found);
+        let stem = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .unwrap_or(found);
+        if let Some(prefix) = stem.strip_suffix("-gcc") {
+            push_candidate(format!("{prefix}-gdb"));
+        }
+    }
+    for gcc in riscv_gcc_candidates() {
+        if let Some(prefix) = gcc.strip_suffix("-gcc") {
+            push_candidate(format!("{prefix}-gdb"));
+        }
+    }
+    candidates
+}
+
+/// Probes each candidate in order and returns the first available tool. When
+/// none is available the error names every candidate tried.
+async fn probe_first(programs: &[String]) -> Value {
+    for program in programs {
+        let result = probe(program, &["--version"]).await;
+        if result["available"] == true {
+            return result;
+        }
+    }
+    json!({
+        "available": false,
+        "program": programs.first().cloned().unwrap_or_default(),
+        "candidates": programs,
+        "error": format!(
+            "not found on PATH (tried: {})",
+            if programs.is_empty() { "(none)".to_string() } else { programs.join(", ") }
+        )
+    })
+}
+
 async fn detect_toolchain() -> Result<Value, (i32, String)> {
     let gcc = probe("arm-none-eabi-gcc", &["--version"]).await;
     let cmake = probe(if cfg!(windows) { "cmake.exe" } else { "cmake" }, &["--version"]).await;
     let ninja = probe(if cfg!(windows) { "ninja.exe" } else { "ninja" }, &["--version"]).await;
     let gdb = probe("arm-none-eabi-gdb", &["--version"]).await;
+    let riscv_gcc = probe_first(&riscv_gcc_candidates()).await;
+    let riscv_gdb = probe_first(&riscv_gdb_candidates(
+        riscv_gcc["available"]
+            .as_bool()
+            .unwrap_or(false)
+            .then(|| riscv_gcc["program"].as_str().unwrap_or(""))
+            .filter(|program| !program.is_empty()),
+    ))
+    .await;
     let probe_rs = probe("probe-rs", &["--version"]).await;
     let jlink = match debug::find_jlink_gdbserver() {
         Some(path) => json!({
@@ -383,15 +456,23 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
             "error": "not found in standard install folders or JLINK_GDBSERVER; set the path in Config"
         }),
     };
+    let cmake_ready = cmake["available"] == true;
+    let ninja_ready = ninja["available"] == true;
+    let arm_ready = gcc["available"] == true && cmake_ready && ninja_ready;
+    let riscv_ready = riscv_gcc["available"] == true && cmake_ready && ninja_ready;
 
     Ok(json!({
         "armGcc": gcc,
+        "riscvGcc": riscv_gcc,
         "cmake": cmake,
         "ninja": ninja,
         "gdb": gdb,
+        "riscvGdb": riscv_gdb,
         "probeRs": probe_rs,
         "jlinkGdbserver": jlink,
-        "ready": gcc["available"] == true && cmake["available"] == true && ninja["available"] == true
+        "armReady": arm_ready,
+        "riscvReady": riscv_ready,
+        "ready": arm_ready || riscv_ready
     }))
 }
 
@@ -491,6 +572,28 @@ mod tests {
         jobs::remove_cleanup_files_for_test(&[file.to_string_lossy().into_owned()]);
         assert!(!file.exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn riscv_toolchain_candidates_match_found_gcc_prefix_and_cover_common_names() {
+        let gcc = riscv_gcc_candidates();
+        for expected in [
+            "riscv-none-elf-gcc",
+            "riscv-none-embed-gcc",
+            "riscv64-unknown-elf-gcc",
+            "riscv32-unknown-elf-gcc",
+            "riscv32-esp-elf-gcc",
+            "riscv64-esp-elf-gcc",
+        ] {
+            assert!(gcc.contains(&expected.to_string()), "missing {expected}");
+        }
+        let gdb = riscv_gdb_candidates(Some("C:/Tools/riscv-none-embed-gcc.exe"));
+        assert_eq!(gdb[0], "riscv-none-embed-gdb");
+        assert!(gdb.contains(&"riscv-none-elf-gdb".to_string()));
+        assert_eq!(gdb.iter().filter(|name| *name == "riscv-none-embed-gdb").count(), 1);
+        let fallback = riscv_gdb_candidates(None);
+        assert_eq!(fallback[0], "riscv-none-elf-gdb");
+        assert_eq!(fallback.len(), gcc.len());
     }
 
     #[cfg(windows)]

@@ -913,6 +913,7 @@ impl SessionState {
             Pending::DebugCommand => {}
             Pending::ToolchainDetect => {
                 self.toolchain = Some(result.clone());
+                self.apply_toolchain_hints(&result);
                 post(&json!({ "type": "toolchain", "ok": true, "result": result }));
             }
 
@@ -1645,6 +1646,38 @@ impl SessionState {
             format!("probe-rs chip corrected from {previous} to {resolved} using the target profile.")
         };
         post(&json!({ "type": "notice", "message": detail }));
+    }
+
+    /// When toolchain detection finds a RISC-V GDB but no ARM GDB, adopt it
+    /// only if the saved GDB path is still empty or the ARM default. Explicit
+    /// user choices and configurations with ARM GDB installed are left alone.
+    fn apply_toolchain_hints(&mut self, result: &Value) {
+        let arm_gdb = result["gdb"]["available"].as_bool().unwrap_or(false);
+        let riscv_gdb = result["riscvGdb"]["available"].as_bool().unwrap_or(false);
+        if !riscv_gdb || arm_gdb {
+            return;
+        }
+        let Some(program) = result["riscvGdb"]["program"]
+            .as_str()
+            .map(str::trim)
+            .filter(|program| !program.is_empty())
+        else {
+            return;
+        };
+        let Some(mut config) = self.config.clone() else { return };
+        let current = config.gdb_path.trim();
+        if !(current.is_empty() || current == "arm-none-eabi-gdb") || current == program {
+            return;
+        }
+        config.gdb_path = program.to_string();
+        let updated = config.clone();
+        self.config = Some(updated.clone());
+        self.save_config();
+        post(&json!({ "type": "config", "config": updated }));
+        post(&json!({
+            "type": "notice",
+            "message": format!("GDB program set to {program} (RISC-V GDB detected; ARM GDB not found).")
+        }));
     }
 
     fn native_flash_params(&self, config: &ProjectConfig, tool: &str, file: &str) -> Result<Value, String> {
@@ -3822,5 +3855,43 @@ mod tests {
             messages.iter().any(|m| m["type"] == "error" && m["op"] == "debug.start" && m["message"].as_str().unwrap().contains("ELF not found")),
             "{messages:?}"
         );
+    }
+
+    #[test]
+    fn toolchain_detect_selects_riscv_gdb_when_arm_gdb_is_missing() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig::default());
+        session.apply_toolchain_hints(&json!({
+            "gdb": {"available": false, "program": "arm-none-eabi-gdb", "error": "not found"},
+            "riscvGdb": {"available": true, "program": "riscv-none-elf-gdb", "version": "gdb 14"}
+        }));
+        assert_eq!(session.config.as_ref().unwrap().gdb_path, "riscv-none-elf-gdb");
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "config" && m["config"]["gdb_path"] == "riscv-none-elf-gdb"), "{messages:?}");
+        assert!(messages.iter().any(|m| m["type"] == "notice" && m["message"].as_str().unwrap_or("").contains("riscv-none-elf-gdb")), "{messages:?}");
+    }
+
+    #[test]
+    fn toolchain_detect_keeps_explicit_or_arm_gdb_path() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut custom = session_with_config(ProjectConfig {
+            gdb_path: "C:/Tools/my-riscv-gdb".into(),
+            ..Default::default()
+        });
+        custom.apply_toolchain_hints(&json!({
+            "gdb": {"available": false, "program": "arm-none-eabi-gdb"},
+            "riscvGdb": {"available": true, "program": "riscv-none-elf-gdb"}
+        }));
+        assert_eq!(custom.config.as_ref().unwrap().gdb_path, "C:/Tools/my-riscv-gdb");
+        assert!(view_messages(&host).iter().all(|m| m["type"] != "config"));
+
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut arm = session_with_config(ProjectConfig::default());
+        arm.apply_toolchain_hints(&json!({
+            "gdb": {"available": true, "program": "arm-none-eabi-gdb", "version": "gdb 14"},
+            "riscvGdb": {"available": true, "program": "riscv-none-elf-gdb", "version": "gdb 14"}
+        }));
+        assert_eq!(arm.config.as_ref().unwrap().gdb_path, "arm-none-eabi-gdb");
+        assert!(view_messages(&host).iter().all(|m| m["type"] != "config"));
     }
 }

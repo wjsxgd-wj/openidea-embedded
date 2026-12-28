@@ -849,11 +849,15 @@ struct MemoryEntry {
 }
 
 fn core_from_type(value: &str) -> Option<&'static str> {
-    match value.trim().to_ascii_lowercase().as_str() {
+    let lower = value.trim().to_ascii_lowercase();
+    match lower.as_str() {
         "armv6m" => Some("cortex-m0plus"),
         "armv7m" => Some("cortex-m3"),
         "armv7em" => Some("cortex-m4"),
         "armv8m" | "armv8m_main" => Some("cortex-m33"),
+        _ if lower.starts_with("riscv") || lower.starts_with("rv32") || lower.starts_with("rv64") => {
+            Some("riscv")
+        }
         _ => None,
     }
 }
@@ -1707,6 +1711,40 @@ variants:
         assert_eq!(parsed["ramSize"], 0x4000);
         assert_eq!(parsed["flashRegions"].as_array().unwrap().len(), 1);
         assert_eq!(parsed["ramRegions"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn parses_riscv_probe_rs_yaml_core_and_regions() {
+        let yaml = r#"
+name: DemoRiscv
+variants:
+  - name: DEMO_RV32
+    cores:
+      - name: main
+        type: riscv
+    memory_map:
+      - !Nvm
+        name: FLASH
+        range:
+          start: 0x08000000
+          end: 0x08040000
+      - !Ram
+        name: SRAM
+        range:
+          start: 0x20000000
+          end: 0x20010000
+"#;
+        let parsed = parse_chip_yaml_for(yaml, Some("DEMO_RV32"));
+        assert_eq!(parsed["name"], "DEMO_RV32");
+        assert_eq!(parsed["core"], "riscv");
+        assert_eq!(parsed["flashStart"], "0x08000000");
+        assert_eq!(parsed["flashSize"], 0x40000);
+        assert_eq!(parsed["ramStart"], "0x20000000");
+        assert_eq!(parsed["ramSize"], 0x10000);
+        assert_eq!(parsed["flashRegions"].as_array().unwrap().len(), 1);
+        assert_eq!(parsed["ramRegions"].as_array().unwrap().len(), 1);
+        assert_eq!(core_from_type("rv32imac"), Some("riscv"));
+        assert_eq!(core_from_type("rv64gc"), Some("riscv"));
     }
 
     #[test]

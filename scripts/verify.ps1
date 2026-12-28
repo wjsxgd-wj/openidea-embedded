@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -132,6 +132,17 @@ Check "Page script + element ids" {
     & $py.Source (Join-Path $PSScriptRoot "check_workbench.py")
 }
 
+Check "RISC-V toolchain detection wiring" {
+    $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
+    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
+    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    foreach ($needle in @("riscvGcc", "riscvGdb", "riscvReady")) {
+        if ($agentMain -notmatch $needle) { throw "Agent toolchain detection missing $needle" }
+        if ($page -notmatch $needle) { throw "workbench toolchain output missing $needle" }
+    }
+    if ($pluginLib -notmatch "apply_toolchain_hints") { throw "plugin missing toolchain hint handling" }
+}
+
 if (-not $SkipAgentSmoke) {
     Check "Agent JSON-RPC smoke test" {
         $agent = Join-Path $repo "target\release\openidea-embedded-agent.exe"
@@ -173,7 +184,7 @@ if (-not $SkipAgentSmoke) {
             $out = $proc.StandardOutput.ReadToEnd()
             $proc.WaitForExit(5000) | Out-Null
             foreach ($needle in @(
-                '"protocolVersion":"1.0"', 'platform":"windows"', '"ready":true', '"presets":[', 'CMakeLists.txt',
+                '"protocolVersion":"1.0"', 'platform":"windows"', '"ready":true', 'riscvGcc', 'riscvGdb', '"presets":[', 'CMakeLists.txt',
                 'src/main.c', '"ports":[', '"jobId":1', '"method":"job.output"', '"method":"job.exit"', '"success":true'
             )) {
                 if ($out -notmatch [regex]::Escape($needle)) { throw "smoke output missing $needle" }

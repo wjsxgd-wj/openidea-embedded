@@ -489,7 +489,7 @@
                   <label class="field" style="margin:0;width:84px"><span>Speed kHz</span><input id="cfg-debug_speed" class="wide" type="number" min="100" max="50000" step="100"></label>
                   <label class="field" style="margin:0;width:84px"><span>Port (0=auto)</span><input id="cfg-debug_port" class="wide" type="number" min="0" max="65535"></label>
                 </div>
-                <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb"></label>
+                <label class="field"><span>GDB program</span><input id="cfg-gdb_path" class="wide" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb / riscv-none-elf-gdb"></label>
                 <div class="row" style="margin-bottom:5px">
                   <label class="chk"><input type="checkbox" id="cfg-debug_build_before_start">Build before Debug（先构建再启动调试）</label>
                 </div>
@@ -514,7 +514,7 @@
 
               <section class="cfg-group">
                 <div class="section">Probe / Toolchain</div>
-                <div class="row"><button id="btn-toolchain">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-devices" title="Refresh target profiles and probe-rs chip list">刷新目标</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
+                <div class="row"><button id="btn-toolchain" title="Detect ARM/RISC-V GCC/GDB, CMake, Ninja, probe-rs and J-Link">检测工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-devices" title="Refresh target profiles and probe-rs chip list">刷新目标</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
                 <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:96px;overflow:auto;opacity:.85"></pre>
               </section>
             </div>
@@ -1977,13 +1977,25 @@
       case "toolchain":
         if (msg.ok) {
           const r = msg.result || {};
-          const line = (name, t) => name + ": " + (t && t.available ? t.version : "not found (" + ((t && t.error) || "unavailable") + ")");
-          toolchainOut = [line("arm-none-eabi-gcc", r.armGcc), line("cmake", r.cmake), line("ninja", r.ninja),
-            line("arm-none-eabi-gdb", r.gdb), line("probe-rs", r.probeRs), line("JLinkGDBServer", r.jlinkGdbserver), "",
-            r.ready ? "Core toolchain ready." : "Core toolchain incomplete (gcc/cmake/ninja).",
-            r.gdb && r.gdb.available ? "" : "arm-none-eabi-gdb not found on PATH (configure GDB program in Config).",
+          const line = (name, t) => name + ": " + (t && t.available ? (t.version || "available") : "not found (" + ((t && t.error) || "unavailable") + ")");
+          const cmakeOk = !!(r.cmake && r.cmake.available);
+          const ninjaOk = !!(r.ninja && r.ninja.available);
+          const armReady = r.armReady != null ? !!r.armReady : !!(r.armGcc && r.armGcc.available && cmakeOk && ninjaOk);
+          const riscvReady = r.riscvReady != null ? !!r.riscvReady : !!(r.riscvGcc && r.riscvGcc.available && cmakeOk && ninjaOk);
+          const armGdbOk = !!(r.gdb && r.gdb.available);
+          const riscvGdbOk = !!(r.riscvGdb && r.riscvGdb.available);
+          toolchainOut = [
+            line("arm-none-eabi-gcc", r.armGcc), line("RISC-V GCC", r.riscvGcc),
+            line("cmake", r.cmake), line("ninja", r.ninja),
+            line("arm-none-eabi-gdb", r.gdb), line("RISC-V GDB", r.riscvGdb),
+            line("probe-rs", r.probeRs), line("JLinkGDBServer", r.jlinkGdbserver), "",
+            armReady ? "ARM (Cortex-M) toolchain ready." : "",
+            riscvReady ? "RISC-V toolchain ready." : "",
+            !armReady && !riscvReady ? "Core build toolchain incomplete (need ARM or RISC-V GCC + cmake + ninja)." : "",
+            armGdbOk || riscvGdbOk ? "" : "ARM/RISC-V GDB not found on PATH (configure GDB program in Config).",
             r.probeRs && r.probeRs.available ? "" : "probe-rs not found on PATH (configure probe-rs program in Config for probe-rs debugging/flashing).",
-            r.jlinkGdbserver && r.jlinkGdbserver.available ? "" : "JLinkGDBServer not found (configure J-Link GDB Server path in Config for J-Link debugging)."].filter((v, i, a) => v !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
+            r.jlinkGdbserver && r.jlinkGdbserver.available ? "" : "JLinkGDBServer not found (configure J-Link GDB Server path in Config for J-Link debugging)."
+          ].filter((v, i, a) => v !== "" || (i > 0 && a[i - 1] !== "")).join("\n");
         } else {
           toolchainOut = "Error: " + (msg.error || "toolchain detection failed");
         }

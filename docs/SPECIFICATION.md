@@ -102,12 +102,13 @@ Flash / Debug → 调试选择 J-Link 或 probe-rs → 串口面板连接并按�
 
 ### 5.1 检测与配置
 
-- 自动检测：CMake 预设/活动预设、构建目录与 ELF、ARM GCC/CMake/Ninja、JLinkGDBServer、
-  probe-rs、GDB、CMake 目标、调试芯片/设备、串口默认值。
+- 自动检测：CMake 预设/活动预设、构建目录与 ELF、ARM 与 RISC-V GCC/GDB（常见 `riscv-none-elf`、`riscv-none-embed`、`riscv64/32-unknown-elf`、`riscv32/64-esp-elf` 前缀）、CMake/Ninja、JLinkGDBServer、
+  probe-rs、CMake 目标、调试芯片/设备、串口默认值。ARM GDB 缺失且当前 GDB 仍为空/默认值时自动采用检测到的 RISC-V GDB；显式路径不被覆盖。
 - 检测结果只读；工程提示文件可作 fallback，但不得成为运行必需依赖。
 - 所有尺寸/路径/设备名通过每工程配置保存（sanitize 后），支持“恢复默认/清除”。
 - 不内置 SmartX/RTxx 的工程路径和专用配置；通用公开 MCU 目标数据外置为可单独加入的目标包（如 HC32F460、CIU32L0），Agent 不打包厂商 YAML，用户仍可覆盖全部字段。
 - 冲突或缺失时在 UI 明确提示并允许手工覆盖。
+- RISC-V 边界：无 CMakePresets/RISC-V 工程在 Config 手工配置 Configure/Build/Rebuild/Clean（可引用 `{build_dir}`/`{preset}`）和 ELF 规则；probe-rs YAML/外置目标包的 `riscv`/`rv32*`/`rv64*` core 类型映射为 `riscv`；脚手架、内置目标包、寄存器命名与 SP 快捷按钮仍以 Cortex-M 为主，RISC-V 硬件验收由用户执行。
 
 ### 5.2 主工具栏、构建、烧录
 

@@ -67,8 +67,10 @@ to enable the generated `Debug` CMake preset for OpenIDEA's native build panel.
 `chips/*/chip.cmake` and `chips/*/probe-rs/*.yaml`; the plugin also checks the root for
 `Kconfig` (and generates a `menuconfig` template when present). Detection only fills empty
 or default fields and never overwrites user-edited values; older saved configurations are
-automatically extended with new fields. `Detect toolchain` calls `toolchain.detect`;
-`Re-detect project` re-reads the project files.
+automatically extended with new fields. `Detect toolchain` calls `toolchain.detect`
+(ARM and common RISC-V GCC/GDB toolchains, CMake, Ninja, probe-rs, J-Link); when ARM GDB
+is missing and the saved GDB program is still the ARM default, a detected RISC-V GDB is
+selected automatically. `Re-detect project` re-reads the project files.
 
 ### 1.3 Build / flash jobs
 
@@ -168,8 +170,10 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 
 - Rust stable (edition 2024, >= 1.85 recommended; verified on 1.100.1 locally) and Cargo.
 - The `wasm32-wasip2` target (`rustup target add wasm32-wasip2`).
-- Native tools (as needed): `arm-none-eabi-gcc`, `cmake`, `ninja` (build); `arm-none-eabi-gdb`,
-  `JLinkGDBServerCL.exe` or `probe-rs` (debug); serial port drivers (serial).
+- Native tools (as needed): `arm-none-eabi-gcc` or a RISC-V GCC (`riscv-none-elf-gcc`, `riscv-none-embed-gcc`,
+  `riscv64/32-unknown-elf-gcc`, `riscv32/64-esp-elf-gcc`), `cmake`, `ninja` (build); the matching
+  `arm-none-eabi-gdb` or RISC-V GDB, `JLinkGDBServerCL.exe` or `probe-rs` (debug); serial port drivers (serial).
+  Non-preset/RISC-V projects can configure Configure/Build/Rebuild/Clean and ELF patterns manually in Config.
 - On Debian/Linux the Agent additionally needs `build-essential pkg-config libudev-dev` (for `serialport`) and
   Rust >= 1.88 (the code uses `let` chains; Debian 13's `trixie-backports` rustc 1.99 works).
 
@@ -318,7 +322,7 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 |---|---|---|
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
-| `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, cmake, ninja, gdb, probeRs, jlinkGdbserver, ready}`, each `{available, program, version?/error?}` |
+| `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, probeRs, jlinkGdbserver, armReady, riscvReady, ready}`, each tool `{available, program, version?/error?, candidates?}` |
 | `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads external target packs and probe-rs chip list |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}` (bounded diagnostic ring) |
 | `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | starts Agent-native flash job: `{jobId}`; creates/cleans J-Link temp scripts; J-Link tools are auto-discovered when omitted |
@@ -376,14 +380,16 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 57 tests): toolchain/unknown method, inspect/glob/stat, job run/cancel/ordering and
-  overflow notices, simulated high-throughput serial ring/UTF-8/overflow, external target-pack loading/validation
-  (schema 1/2, multi-Flash/RAM regions and J-Link defaults), native flash command construction/cleanup and J-Link field
-  validation, GDB/MI parsing (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
+- Agent (`cargo test --workspace`, 59 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list,
+  inspect/glob/stat, job run/cancel/ordering and overflow notices, simulated high-throughput serial ring/UTF-8/overflow,
+  external target-pack loading/validation (schema 1/2, multi-Flash/RAM regions and J-Link defaults, RISC-V probe-rs YAML
+  core/regions), native flash command construction/cleanup and J-Link field validation, GDB/MI parsing
+  (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 57 tests): response parsing, config defaults/detection merge/sanitize/template
-  expansion and argv-safe command splitting/substitution, ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity,
-  scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
+- Plugin (`cd plugin; cargo test --release`, 59 tests): response parsing, config defaults/detection merge/sanitize/template
+  expansion and argv-safe command splitting/substitution, toolchain hint auto-selection (RISC-V GDB fallback),
+  ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, scaffold generation,
+  serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
@@ -422,6 +428,11 @@ Examples:
   `flashRegions`/`ramRegions` arrays (and probe-rs YAML multi-region maps are extracted automatically, e.g. HC32F460
   IROM1/IROM2 + IRAM1/IRAM2). Legacy scalar fields mirror region 0, so existing packs stay compatible; the new-project
   scaffold still uses the primary Flash/RAM pair. See `targets/README.md`.
+- **RISC-V**: toolchain detection covers common RISC-V GCC/GDB prefixes, the plugin adopts a detected RISC-V GDB when
+  ARM GDB is absent (explicit GDB paths are preserved), and probe-rs target packs/YAML with `type: riscv` / `rv32` /
+  `rv64` are accepted. Configure/Build commands remain manually configured in Config (use `{build_dir}`/`{preset}`),
+  `register` display is numbered and the SP shortcut assumes ARM `r13`, the project scaffold and built-in target packs
+  remain Cortex-M-focused, and RISC-V hardware paths are not yet user-verified.
 - **probe-rs flashing**: `probe-rs download` exposes one combined `--reset` option, so Reset and Run are applied together
   for probe-rs; J-Link honours them independently. External chip descriptions are resolved from installed target packs.
 - **`menuconfig` is non-interactive**: job stdin is empty, so interactive TUIs need a terminal; the button suits non-interactive

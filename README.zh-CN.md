@@ -65,7 +65,8 @@
 `.openidea/settings.toml`、`mcu-tools.toml`、`.vscode/launch.json`、`chips/*/chip.cmake`、
 `chips/*/probe-rs/*.yaml`，插件还检查根目录是否有 `Kconfig`（有则生成 `menuconfig` 模板）。
 填充规则只填空的/默认值字段，用户改过的值不会被后续探测覆盖；旧版本保存的配置会自动补齐新增字段。
-`检测工具链` 按钮调用 `toolchain.detect`；`重新检测工程` 重新读取工程文件。
+`检测工具链` 按钮调用 `toolchain.detect`（ARM 与常见 RISC-V GCC/GDB、CMake、Ninja、probe-rs、J-Link）；当未检测到 ARM GDB 且保存的 GDB 程序仍是 ARM 默认值时，会自动采用检测到的 RISC-V GDB。
+`重新检测工程` 重新读取工程文件。
 
 ### 1.3 构建 / 烧录任务
 
@@ -164,8 +165,10 @@
 
 - Rust stable（edition 2024，建议 ≥ 1.85；本机验证 1.100.1）与 Cargo。
 - `wasm32-wasip2` target（`rustup target add wasm32-wasip2`）。
-- 原生工具（按需）：`arm-none-eabi-gcc`、`cmake`、`ninja`（构建用）；`arm-none-eabi-gdb`、
-  `JLinkGDBServerCL.exe` 或 `probe-rs`（调试用）；串口驱动（串口用）。
+- 原生工具（按需）：`arm-none-eabi-gcc` 或 RISC-V GCC（`riscv-none-elf-gcc`、`riscv-none-embed-gcc`、
+  `riscv64/32-unknown-elf-gcc`、`riscv32/64-esp-elf-gcc`）、`cmake`、`ninja`（构建用）；对应的
+  `arm-none-eabi-gdb` 或 RISC-V GDB、`JLinkGDBServerCL.exe` 或 `probe-rs`（调试用）；串口驱动（串口用）。
+  无 CMakePresets 或 RISC-V 工程可在 Config 手工配置 Configure/Build/Rebuild/Clean 命令与 ELF 规则。
 - Debian/Linux 上 Agent 还需要 `build-essential pkg-config libudev-dev`（`serialport` 依赖）和 Rust ≥ 1.88
   （代码使用 let-chains；Debian 13 的 `trixie-backports` rustc 1.99 可用）。
 
@@ -309,7 +312,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 |---|---|---|
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
-| `toolchain.detect` | `{}` | 异步检测（每个工具 5 秒超时）：`{armGcc, cmake, ninja, gdb, probeRs, jlinkGdbserver, ready}`，每项 `{available, program, version?/error?}` |
+| `toolchain.detect` | `{}` | 异步检测（每个工具 5 秒超时）：`{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, probeRs, jlinkGdbserver, armReady, riscvReady, ready}`，工具项 `{available, program, version?/error?, candidates?}` |
 | `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`；加载外置目标包与 probe-rs 芯片表 |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}`（有界诊断环） |
 | `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | 启动 Agent 原生烧录任务 `{jobId}`；J-Link 临时脚本自动清理；省略路径时自动发现 J-Link 工具 |
@@ -367,13 +370,14 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，57 个）：工具链/未知方法、inspect/glob/stat、job 运行/取消/顺序与溢出通知、
-  模拟高吞吐串口环形缓冲/UTF-8/溢出、外置目标包扫描/校验（schema 1/2、多 Flash/RAM 区域与 J-Link 默认映射）、
-  原生烧录命令构造/清理与 J-Link 字段校验、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/
-  disassembly/console/error/转义）、`FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，57 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换、
-  ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、脚手架生成、串口清理/超时、调试通知/守卫、
-  断点/watch 持久化、页面消息。
+- Agent（`cargo test --workspace`，59 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表、inspect/glob/stat、
+  job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、外置目标包扫描/校验（schema 1/2、多 Flash/RAM
+  区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域）、原生烧录命令构造/清理与 J-Link 字段校验、GDB/MI 解析
+  （stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
+  `FlashBackend`/`DebugBackend` 策略与运行态守卫。
+- 插件（`cd plugin; cargo test --release`，59 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换、
+  工具链检测提示自动选择（RISC-V GDB 回退）、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、脚手架生成、
+  串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息。
 - 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在。
 - 硬件无关模拟压测（`scripts/stress_agent.py`）：
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
@@ -407,6 +411,10 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   支持 schema 1/2：schema 2 增加校验过的 `flashRegions`/`ramRegions` 区域数组，probe-rs YAML 的多区域内存映射也会自动展开
   （例如 HC32F460 的 IROM1/IROM2 + IRAM1/IRAM2）。旧标量字段镜像 region 0，既有目标包保持兼容；新工程脚手架仍使用主
   Flash/RAM 对（见 `targets/README.md`）。
+- **RISC-V**：工具链检测覆盖常见 RISC-V GCC/GDB 前缀；ARM GDB 缺失时会自动采用检测到的 RISC-V GDB（不会覆盖用户显式填写的 GDB 路径）；
+  支持 probe-rs YAML/target pack 中 `type: riscv` / `rv32` / `rv64`。Configure/Build 命令仍需在 Config 手工配置（可用
+  `{build_dir}`/`{preset}`）；寄存器面板仍按编号显示、SP 快捷按钮按 ARM `r13` 取值，脚手架和内置目标包仍以 Cortex-M 为主，
+  RISC-V 真机路径尚未由用户验收。
 - **probe-rs 烧录**：`probe-rs download` 只有一个合并的 `--reset` 选项，因此 probe-rs 后端的 Reset/Run 会一起生效，J-Link 则分别处理；
   外置芯片描述会自动从已安装目标包解析。
 - **`menuconfig` 非交互**：工作台的命令任务 stdin 为空，`menuconfig` 这类交互式 TUI 需要终端输入；
