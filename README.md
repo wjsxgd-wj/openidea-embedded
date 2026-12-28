@@ -7,7 +7,7 @@ development: **project configuration, CMake build, flashing, in-IDE GDB/MI debug
 an ANSI serial terminal** live in one `Embedded` tool window. Project settings are
 auto-detected and nothing is tied to a specific firmware project.
 
-- Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62)
+- Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62 and 0.1.63)
 - Current release: **0.2.2** (<https://github.com/wjsxgd-wj/openidea-embedded/releases>)
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
@@ -233,7 +233,7 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
    `OPENIDEA_EMBEDDED_TARGET_DIRS`). The target pack zip is required for HC32F460/CIU32L0 profiles and probe-rs chip
    descriptions; alternatively build Agent from source (section 3.3) and copy this repository's `targets/` beside it.
 2. **Install/load the plugin**:
-   - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`; a signed package is checked against the configured marketplace index, so an unlisted publisher needs a self-hosted index with its public key (or an unsigned test package) until the registry entry is live (see `PUBLISHING.md`);
+   - Marketplace or package: Settings -> Plugins -> install from the marketplace, or the gear menu -> **Install from package file...** and pick the `.oiplugin`. The plugin and publisher key are listed in the official marketplace index, so both paths work with the default index (a custom marketplace URL must also include the `wjsxgd` publisher key);
    - Development mode: add the absolute path of this repository's `plugin` directory to the `paths` list in
      `%APPDATA%\ai.l0ng.openidea\plugins\links.json` (what `openidea-plugin link` does); then Settings -> Plugins -> Reload.
 3. **Grant permissions** (Settings -> Plugins -> OpenIDEA Embedded -> Permissions):
@@ -264,9 +264,11 @@ build, flash, debug and serial are unavailable. External tools (`cmake`, `arm-no
 declare `process:` capabilities for them. When the Agent is missing or unauthorized, the workbench shows a banner with
 **Open permissions** and **Download Agent** buttons.
 
-> Note: do not set the plugin tool window to floating mode — in OpenIDEA 0.1.62 floating tool windows do not reliably
-> deliver plugin web-view messages (init reaches the plugin, but replies and clicks are lost). Keep it docked; the serial
-> pane is built into the workbench page and needs no separate window.
+> Note: on Windows, OpenIDEA 0.1.63 (WebView2) does not route subresources for plugin web views moved to Float/Window,
+> so the page scripts never initialize (upstream issue [#14271](https://github.com/l0ng-ai/openidea/issues/14271), fixed by
+> [PR #14372](https://github.com/l0ng-ai/openidea/pull/14372) on main and pending an OpenIDEA release). Keep the Embedded
+> window docked on Windows until a release with that fix; Linux (WebKitGTK) works detached. The serial pane is built into
+> the workbench page and needs no separate window.
 
 ---
 
@@ -388,8 +390,11 @@ Examples:
 
 ## 8. Known limitations
 
-- **Floating tool window not supported**: in OpenIDEA 0.1.62 plugin web views in floating tool windows cannot reliably send/receive
-  `openMessage` messages; keep the Embedded window docked.
+- **Floating tool window on Windows**: in OpenIDEA 0.1.63 (WebView2), plugin web views moved to Float/Window fail to load
+  their `shared.js` / `shared.css` subresources, so the page never initializes (upstream issue
+  [#14271](https://github.com/l0ng-ai/openidea/issues/14271), fixed by
+  [PR #14372](https://github.com/l0ng-ai/openidea/pull/14372) on main, pending an OpenIDEA release). Keep the Embedded
+  window docked on Windows until then; docked views and Linux/WebKitGTK detached views work.
 - **No main-toolbar separator API**: `mainToolbar` accepts commands + icons only; groups are distinguished by colour.
 - **Real-hardware debugging depends on external tools**: `arm-none-eabi-gdb` plus `JLinkGDBServerCL.exe` (or `probe-rs`);
   probe-rs 0.32's built-in chip table lacks HC32F460/CIU32L051, so external target packs (`targets/<id>/target.json` + optional probe-rs YAML) supply `--chip-description-path` automatically; add a family by dropping a pack folder into the target-pack directory and refreshing targets (see `targets/README.md`);

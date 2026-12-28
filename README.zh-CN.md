@@ -6,7 +6,7 @@
 把 **工程配置、CMake 构建、烧录、插件内 GDB/MI 调试、彩色串口终端** 收进一个 `Embedded` 工具窗口，
 自带工程自动探测，不依赖某个具体工程。
 
-- 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 上运行验证）
+- 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 与 0.1.63 上运行验证）
 - 当前版本：**0.2.2**（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
 - 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
@@ -227,7 +227,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
    [`targets/README.md`](targets/README.md)）。目标包 zip 是 HC32F460/CIU32L0 目标配置与 probe-rs 芯片描述所必需的；
    也可自行从源码编译 Agent（见 3.3）并复制仓库 `targets/` 到其旁。
 2. **安装/加载插件**：
-   - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`；带签名的包会用当前市场索引校验发布者公钥，未登记的发布者在 registry 生效前需使用包含其公钥的自建索引（或临时未签名测试包），详见 `PUBLISHING.md`；
+   - 市场或插件包：设置 → 插件 → 市场安装，或齿轮菜单 → **从插件包文件安装…** 选择 `.oiplugin`。插件和发布者公钥已登记在官方市场索引中，默认市场下两种方式都可用（若配置了自定义市场地址，该索引也需包含 `wjsxgd` 发布者公钥）；
    - 开发模式：在 `%APPDATA%\ai.l0ng.openidea\plugins\links.json` 的 `paths` 中加入本仓库 `plugin` 目录的绝对路径
      （CLI 的 `openidea-plugin link` 做的就是这件事）；然后 设置 → 插件 → 重新加载。
 3. **授权**（设置 → 插件 → OpenIDEA Embedded → 权限）：
@@ -255,8 +255,11 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 由 Agent 作为子进程调用，插件本身不直接声明它们的 `process:` 能力。缺少 Agent 或权限时，工作台会显示提示条并
 提供“打开权限设置”和“下载 Agent”按钮。
 
-> 提示：不要将插件工具窗口设为"悬浮/浮动"模式——OpenIDEA 0.1.62 对悬浮工具窗口内的插件 web 视图
-> 消息回传不完整（init 能到插件，回包和点击会丢）。停靠使用即可；串口已经内置在工作台页面里，不需要独立窗口。
+> 提示：在 Windows 上，OpenIDEA 0.1.63（WebView2）在把插件 web 视图移到 Float/Window 后不会加载其子资源，
+> 页面脚本因此无法初始化（上游 issue [#14271](https://github.com/l0ng-ai/openidea/issues/14271)，修复
+> [PR #14372](https://github.com/l0ng-ai/openidea/pull/14372) 已合入 main，等待 OpenIDEA 新版本发布）。在包含该修复的
+> OpenIDEA 发布前，Windows 上请保持 Embedded 窗口停靠；Linux（WebKitGTK）悬浮/独立窗口可正常使用。串口已经内置在
+> 工作台页面里，不需要独立窗口。
 
 ---
 
@@ -377,7 +380,10 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 8. 已知限制
 
-- **悬浮工具窗口不可用**：OpenIDEA 0.1.62 中插件 web 视图在浮动工具窗口里无法正常收发 `openMessage` 消息，请保持停靠。
+- **Windows 悬浮工具窗口**：OpenIDEA 0.1.63（WebView2）中，插件 web 视图移到 Float/Window 后 `shared.js` / `shared.css`
+  子资源加载失败，页面脚本不会初始化（上游 issue [#14271](https://github.com/l0ng-ai/openidea/issues/14271)，修复
+  [PR #14372](https://github.com/l0ng-ai/openidea/pull/14372) 已合入 main，等待 OpenIDEA 新版本发布）。在此之前 Windows 上请
+  保持 Embedded 窗口停靠；停靠模式和 Linux/WebKitGTK 悬浮/独立窗口正常。
 - **主工具栏无分隔符 API**：`mainToolbar` 只支持命令 + 图标，组间用颜色区分，没有独立分隔符控件。
 - **调试真机依赖外部工具**：需要 `arm-none-eabi-gdb` 与 `JLinkGDBServerCL.exe`（或 `probe-rs`）；
   probe-rs 0.32 官方芯片表未包含 HC32F460/CIU32L051，使用外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML）自动提供 `--chip-description-path`；新增家族只需把目标包目录放入目标包目录并刷新目标（见 `targets/README.md`）；

@@ -1,7 +1,7 @@
 # OpenIDEA Embedded 全局审查修复计划
 
 状态：Phase 1–2、Phase 3（U57/U59）与发布收口（U60）已完成并通过 `scripts/verify.ps1`；额外修复 U61（Agent 端 J-Link 别名解析）与 U62（probe-rs load 启动前原生烧录后 reset-halt）；U58（后端抽象）明确后移为 0.2 后技术债；硬件/真串口/干净机器验收待用户执行。  
-基线：分支 `feat/p0-productization`，HEAD `6cf43e6`（2026-12-26 全局审查）；修复交付版本 `0.2.0`  
+基线：分支 `feat/p0-productization`，HEAD `6cf43e6`（2026-12-26 全局审查）；修复交付版本 `0.2.0`（随后按上架审查继续发布 `0.2.1`、`0.2.2`，追加 U67–U70；PR #1123 已合并进入官方插件市场）  
 约束：只做代码与纯软件测试；J-Link/probe-rs、真实板卡、真实串口、烧录/调试和干净机器最终验收由用户执行；不修改已有 SmartX/RTxx 测试工程。  
 权威问题清单：`docs/VERIFICATION.md` 的 `U46–U60`。每项完成后更新状态、回归验证和必要文档，再运行 `pwsh -File scripts/verify.ps1`。
 
