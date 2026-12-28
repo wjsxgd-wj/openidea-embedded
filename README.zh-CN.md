@@ -7,7 +7,7 @@
 自带工程自动探测，不依赖某个具体工程。
 
 - 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 与 0.1.63 上运行验证）
-- 当前版本：**0.2.2**（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
+- 当前版本：**0.2.3**（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
 - 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -223,7 +223,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 1. **获取 Agent 可执行文件与目标包**：从当前版本的 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）下载：
    - `openidea-embedded-agent-windows-x86_64.exe`（Windows x86-64）或 `openidea-embedded-agent-linux-x86_64`（Linux x86-64）；
-   - `openidea-embedded-targets-<version>.zip`（例如 `openidea-embedded-targets-0.2.2.zip`）；
+   - `openidea-embedded-targets-<version>.zip`（例如 `openidea-embedded-targets-0.2.3.zip`）；
    - `SHA256SUMS.txt`，用于校验下载文件（`Get-FileHash -Algorithm SHA256` / `sha256sum`）。
 
    将 Agent 解压到固定目录（Windows 可改名为 `openidea-embedded-agent.exe` 以便通过 `PATH` 解析），并把 `targets/` 解压到其旁，
@@ -422,7 +422,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：8N1、无流控；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）；2 MiB 接收环形缓冲，溢出会显式提示。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；最多 64 个断点、32 个 Watch 表达式；串口终端显示最多 4000 行。
-- **平台**：插件 UI 是跨平台的；0.2.2 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
+- **平台**：插件 UI 是跨平台的；0.2.3 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
   真机调试和串口尚未在 Linux 上验证）；macOS 需要另行构建 Agent。
 - **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` / J-Link Commander 由用户自行安装，插件不自动下载。
   J-Link 工具会自动从环境变量、SEGGER 注册表/标准安装目录或已配置的 GDB Server 路径查找（见 1.3 节）；`probe-rs` 可在

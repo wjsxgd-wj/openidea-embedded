@@ -1,6 +1,6 @@
 id = "wjsxgd.embedded"
 name = "OpenIDEA Embedded"
-version = "0.2.2"
+version = "0.2.3"
 description = "Embedded development: CMake build/flash, ARM/RISC-V toolchain detection, J-Link/probe-rs debugging and serial tools."
 description-file = "README.md"
 authors = ["wjsxgd"]

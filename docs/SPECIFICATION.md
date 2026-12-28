@@ -1,7 +1,7 @@
 # OpenIDEA Embedded 插件与 Agent 规格说明书
 
-状态：0.2.2 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
-版本：0.2.2
+状态：0.2.3 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
+版本：0.2.3
 目标仓库：`openidea-embedded`（<https://github.com/wjsxgd-wj/openidea-embedded>）
 正式落盘位置：`docs/SPECIFICATION.md`
 

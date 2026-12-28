@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -89,6 +89,15 @@ Check "Manifest + package files" {
     $pluginLock = Get-Content (Join-Path $pluginDir "Cargo.lock") -Raw
     if ($pluginLock -notmatch '(?ms)name = "openidea-plugin"\r?\nversion = "[^"]+"\r?\nsource = "git\+https://github\.com/l0ng-ai/openidea\?tag=') {
         throw "plugin/Cargo.lock must pin openidea-plugin from the OpenIDEA git tag (portable --locked builds)"
+    }
+    if ($pluginLock -notmatch ('(?ms)name = "openidea-embedded-plugin"\r?\nversion = "' + [regex]::Escape($pluginVersion) + '"')) {
+        throw "plugin/Cargo.lock openidea-embedded-plugin version does not match plugin.toml ($pluginVersion)"
+    }
+    $rootLock = Get-Content (Join-Path $repo "Cargo.lock") -Raw
+    foreach ($packageName in @("openidea-embedded-agent", "embedded-protocol")) {
+        if ($rootLock -notmatch ('(?ms)name = "' + [regex]::Escape($packageName) + '"\r?\nversion = "' + [regex]::Escape($pluginVersion) + '"')) {
+            throw "Cargo.lock $packageName version does not match workspace version ($pluginVersion)"
+        }
     }
     if ($manifest -notmatch 'categories\s*=\s*\["tools"\]') { throw "categories missing" }
     if ($manifest -notmatch 'engines\.openidea\s*=\s*"\^1\.24"') { throw "engine pin missing" }

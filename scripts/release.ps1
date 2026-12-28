@@ -84,6 +84,7 @@ $rootCargoPath = Join-Path $repo 'Cargo.toml'
 $pluginCargoPath = Join-Path $pluginDir 'Cargo.toml'
 $manifestPath = Join-Path $pluginDir 'plugin.toml'
 $pluginLockPath = Join-Path $pluginDir 'Cargo.lock'
+$rootLockPath = Join-Path $repo 'Cargo.lock'
 $currentVersion = [regex]::Match(
     (Read-Utf8 $rootCargoPath),
     '(?ms)\[workspace\.package\].*?^version\s*=\s*"([^"]+)"'
@@ -117,6 +118,19 @@ if ($currentVersion -ne $Version) {
         { param($m) $m.Groups[1].Value + $Version + $m.Groups[2].Value }
     )
     Write-Utf8 $pluginLockPath $text
+
+    # Root workspace members inherit workspace.package version; keep their
+    # lockfile entries in sync so `cargo --locked` succeeds on the bumped tree.
+    $text = Read-Utf8 $rootLockPath
+    foreach ($packageName in @('openidea-embedded-agent', 'embedded-protocol')) {
+        $pattern = '(?ms)(name = "' + [regex]::Escape($packageName) + '"\r?\nversion = ")[^"]+(")'
+        $text = [regex]::Replace(
+            $text,
+            $pattern,
+            { param($m) $m.Groups[1].Value + $Version + $m.Groups[2].Value }
+        )
+    }
+    Write-Utf8 $rootLockPath $text
 
     # Current-release references in the top-level docs and specification.
     # Review `git diff` afterwards: only bounded version tokens are replaced.
