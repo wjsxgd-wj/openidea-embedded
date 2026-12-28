@@ -419,12 +419,13 @@
               <section class="cfg-group">
                 <div class="section">Preset</div>
                 <div class="row">
-                  <select id="cfg-preset" style="flex:1;min-width:0" title="CMake preset used by the next task"></select>
+                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="选择或手填 preset（如 Debug / riscv）" spellcheck="false">
+                  <datalist id="preset-options"></datalist>
                   <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
                 </div>
                 <div class="hint" id="default-info"></div>
                 <div class="hint" id="detected-info"></div>
-                <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code>（以及根目录 <code>Kconfig</code>）生成默认值；修改自动保存到插件存储，不改工程文件。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，按空格/引号拆分，不经过 shell。</p>
+                <p class="hint">首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code>（以及根目录 <code>Kconfig</code>）生成默认值；修改自动保存到插件存储，不改工程文件。未检测到预设时也可在上方手填，并用 <code>{preset}</code> 在命令/ELF 规则中引用。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code>，按空格/引号拆分，不经过 shell。</p>
               </section>
 
               <section class="cfg-group">
@@ -463,8 +464,9 @@
 
               <section class="cfg-group">
                 <div class="section">Debug · backend</div>
-                <label class="field"><span>Target profile (fills device/chip; manual fields remain editable)</span>
-                  <select id="cfg-target-select" class="wide"><option value="">Custom / manual</option></select>
+                <label class="field"><span>Target profile (选择目标或手动输入目标/芯片名；fills device/chip; manual fields remain editable)</span>
+                  <input id="cfg-target-select" class="wide" type="text" list="target-profiles" placeholder="Custom / manual（选择目标或手动输入目标/芯片名，如 riscv 芯片名）" spellcheck="false">
+                  <datalist id="target-profiles"></datalist>
                 </label>
                 <div class="hint" id="device-info"></div>
                 <label class="field"><span>Backend</span>
@@ -718,6 +720,17 @@
     sel.value = current || names[0];
   }
 
+  function fillPresetOptions(current) {
+    const list = $("preset-options");
+    if (!list) return;
+    list.textContent = "";
+    for (const name of presetNames(current)) {
+      const o = document.createElement("option");
+      o.value = name;
+      list.appendChild(o);
+    }
+  }
+
   // ---------- layout: tabs, splitters, serial placement ------------------------
   function activateTab(name) {
     activeTab = name;
@@ -796,7 +809,7 @@
 
   function defaultUi() {
     if (!cfg) return;
-    const sel = $("cfg-preset").value || cfg.preset;
+    const sel = ($("cfg-preset").value || "").trim() || cfg.preset;
     const isDefault = !!(sel && sel === cfg.default_preset);
     $("default-info").textContent = "默认预设：" + (cfg.default_preset || "(未设置)") + (isDefault ? "  ★ 当前即默认" : "");
     $("btn-default").disabled = !sel || isDefault;
@@ -839,24 +852,54 @@
     else sel.value = "";
   }
 
+  function fillDatalist(id, names) {
+    const list = $(id);
+    if (!list) return;
+    list.textContent = "";
+    const seen = new Set();
+    for (const name of names) {
+      if (!name || seen.has(name)) continue;
+      seen.add(name);
+      const option = document.createElement("option");
+      option.value = name;
+      list.appendChild(option);
+    }
+  }
+
+  function syncConfigTargetInput() {
+    const input = $("cfg-target-select");
+    if (!input || !cfg) return;
+    const stored = String(cfg.target_profile || "").trim();
+    const jlink = String(cfg.jlink_device || "").trim();
+    const chip = String(cfg.probe_rs_chip || "").trim();
+    const matchesTarget = (target) =>
+      String(target.jlinkDevice || target.name || "").trim() === jlink &&
+      String(target.probeRsChip || target.name || "").trim() === chip;
+    if (stored) {
+      const byName = deviceTargets.find((target) =>
+        String(target.name || "").trim().toLowerCase() === stored.toLowerCase()
+      );
+      if (byName && matchesTarget(byName)) {
+        input.value = byName.name || stored;
+        return;
+      }
+      if (!byName && (stored === jlink || stored === chip || (!jlink && !chip))) {
+        input.value = stored;
+        return;
+      }
+    }
+    const matched = deviceTargets.find(matchesTarget);
+    input.value = matched ? (matched.name || "") : (jlink || chip);
+  }
+
   function renderDeviceOptions() {
     fillTargetSelect($("onb-target"), "Custom / manual layout");
-    fillTargetSelect($("cfg-target-select"), "Custom / manual");
-    const fillDatalist = (id, names) => {
-      const list = $(id);
-      list.textContent = "";
-      const seen = new Set();
-      for (const name of names) {
-        if (!name || seen.has(name)) continue;
-        seen.add(name);
-        const option = document.createElement("option");
-        option.value = name;
-        list.appendChild(option);
-      }
-    };
     const targetNames = deviceTargets.map((target) => target.name || "").filter(Boolean);
+    const targetAliases = deviceTargets.flatMap((target) => [target.jlinkDevice, target.probeRsChip]).filter(Boolean);
+    fillDatalist("target-profiles", [...targetNames, ...targetAliases, ...probeRsChips]);
     fillDatalist("jlink-devices", targetNames);
     fillDatalist("probe-chips", [...targetNames, ...probeRsChips]);
+    syncConfigTargetInput();
     const warnings = deviceWarnings.filter(Boolean);
     const packNames = devicePacks.map((pack) => pack.name || pack.id || "").filter(Boolean);
     $("device-info").textContent = `${deviceTargets.length} target profile(s)` +
@@ -868,17 +911,41 @@
       .join("\n");
   }
 
+  function findConfigTarget(value) {
+    const needle = String(value || "").trim().toLowerCase();
+    if (!needle) return null;
+    return deviceTargets.find((target) =>
+      [target.name, target.jlinkDevice, target.probeRsChip].some(
+        (candidate) => String(candidate || "").trim().toLowerCase() === needle
+      )
+    ) || null;
+  }
+
   function applyTargetToConfig() {
     if (!cfg) return;
-    const index = parseInt($("cfg-target-select").value, 10);
-    const target = Number.isFinite(index) ? deviceTargets[index] : null;
-    if (!target) return;
-    cfg = collectConfig();
-    cfg.jlink_device = target.jlinkDevice || target.name || "";
-    cfg.probe_rs_chip = target.probeRsChip || target.name || "";
-    if (target.yamlPath) cfg.probe_rs_chip_yaml = target.yamlPath;
-    else if (target.source === "builtin" || target.source === "pack") cfg.probe_rs_chip_yaml = "";
-    saveConfig();
+    const value = $("cfg-target-select").value.trim();
+    const next = collectConfig();
+    if (!value) {
+      next.target_profile = "";
+      cfg = next;
+      send("config.save", { config: next });
+      renderConfig();
+      return;
+    }
+    const target = findConfigTarget(value);
+    if (target) {
+      next.target_profile = target.name || value;
+      next.jlink_device = target.jlinkDevice || target.name || "";
+      next.probe_rs_chip = target.probeRsChip || target.name || "";
+      if (target.yamlPath) next.probe_rs_chip_yaml = target.yamlPath;
+      else if (target.source === "builtin" || target.source === "pack") next.probe_rs_chip_yaml = "";
+    } else {
+      next.target_profile = value;
+      next.jlink_device = value;
+      next.probe_rs_chip = value;
+    }
+    cfg = next;
+    send("config.save", { config: next });
     renderConfig();
   }
 
@@ -945,11 +1012,13 @@
 
   function renderConfig() {
     if (!cfg) return;
-    fillPresetSelect($("cfg-preset"), cfg.preset);
+    fillPresetOptions(cfg.preset);
+    if (document.activeElement !== $("cfg-preset")) $("cfg-preset").value = cfg.preset || "";
     for (const key of TEXT_FIELDS) {
       const el = $("cfg-" + key);
       if (el && document.activeElement !== el) el.value = cfg[key] || "";
     }
+    syncConfigTargetInput();
     for (const key of NUM_FIELDS) {
       const el = $("cfg-" + key);
       if (el && document.activeElement !== el) el.value = cfg[key] != null ? cfg[key] : "";
@@ -981,7 +1050,8 @@
 
   function collectConfig() {
     const next = { ...(cfg || {}) };
-    next.preset = $("cfg-preset").value;
+    next.preset = $("cfg-preset").value.trim();
+    next.target_profile = $("cfg-target-select").value.trim();
     for (const key of TEXT_FIELDS) next[key] = $("cfg-" + key).value.trim();
     next.elf_file = $("cfg-elf_file").value || "";
     for (const key of NUM_FIELDS) {
@@ -2170,11 +2240,13 @@
     const preset = $("preset-quick").value;
     if (preset === cfg.preset) return;
     cfg = { ...cfg, preset };
+    $("cfg-preset").value = preset;
+    fillPresetOptions(preset);
     send("config.save", { config: cfg });
   });
-  $("cfg-preset").addEventListener("change", () => { if (cfg) { cfg = collectConfig(); defaultUi(); saveConfig(); } });
+  $("cfg-preset").addEventListener("change", () => { if (cfg) { cfg = collectConfig(); fillPresetOptions(cfg.preset); defaultUi(); saveConfig(); } });
   $("btn-default").addEventListener("click", () => {
-    const preset = $("cfg-preset").value;
+    const preset = $("cfg-preset").value.trim();
     if (preset) send("config.setDefault", { preset });
   });
 

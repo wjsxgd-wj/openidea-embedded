@@ -386,10 +386,10 @@ Examples:
   core/regions), native flash command construction/cleanup and J-Link field validation, GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 59 tests): response parsing, config defaults/detection merge/sanitize/template
-  expansion and argv-safe command splitting/substitution, toolchain hint auto-selection (RISC-V GDB fallback),
-  ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, scaffold generation,
-  serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
+- Plugin (`cd plugin; cargo test --release`, 60 tests): response parsing, config defaults/detection merge/sanitize/template
+  expansion and argv-safe command splitting/substitution, editable preset/target_profile persistence, toolchain hint
+  auto-selection (RISC-V GDB fallback), ANSI stripping across chunks, flash parameters/legacy fallback, target mapping
+  ambiguity, scaffold generation, serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists.
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
@@ -430,7 +430,9 @@ Examples:
   scaffold still uses the primary Flash/RAM pair. See `targets/README.md`.
 - **RISC-V**: toolchain detection covers common RISC-V GCC/GDB prefixes, the plugin adopts a detected RISC-V GDB when
   ARM GDB is absent (explicit GDB paths are preserved), and probe-rs target packs/YAML with `type: riscv` / `rv32` /
-  `rv64` are accepted. Configure/Build commands remain manually configured in Config (use `{build_dir}`/`{preset}`),
+  `rv64` are accepted. Config Preset and Target use editable controls/datalists: a preset can be typed when no
+  CMakePresets exist and referenced with `{preset}`; a target profile can be selected or a target/chip (e.g. a RISC-V
+  probe-rs chip) typed manually. Configure/Build commands remain manually configured in Config (use `{build_dir}`/`{preset}`),
   `register` display is numbered and the SP shortcut assumes ARM `r13`, the project scaffold and built-in target packs
   remain Cortex-M-focused, and RISC-V hardware paths are not yet user-verified.
 - **probe-rs flashing**: `probe-rs download` exposes one combined `--reset` option, so Reset and Run are applied together

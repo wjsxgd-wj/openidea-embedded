@@ -375,9 +375,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域）、原生烧录命令构造/清理与 J-Link 字段校验、GDB/MI 解析
   （stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，59 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换、
-  工具链检测提示自动选择（RISC-V GDB 回退）、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、脚手架生成、
-  串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息。
+- 插件（`cd plugin; cargo test --release`，60 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换、
+  可编辑 Preset/target_profile 持久化、工具链检测提示自动选择（RISC-V GDB 回退）、ANSI 剥离与跨块、烧录参数/旧命令回退、
+  目标映射歧义、脚手架生成、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息。
 - 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在。
 - 硬件无关模拟压测（`scripts/stress_agent.py`）：
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
@@ -412,9 +412,10 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   （例如 HC32F460 的 IROM1/IROM2 + IRAM1/IRAM2）。旧标量字段镜像 region 0，既有目标包保持兼容；新工程脚手架仍使用主
   Flash/RAM 对（见 `targets/README.md`）。
 - **RISC-V**：工具链检测覆盖常见 RISC-V GCC/GDB 前缀；ARM GDB 缺失时会自动采用检测到的 RISC-V GDB（不会覆盖用户显式填写的 GDB 路径）；
-  支持 probe-rs YAML/target pack 中 `type: riscv` / `rv32` / `rv64`。Configure/Build 命令仍需在 Config 手工配置（可用
-  `{build_dir}`/`{preset}`）；寄存器面板仍按编号显示、SP 快捷按钮按 ARM `r13` 取值，脚手架和内置目标包仍以 Cortex-M 为主，
-  RISC-V 真机路径尚未由用户验收。
+  支持 probe-rs YAML/target pack 中 `type: riscv` / `rv32` / `rv64`。Config 的 Preset 与 Target 均为可编辑输入 + 候选列表：
+  未检测到 CMakePresets 时可手填 Preset 并用 `{preset}` 引用；Target 可选择目标配置，也可手动输入目标/芯片名（如 probe-rs RISC-V 芯片名）。
+  Configure/Build 命令仍需在 Config 手工配置（可用 `{build_dir}`/`{preset}`）；寄存器面板仍按编号显示、SP 快捷按钮按 ARM `r13` 取值，
+  脚手架和内置目标包仍以 Cortex-M 为主，RISC-V 真机路径尚未由用户验收。
 - **probe-rs 烧录**：`probe-rs download` 只有一个合并的 `--reset` 选项，因此 probe-rs 后端的 Reset/Run 会一起生效，J-Link 则分别处理；
   外置芯片描述会自动从已安装目标包解析。
 - **`menuconfig` 非交互**：工作台的命令任务 stdin 为空，`menuconfig` 这类交互式 TUI 需要终端输入；

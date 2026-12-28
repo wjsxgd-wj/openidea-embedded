@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -141,6 +141,11 @@ Check "RISC-V toolchain detection wiring" {
         if ($page -notmatch $needle) { throw "workbench toolchain output missing $needle" }
     }
     if ($pluginLib -notmatch "apply_toolchain_hints") { throw "plugin missing toolchain hint handling" }
+    if ($page -notmatch 'id="cfg-preset"[^>]*type="text"') { throw "preset field must be manually editable" }
+    if ($page -notmatch 'id="cfg-target-select"[^>]*type="text"') { throw "target field must support manual input" }
+    if ($page -notmatch 'id="target-profiles"') { throw "target datalist missing" }
+    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    if ($pluginConfig -notmatch "target_profile") { throw "config missing target_profile persistence" }
 }
 
 if (-not $SkipAgentSmoke) {

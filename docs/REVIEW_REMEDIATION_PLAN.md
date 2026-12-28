@@ -96,3 +96,4 @@
 | U74 | 无硬件模拟调试/长任务取消/串口环形缓冲压测 | 已完成：`sim_debug_tool` + `stress_agent.py` 新 modes + CI stress job + 串口压测单测 |
 | U75 | `job.cancel` 重复/乱序 `job.exit` 与进程树清理顺序 | 已修复：原子 `exit_claimed` + 先杀进程树再 abort，`job-cancel` 压测通过 |
 | U76 | RISC-V 工具链检测与调试辅助（GCC/GDB 探测、无 ARM GDB 时自动选 RISC-V GDB、probe-rs YAML core 映射） | 已完成：工具链检测/工作台显示/配置回退/core 映射与测试；构建命令仍需手工配置，真机待用户验收 |
+| U77 | Preset 手填与引用、Target profile 可选/可手输、目标选择写回修复 | 已完成：可编辑 Preset/Target 输入 + datalist、`target_profile` 持久化、目标选择保存修复；UI 交互待用户确认 |

@@ -43,6 +43,8 @@ pub struct ProjectConfig {
     pub preset: String,
     /// Preset remembered as the project default (the star in the workbench).
     pub default_preset: String,
+    /// Target profile name chosen in Config, or a manually typed target/chip name.
+    pub target_profile: String,
     pub build_dir: String,
     pub elf_pattern: String,
     /// Preferred artifact from the detected matches; empty means the first match.
@@ -123,6 +125,7 @@ impl Default for ProjectConfig {
         Self {
             preset: String::new(),
             default_preset: String::new(),
+            target_profile: String::new(),
             build_dir: "build".into(),
             elf_pattern: ELF_PATTERN_PLAIN.into(),
             elf_file: String::new(),
@@ -193,6 +196,7 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     let clean = |s: String, max: usize| s.trim().chars().take(max).collect::<String>();
     config.preset = clean(config.preset, 128);
     config.default_preset = clean(config.default_preset, 128);
+    config.target_profile = clean(config.target_profile, 200);
     config.build_dir = clean(config.build_dir, 260);
     config.elf_file = clean(config.elf_file, 500);
     if config.build_dir.is_empty() {
@@ -675,6 +679,17 @@ mod tests {
 
         let probe = json!({"presets": [], "debugHints": {"launchBackend": "probe-rs"}});
         assert_eq!(apply_detected(ProjectConfig::default(), &probe, false).debug_backend, "probe-rs");
+    }
+
+    #[test]
+    fn sanitize_preserves_custom_preset_and_target_profile() {
+        let config = sanitize(ProjectConfig {
+            preset: "  riscv-custom  ".into(),
+            target_profile: "  demo-rv32  ".into(),
+            ..Default::default()
+        });
+        assert_eq!(config.preset, "riscv-custom");
+        assert_eq!(config.target_profile, "demo-rv32");
     }
 
     #[test]
