@@ -38,7 +38,7 @@
 | 用例 | 规模 | 通过标准 | 结果 | 证据/日志 |
 |---|---|---|---|---|
 | `stress_agent.py basic` | 50 次 ping + serial.list | 无失败，ping 延迟低 | 自动通过 | `verify.ps1` 输出 JSON |
-| `stress_agent.py sim-debug` | 每轮 3 场景 × 2 轮（probe-rs attach、probe-rs 原生预烧录、J-Link） | start/查询/断点/continue/halt/读内存/反汇编/stop 全部成功；J-Link 端口释放 | 自动通过 | `agent/examples/sim_debug_tool.rs` + `verify.ps1`；CI stress job |
+| `stress_agent.py sim-debug` | 每轮 3 场景 × 2 轮（probe-rs attach、probe-rs 原生预烧录、J-Link） | start/查询/断点/continue/halt/读内存/反汇编/stop 全部成功；无残留伪 Server/GDB 进程 | 自动通过 | `agent/examples/sim_debug_tool.rs` + `verify.ps1`；CI stress job |
 | `stress_agent.py job-cancel` | 父子进程树 × 2 轮 | 仅一次 cancelled `job.exit`，子进程取消后退出，二次 cancel 为 false | 自动通过 | `verify.ps1`；CI stress job（修复 U75） |
 | 串口环形缓冲模拟 | 4000 个 ~270B 分片并发生产/分页消费 | 序列单调不重复、64 KiB 上限、溢出显式上报 | 自动通过 | `serial::tests::simulated_high_throughput_serial_ring_stays_bounded_and_ordered` |
 

@@ -10,6 +10,18 @@ use std::net::TcpListener;
 use std::thread;
 use std::time::Duration;
 
+/// When `SIM_DEBUG_PID_DIR` is set by `scripts/stress_agent.py`, record this
+/// process id so the stress harness can verify no helper process is left after
+/// `debug.stop` (without depending on TIME_WAIT-sensitive port rebinding).
+fn record_pid(label: &str) {
+    if let Ok(dir) = std::env::var("SIM_DEBUG_PID_DIR") {
+        if !dir.trim().is_empty() {
+            let path = std::path::Path::new(dir.trim()).join(format!("{label}.pid"));
+            let _ = std::fs::write(path, std::process::id().to_string());
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let first = args.get(1).map(String::as_str).unwrap_or("");
@@ -41,6 +53,8 @@ fn fake_probe_rs_server(args: &[String]) -> Result<(), String> {
         .find(|pair| pair[0] == "--gdb-connection-string")
         .map(|pair| pair[1].clone())
         .unwrap_or_else(|| "127.0.0.1:2331".into());
+    let port = address.rsplit(':').next().unwrap_or("2331");
+    record_pid(&format!("probe-rs-{port}"));
     // probe-rs readiness is detected from this startup line; the Agent must
     // not open a throwaway TCP connection because probe-rs treats the first
     // accepted connection as the real GDB client.
@@ -57,6 +71,7 @@ fn fake_jlink_server(args: &[String]) -> Result<(), String> {
         .find(|pair| pair[0] == "-port")
         .and_then(|pair| pair[1].parse::<u16>().ok())
         .unwrap_or(2331);
+    record_pid(&format!("jlink-{port}"));
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|error| format!("cannot bind simulated J-Link server on 127.0.0.1:{port}: {error}"))?;
     println!("JLinkGDBServerCL (simulated) listening on 127.0.0.1:{port}");
@@ -80,6 +95,7 @@ fn stopped_record(reason: &str) -> String {
 }
 
 fn fake_gdb() -> Result<(), String> {
+    record_pid("gdb");
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let mut out = stdout.lock();

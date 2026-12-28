@@ -327,11 +327,32 @@ def sim_debug(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="embedded-sim-debug-") as tmp:
         elf = Path(tmp, "sim.elf")
         elf.write_bytes(b"\x7fELF-simulated")
+        old_pid_dir = os.environ.get("SIM_DEBUG_PID_DIR")
+        os.environ["SIM_DEBUG_PID_DIR"] = tmp
         proc = AgentProcess(args.agent, tmp)
         try:
-            def start_and_stop(name: str, params: dict, expect_preflash: bool, bind_port: int | None) -> None:
+            def read_helper_pids(labels: list[str]) -> list[int]:
+                pids: list[int] = []
+                deadline = time.monotonic() + 2.0
+                for label in labels:
+                    path = Path(tmp) / label
+                    while time.monotonic() < deadline and not path.is_file():
+                        time.sleep(0.02)
+                    if path.is_file():
+                        try:
+                            pids.append(int(path.read_text(encoding="utf-8").strip()))
+                        except ValueError:
+                            pass
+                return pids
+
+            def start_and_stop(name: str, params: dict, expect_preflash: bool, pid_labels: list[str]) -> None:
                 nonlocal scenarios_run
                 proc.notifications.queue.clear()
+                for label in pid_labels:
+                    try:
+                        (Path(tmp) / label).unlink()
+                    except FileNotFoundError:
+                        pass
                 response = proc.request("debug.start", params, timeout=15)
                 if "error" in response:
                     failures.append(f"{name}: start failed: {response['error'].get('message')}")
@@ -339,6 +360,9 @@ def sim_debug(args: argparse.Namespace) -> int:
                 result = response.get("result", {})
                 if result.get("backend") != params["backend"]:
                     failures.append(f"{name}: wrong backend {result.get('backend')}")
+                helper_pids = read_helper_pids(pid_labels)
+                if len(helper_pids) != len(pid_labels):
+                    failures.append(f"{name}: helper pid files missing ({pid_labels}, got {helper_pids})")
                 try:
                     if expect_preflash:
                         proc.wait_notification(
@@ -432,21 +456,19 @@ def sim_debug(args: argparse.Namespace) -> int:
                     stopped = proc.request("debug.stop", {}, timeout=5)
                     if "error" in stopped:
                         failures.append(f"{name}: stop failed: {stopped['error']}")
-                    if bind_port is not None:
-                        deadline = time.monotonic() + 2.0
-                        rebound = False
-                        while time.monotonic() < deadline:
-                            probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                            try:
-                                probe.bind(("127.0.0.1", bind_port))
-                                rebound = True
-                                break
-                            except OSError:
-                                time.sleep(0.05)
-                            finally:
-                                probe.close()
-                        if not rebound:
-                            failures.append(f"{name}: port {bind_port} still in use after debug.stop")
+                    deadline = time.monotonic() + 2.5
+                    while time.monotonic() < deadline and any(pid_alive(pid) for pid in helper_pids):
+                        time.sleep(0.05)
+                    leftover = [pid for pid in helper_pids if pid_alive(pid)]
+                    if leftover:
+                        failures.append(f"{name}: helper processes still alive after debug.stop: {leftover}")
+                        for pid in leftover:
+                            kill_pid(pid)
+                    for label in pid_labels:
+                        try:
+                            (Path(tmp) / label).unlink()
+                        except FileNotFoundError:
+                            pass
                     proc.notifications.queue.clear()
                     scenarios_run += 1
 
@@ -464,12 +486,23 @@ def sim_debug(args: argparse.Namespace) -> int:
                     "continue": False,
                     "port": probe_port,
                 }
-                start_and_stop(f"probe-rs attach cycle {cycle + 1}", probe_params, False, None)
+                start_and_stop(
+                    f"probe-rs attach cycle {cycle + 1}",
+                    probe_params,
+                    False,
+                    [f"probe-rs-{probe_port}.pid", "gdb.pid"],
+                )
+                preflash_port = free_port()
                 preflash_params = dict(probe_params)
                 preflash_params["load"] = True
                 preflash_params["reset_halt"] = True
-                preflash_params["port"] = free_port()
-                start_and_stop(f"probe-rs preflash cycle {cycle + 1}", preflash_params, True, None)
+                preflash_params["port"] = preflash_port
+                start_and_stop(
+                    f"probe-rs preflash cycle {cycle + 1}",
+                    preflash_params,
+                    True,
+                    [f"probe-rs-{preflash_port}.pid", "gdb.pid"],
+                )
                 jlink_port = free_port()
                 jlink_params = {
                     "backend": "jlink",
@@ -483,9 +516,18 @@ def sim_debug(args: argparse.Namespace) -> int:
                     "continue": False,
                     "port": jlink_port,
                 }
-                start_and_stop(f"jlink cycle {cycle + 1}", jlink_params, False, jlink_port)
+                start_and_stop(
+                    f"jlink cycle {cycle + 1}",
+                    jlink_params,
+                    False,
+                    [f"jlink-{jlink_port}.pid", "gdb.pid"],
+                )
         finally:
             proc.close()
+            if old_pid_dir is None:
+                os.environ.pop("SIM_DEBUG_PID_DIR", None)
+            else:
+                os.environ["SIM_DEBUG_PID_DIR"] = old_pid_dir
     print(
         json.dumps(
             {
