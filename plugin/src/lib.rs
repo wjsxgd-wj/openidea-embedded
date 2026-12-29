@@ -1484,17 +1484,10 @@ impl SessionState {
             "toolchain.detect" => {
                 // Reuse the persistent Agent and its async detect task so the
                 // workbench stays responsive while external tools answer.
-                let extra_dirs = self
-                    .detected
-                    .as_ref()
-                    .and_then(|detected| detected["toolchainDirs"].as_array())
-                    .cloned()
-                    .unwrap_or_default();
-                let params = if extra_dirs.is_empty() {
-                    json!({})
-                } else {
-                    json!({ "extra_dirs": extra_dirs })
-                };
+                // Project CMakePresets toolchain hints are suggestions only;
+                // never forward them to automatic probing (the Agent would run
+                // `gcc --version`/`gdb --version` on project-supplied binaries).
+                let params = toolchain_detect_params(self.detected.as_ref());
                 if let Err(error) = self.agent_request("toolchain.detect", params, Pending::ToolchainDetect) {
                     post(&json!({ "type": "toolchain", "ok": false, "error": error }));
                 }
@@ -3727,6 +3720,13 @@ impl Views for EmbeddedPlugin {
 
 register_plugin!(EmbeddedPlugin, views);
 
+/// Automatic toolchain detection request parameters. Project-declared
+/// toolchain hints stay UI suggestions and are never sent to the Agent for
+/// automatic execution; the user must explicitly choose a resolved executable.
+fn toolchain_detect_params(_detected: Option<&Value>) -> Value {
+    json!({})
+}
+
 /// Builds the rich breakpoint list sent to `debug.start` / `debug.break_sync`.
 fn breakpoint_specs(config: &ProjectConfig) -> Value {
     Value::Array(
@@ -3932,6 +3932,21 @@ mod tests {
         let mut plugin = EmbeddedPlugin::default();
         let result = plugin.run_command("embedded.agent.ping", &host.invocation(), None).unwrap();
         assert_eq!(result.as_deref(), Some("Agent OK: openidea-embedded-agent (protocol 1.0)"));
+    }
+
+    #[test]
+    fn toolchain_detect_does_not_forward_project_toolchain_hints() {
+        let detected = json!({
+            "toolchainDirs": ["/project/toolchain"],
+            "toolchainHints": [{
+                "family": "arm",
+                "gcc": "/project/toolchain/bin/arm-none-eabi-gcc",
+                "gdb": "/project/toolchain/bin/arm-none-eabi-gdb"
+            }]
+        });
+        let params = toolchain_detect_params(Some(&detected));
+        assert_eq!(params, json!({}));
+        assert!(params.get("extra_dirs").is_none(), "project paths must never be probed automatically");
     }
 
     #[test]

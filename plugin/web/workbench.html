@@ -546,7 +546,8 @@
                   <input id="cfg-toolchain_gcc" class="wide" type="text" list="gcc-options" spellcheck="false" placeholder="Auto / detected GCC path">
                   <datalist id="gcc-options"></datalist>
                 </label>
-                <p class="hint">Selecting a toolchain family or GCC automatically matches a sibling GDB from the latest Detect toolchain result without overwriting custom GDB/GCC paths. If detection has not run yet after a restart, click Detect toolchain below. Detection lists all matching ARM/RISC-V toolchains found on PATH / registry PATH. Use <code>{cc}</code> in Configure/Build commands (C++: <code>{cxx}</code>, GDB: <code>{gdb}</code>).</p>
+                <div class="hint" id="project-toolchain-hints"></div>
+                <p class="hint">Selecting a toolchain family or GCC automatically matches a sibling GDB from the latest Detect toolchain result without overwriting custom GDB/GCC paths. If detection has not run yet after a restart, click Detect toolchain below. Detection lists all matching ARM/RISC-V toolchains found on trusted PATH / registry PATH only. Project CMakePresets toolchain hints are shown as suggestions and are never executed automatically: click a hint to explicitly approve and apply its resolved GCC/GDB path, or type a path. Use <code>{cc}</code> in Configure/Build commands (C++: <code>{cxx}</code>, GDB: <code>{gdb}</code>).</p>
                 <div class="row" style="margin:6px 0">
                   <button id="btn-toolchain" title="Detect ARM/RISC-V GCC/GDB, CMake, Ninja, probe-rs and J-Link">Detect toolchain</button>
                   <button id="btn-toolchain-reset" title="Reset toolchain family/GCC/GDB to automatic">Reset to auto</button>
@@ -816,6 +817,8 @@
   let presets = [];
   let profiles = [];
   let buildPresets = [];
+  let projectToolchainHints = [];
+  let detectedToolchains = [];
   let detectedActive = "";
   let detected = null;
   let onboardDismissed = false;
@@ -1338,6 +1341,45 @@
     el.title = el.textContent;
   }
 
+  function refreshGccOptions() {
+    fillDatalist("gcc-options", [
+      ...detectedToolchains.map((t) => t && t.gcc ? t.gcc : ""),
+      ...projectToolchainHints.map((h) => h && h.gcc ? h.gcc : ""),
+    ]);
+  }
+
+  function applyToolchainHint(hint) {
+    if (!cfg || !hint || !hint.gcc) return;
+    const next = collectConfig();
+    next.toolchain_family = hint.family === "arm" || hint.family === "riscv" ? hint.family : "custom";
+    next.toolchain_gcc = hint.gcc;
+    if (hint.gdb) next.gdb_path = hint.gdb;
+    cfg = next;
+    send("config.save", { config: next });
+    renderConfig();
+    toast(`Applied project toolchain hint: ${hint.gcc}`);
+  }
+
+  function renderToolchainHints() {
+    const box = $("project-toolchain-hints");
+    if (!box) return;
+    box.textContent = "";
+    if (!projectToolchainHints.length) return;
+    const intro = document.createElement("span");
+    intro.textContent = "Project toolchain hints (suggestions only; not executed automatically): ";
+    box.appendChild(intro);
+    projectToolchainHints.forEach((hint) => {
+      if (!hint || !hint.gcc) return;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "small project-toolchain-hint";
+      button.textContent = `Use ${hint.family || "?"}: ${hint.gcc}${hint.gdb ? " (+ " + hint.gdb + ")" : ""}`;
+      button.title = "Explicitly apply this resolved GCC/GDB path to Config; it is not run until you build or debug.";
+      button.addEventListener("click", () => applyToolchainHint(hint));
+      box.appendChild(button);
+    });
+  }
+
   function targetSummary(t) {
     const flashCount = Array.isArray(t.flashRegions) ? t.flashRegions.length : 0;
     const ramCount = Array.isArray(t.ramRegions) ? t.ramRegions.length : 0;
@@ -1672,6 +1714,7 @@
     syncDebugFields();
     syncFlashFields();
     syncToolchainSummary();
+    renderToolchainHints();
     syncToolsUi();
     defaultUi();
     const compileCommands = detected && Array.isArray(detected.compileCommands) ? detected.compileCommands : [];
@@ -2798,6 +2841,10 @@
         buildPresets = useBuildProfiles ? detectedBuildPresets : [];
         profiles = useBuildProfiles ? buildNames : configureNames;
         detectedActive = d.activeProfile || "";
+        projectToolchainHints = Array.isArray(d.toolchainHints)
+          ? d.toolchainHints.filter((hint) => hint && hint.gcc)
+          : [];
+        refreshGccOptions();
         if (d.root) rootText = d.root;
         renderConfig();
         updateOnboard();
@@ -2891,11 +2938,8 @@
           const armGdbOk = !!(r.gdb && r.gdb.available);
           const riscvGdbOk = !!(r.riscvGdb && r.riscvGdb.available);
           const toolchains = Array.isArray(r.toolchains) ? r.toolchains : [];
-          fillDatalist("gcc-options", [
-            ...toolchains.map((t) => t.gcc || ""),
-            r.armGcc && r.armGcc.available ? r.armGcc.program : "",
-            r.riscvGcc && r.riscvGcc.available ? r.riscvGcc.program : ""
-          ]);
+          detectedToolchains = toolchains;
+          refreshGccOptions();
           const families = [...new Set(toolchains.map((t) => t.family).filter(Boolean))];
           const familyHint = families.length > 1 && (!cfg || (cfg.toolchain_family || "auto") === "auto")
             ? "Multiple toolchains detected (ARM/RISC-V): select one in Config → Build → Toolchain family, or pick a specific GCC from the candidates."

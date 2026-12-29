@@ -14,7 +14,9 @@ mod toolpath;
 use embedded_protocol::{MAX_LINE_BYTES, PROTOCOL_VERSION, RpcRequest, RpcResponse};
 use jobs::{JobManager, Out};
 use serde_json::{json, Value};
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Stdio;
 use std::sync::mpsc as std_mpsc;
 use std::time::Duration;
@@ -393,25 +395,14 @@ fn riscv_toolchain_prefixes() -> Vec<&'static str> {
     ]
 }
 
-fn extra_tool_dirs(params: &Value) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let Some(items) = params.get("extra_dirs").and_then(Value::as_array) else { return dirs };
-    for raw in items.iter().filter_map(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
-        let path = PathBuf::from(raw);
-        if !path.is_dir() {
-            continue;
-        }
-        let bin = path.join("bin");
-        for candidate in [bin, path] {
-            if candidate.is_dir() {
-                let key = candidate.to_string_lossy().to_ascii_lowercase();
-                if !dirs.iter().any(|existing| existing.to_string_lossy().to_ascii_lowercase() == key) {
-                    dirs.push(candidate);
-                }
-            }
-        }
-    }
-    dirs
+/// Automatic toolchain discovery only scans trusted PATH entries (process PATH
+/// plus Windows registry PATH). Project-provided CMakePresets toolchain hints
+/// are suggestions for explicit user approval and are never probed or run
+/// automatically.
+fn automatic_toolchain_path_dirs() -> Vec<PathBuf> {
+    std::env::split_paths(toolpath::effective_path())
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .collect()
 }
 
 fn riscv_gcc_candidates() -> Vec<String> {
@@ -510,11 +501,27 @@ fn riscv_gdb_candidates(found_gcc: Option<&str>) -> Vec<String> {
     candidates
 }
 
+/// Process runner used by automatic toolchain probes. Production uses the real
+/// `probe`; tests inject a recording mock so no project-supplied binary can be
+/// launched accidentally.
+trait ToolchainProber {
+    fn probe<'a>(&'a self, program: &'a str, args: &'a [&'a str]) -> Pin<Box<dyn Future<Output = Value> + Send + 'a>>;
+}
+
+struct SystemToolchainProber;
+
+impl ToolchainProber for SystemToolchainProber {
+    fn probe<'a>(&'a self, program: &'a str, args: &'a [&'a str]) -> Pin<Box<dyn Future<Output = Value> + Send + 'a>> {
+        Box::pin(probe(program, args))
+    }
+}
+
 /// Probes each candidate in order and returns the first available tool. When
 /// none is available the error names every candidate tried.
-async fn probe_first(programs: &[String]) -> Value {
+async fn probe_first_with<P: ToolchainProber>(programs: &[String], prober: &P) -> Value {
     for program in programs {
-        let result = probe(program, &["--version"]).await;
+        let args = ["--version"];
+        let result = prober.probe(program, &args).await;
         if result["available"] == true {
             return result;
         }
@@ -531,22 +538,30 @@ async fn probe_first(programs: &[String]) -> Value {
 }
 
 async fn detect_toolchain(params: &Value) -> Result<Value, (i32, String)> {
-    let gcc = probe("arm-none-eabi-gcc", &["--version"]).await;
-    let cmake = probe(if cfg!(windows) { "cmake.exe" } else { "cmake" }, &["--version"]).await;
-    let ninja = probe(if cfg!(windows) { "ninja.exe" } else { "ninja" }, &["--version"]).await;
-    let gdb = probe("arm-none-eabi-gdb", &["--version"]).await;
-    let mut riscv_gcc = probe_first(&riscv_gcc_candidates()).await;
-    let mut riscv_gdb = probe_first(&riscv_gdb_candidates(
-        riscv_gcc["available"]
-            .as_bool()
-            .unwrap_or(false)
-            .then(|| riscv_gcc["program"].as_str().unwrap_or(""))
-            .filter(|program| !program.is_empty()),
-    ))
+    detect_toolchain_with(params, &SystemToolchainProber).await
+}
+
+async fn detect_toolchain_with<P: ToolchainProber>(_params: &Value, prober: &P) -> Result<Value, (i32, String)> {
+    let args = ["--version"];
+    let gcc = prober.probe("arm-none-eabi-gcc", &args).await;
+    let cmake = prober.probe(if cfg!(windows) { "cmake.exe" } else { "cmake" }, &args).await;
+    let ninja = prober.probe(if cfg!(windows) { "ninja.exe" } else { "ninja" }, &args).await;
+    let gdb = prober.probe("arm-none-eabi-gdb", &args).await;
+    let riscv_gcc = probe_first_with(&riscv_gcc_candidates(), prober).await;
+    let riscv_gdb = probe_first_with(
+        &riscv_gdb_candidates(
+            riscv_gcc["available"]
+                .as_bool()
+                .unwrap_or(false)
+                .then(|| riscv_gcc["program"].as_str().unwrap_or(""))
+                .filter(|program| !program.is_empty()),
+        ),
+        prober,
+    )
     .await;
-    let probe_rs = probe("probe-rs", &["--version"]).await;
-    let cppcheck = probe(if cfg!(windows) { "cppcheck.exe" } else { "cppcheck" }, &["--version"]).await;
-    let clang_tidy = probe(if cfg!(windows) { "clang-tidy.exe" } else { "clang-tidy" }, &["--version"]).await;
+    let probe_rs = prober.probe("probe-rs", &args).await;
+    let cppcheck = prober.probe(if cfg!(windows) { "cppcheck.exe" } else { "cppcheck" }, &args).await;
+    let clang_tidy = prober.probe(if cfg!(windows) { "clang-tidy.exe" } else { "clang-tidy" }, &args).await;
     let jlink = match debug::find_jlink_gdbserver() {
         Some(path) => json!({
             "available": true,
@@ -559,18 +574,20 @@ async fn detect_toolchain(params: &Value) -> Result<Value, (i32, String)> {
             "error": "not found in standard install folders or JLINK_GDBSERVER; set the path in Config"
         }),
     };
-    let mut path_dirs = extra_tool_dirs(params);
-    path_dirs.extend(std::env::split_paths(toolpath::effective_path()));
+    // Only trusted PATH/registry installations are scanned and probed. Any
+    // project-supplied toolchain hints (including a legacy `extra_dirs`
+    // parameter) are ignored here and must be applied explicitly by the user.
+    let path_dirs = automatic_toolchain_path_dirs();
     let mut toolchains = Vec::new();
     for entry in scan_toolchains_in_path_dirs(&path_dirs, &toolchain_profiles()) {
-        let gcc_probe = probe(&entry.gcc, &["--version"]).await;
+        let gcc_probe = prober.probe(&entry.gcc, &args).await;
         if gcc_probe["available"] != true {
             continue;
         }
         let (gdb, gdb_version) = if entry.gdb.is_empty() {
             (String::new(), Value::Null)
         } else {
-            let gdb_probe = probe(&entry.gdb, &["--version"]).await;
+            let gdb_probe = prober.probe(&entry.gdb, &args).await;
             if gdb_probe["available"] == true {
                 (entry.gdb.clone(), gdb_probe.get("version").cloned().unwrap_or(Value::Null))
             } else {
@@ -585,23 +602,6 @@ async fn detect_toolchain(params: &Value) -> Result<Value, (i32, String)> {
             "gdb": gdb,
             "gdbVersion": gdb_version,
         }));
-    }
-    // If a project-supplied toolchain directory found a RISC-V GCC that is not
-    // on PATH, promote it to the top-level RISC-V result as well.
-    if riscv_gcc["available"] != true
-        && let Some(entry) = toolchains.iter().find(|entry| entry["family"] == "riscv")
-        && let Some(gcc_program) = entry["gcc"].as_str().filter(|value| !value.is_empty())
-    {
-        let gcc_probe = probe(gcc_program, &["--version"]).await;
-        if gcc_probe["available"] == true {
-            if let Some(gdb_program) = entry["gdb"].as_str().filter(|value| !value.is_empty()) {
-                let gdb_probe = probe(gdb_program, &["--version"]).await;
-                if gdb_probe["available"] == true {
-                    riscv_gdb = gdb_probe;
-                }
-            }
-            riscv_gcc = gcc_probe;
-        }
     }
     let cmake_ready = cmake["available"] == true;
     let ninja_ready = ninja["available"] == true;
@@ -747,15 +747,78 @@ mod tests {
         assert_eq!(fallback.len(), gcc.len());
     }
 
-    #[test]
-    fn extra_tool_dirs_include_toolchain_bin_folder() {
-        let root = std::env::temp_dir().join(format!("openidea-extra-tools-{}", std::process::id()));
+    struct RecordingProber {
+        calls: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl RecordingProber {
+        fn new() -> Self {
+            Self { calls: std::cell::RefCell::new(Vec::new()) }
+        }
+
+        fn calls(&self) -> Vec<String> {
+            self.calls.borrow().clone()
+        }
+    }
+
+    impl ToolchainProber for RecordingProber {
+        fn probe<'a>(&'a self, program: &'a str, args: &'a [&'a str]) -> Pin<Box<dyn Future<Output = Value> + Send + 'a>> {
+            self.calls.borrow_mut().push(program.to_string());
+            Box::pin(async move {
+                json!({
+                    "available": false,
+                    "program": program,
+                    "error": format!("mock probe: {program} {}", args.join(" "))
+                })
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn detect_toolchain_never_executes_project_supplied_toolchain_hint() {
+        let root = std::env::temp_dir().join(format!("openidea-toolchain-hint-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let bin = root.join("bin");
+        let bin = root.join("toolchain").join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let dirs = extra_tool_dirs(&json!({"extra_dirs": [root.to_string_lossy()]}));
-        assert!(dirs.contains(&bin), "{dirs:?}");
-        assert!(dirs.contains(&root), "{dirs:?}");
+        let suffix = std::env::consts::EXE_SUFFIX;
+        let gcc = bin.join(format!("arm-none-eabi-gcc{suffix}"));
+        let gdb = bin.join(format!("arm-none-eabi-gdb{suffix}"));
+        std::fs::write(&gcc, b"").unwrap();
+        std::fs::write(&gdb, b"").unwrap();
+        std::fs::write(
+            root.join("CMakePresets.json"),
+            r#"{
+              "version": 3,
+              "configurePresets": [
+                {"name": "default", "binaryDir": "${sourceDir}/build"},
+                {"name": "unused", "cacheVariables": {"TOOLCHAIN_DIR": "${sourceDir}/toolchain"}}
+              ],
+              "buildPresets": [{"name": "all", "configurePreset": "default"}]
+            }"#,
+        )
+        .unwrap();
+        let inspected = inspect::project_inspect(&root);
+        let hints = inspected["toolchainHints"].as_array().unwrap();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert!(hints[0]["gcc"].as_str().unwrap().ends_with(&format!("arm-none-eabi-gcc{suffix}")));
+
+        // A legacy `extra_dirs` payload or a project-local TOOLCHAIN_DIR hint
+        // must never reach the process runner during automatic detection.
+        let mock = RecordingProber::new();
+        let _ = detect_toolchain_with(
+            &json!({ "extra_dirs": [root.join("toolchain").to_string_lossy()] }),
+            &mock,
+        )
+        .await
+        .unwrap();
+        let calls = mock.calls();
+        assert!(!calls.is_empty(), "automatic PATH probes should still run");
+        let normalize = |value: &str| value.replace('\\', "/").to_ascii_lowercase();
+        let fixture = normalize(&root.to_string_lossy());
+        assert!(
+            calls.iter().all(|program| !normalize(program).contains(&fixture)),
+            "project-supplied toolchain hint was executed: {calls:?}"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 

@@ -74,7 +74,10 @@ automatically extended with new fields. `Detect toolchain` calls `toolchain.dete
 CMake, Ninja, probe-rs, J-Link). Config has a **Toolchain** group: Toolchain family
 `auto/arm/riscv/custom` and an optional GCC program field (pick a detected candidate or
 type a path); matching GCC/GDB are auto-filled while empty, still the ARM default, or
-previously auto-selected, while explicit custom paths are preserved. `{cc}` can be used
+previously auto-selected, while explicit custom paths are preserved. Automatic detection only
+probes trusted PATH / Windows-registry installations; project `TOOLCHAIN*` directories from
+`CMakePresets.json` are displayed as suggestions and are never executed automatically — clicking
+a hint explicitly applies its resolved GCC/GDB path. `{cc}` can be used
 in Configure/Build commands. `Re-detect project` re-reads the project files.
 
 ### 1.3 Build / flash jobs
@@ -404,7 +407,7 @@ Examples:
 ## 7. Tests
 
 - Agent (`cargo test --workspace`, 75 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
-  (including Nuclei prefix), project-supplied toolchain directories from CMakePresets, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets` inspection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
+  (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets` inspection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
   RISC-V probe-rs YAML core/regions; no built-in target catalog), external template pack scanning/validation/reading,
@@ -412,7 +415,7 @@ Examples:
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 68 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 69 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
   separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
@@ -420,10 +423,10 @@ Examples:
   ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, generic external-template
   rendering/validation (Cortex-M/RISC-V repo templates, CMake configure+build when toolchain available),
   serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages, unsafe
-  detected/configured ELF/flash paths rejected before agent requests.
+  detected/configured ELF/flash paths rejected before agent requests, and `toolchain.detect` requests never forwarding project toolchain hints.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists; `scripts/ui_smoke.mjs` drives
-  53 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target,
-  toolchain, registers/SP, memory report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata,
+  55 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target,
+  project toolchain hints applied only on explicit click, toolchain, registers/SP, memory report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata,
   quick-command export/import, English UI placement and serial position selector in the serial bar).
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and

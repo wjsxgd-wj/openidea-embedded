@@ -181,8 +181,19 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($pluginLib -notmatch 'is_safe_project_path\(explicit\)' -or $pluginLib -notmatch 'is_safe_project_path\(&pattern\)') {
         throw 'debug_elf/flash_artifact must fail closed on unsafe paths'
     }
+    $agentMain = Get-Content (Join-Path $repo 'agent\src\main.rs') -Raw
+    if ($agentMain -notmatch 'detect_toolchain_never_executes_project_supplied_toolchain_hint' -or $agentMain -notmatch 'RecordingProber') {
+        throw 'agent toolchain detection missing mock-runner regression test'
+    }
+    if ($agentMain -match 'extra_tool_dirs') { throw 'agent must not scan project-supplied extra tool directories automatically' }
+    if ($pluginLib -notmatch 'toolchain_detect_params' -or $pluginLib -notmatch 'toolchain_detect_does_not_forward_project_toolchain_hints') {
+        throw 'plugin toolchain detection missing no-project-hint regression test'
+    }
     $page = Get-Content (Join-Path $pluginDir 'web\workbench.html') -Raw -Encoding UTF8
     if ($page -match '[\u4e00-\u9fff]') { throw 'workbench.html contains non-English UI text' }
+    if ($page -notmatch 'id="project-toolchain-hints"' -or $page -notmatch 'toolchainHints') {
+        throw 'workbench missing project toolchain hint approval UI'
+    }
 }
 
 # 4) Pure-software compile checks (warnings are treated as failures).

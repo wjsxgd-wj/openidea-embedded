@@ -9,6 +9,7 @@ pub fn project_inspect(root: &Path) -> Value {
     let presets = read_presets(root, &presets_file);
     let build_presets = read_build_presets(root, &presets_file);
     let toolchain_dirs = read_toolchain_dirs(root, &presets_file);
+    let toolchain_hints = read_toolchain_hints(&toolchain_dirs);
     let (active_profile, enabled_presets) = read_ide_settings(root);
     let mcu_tools = read_mcu_tools(root);
     let compile_commands = find_compile_commands(root);
@@ -21,6 +22,7 @@ pub fn project_inspect(root: &Path) -> Value {
         "presets": presets,
         "buildPresets": build_presets,
         "toolchainDirs": toolchain_dirs,
+        "toolchainHints": toolchain_hints,
         "activeProfile": active_profile,
         "enabledPresets": enabled_presets,
         "mcuTools": mcu_tools,
@@ -524,6 +526,57 @@ fn read_toolchain_dirs(root: &Path, file: &Path) -> Vec<String> {
     dirs
 }
 
+fn find_tool_file(dir: &Path, stem: &str) -> Option<PathBuf> {
+    let with_suffix = dir.join(format!("{stem}{}", std::env::consts::EXE_SUFFIX));
+    if with_suffix.is_file() {
+        return Some(with_suffix);
+    }
+    let plain = dir.join(stem);
+    plain.is_file().then_some(plain)
+}
+
+/// Resolves project-declared toolchain directories to candidate executable
+/// paths without executing or version-probing them. The workbench shows these
+/// as suggestions; only an explicit user selection applies a path to Config.
+fn read_toolchain_hints(dirs: &[String]) -> Vec<Value> {
+    let mut hints = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for raw in dirs {
+        if hints.len() >= 24 {
+            break;
+        }
+        let base = PathBuf::from(raw);
+        for candidate_dir in [base.join("bin"), base] {
+            if !candidate_dir.is_dir() {
+                continue;
+            }
+            for (family, prefix) in crate::toolchain_profiles() {
+                if hints.len() >= 24 {
+                    break;
+                }
+                let Some(gcc_path) = find_tool_file(&candidate_dir, &format!("{prefix}-gcc")) else {
+                    continue;
+                };
+                let gcc = forward_slashes(&gcc_path.to_string_lossy());
+                if !seen.insert(gcc.to_ascii_lowercase()) {
+                    continue;
+                }
+                let gdb = find_tool_file(&candidate_dir, &format!("{prefix}-gdb"))
+                    .map(|path| Value::String(forward_slashes(&path.to_string_lossy())))
+                    .unwrap_or(Value::Null);
+                hints.push(json!({
+                    "family": family,
+                    "prefix": prefix,
+                    "gcc": gcc,
+                    "gdb": gdb,
+                    "directory": raw,
+                }));
+            }
+        }
+    }
+    hints
+}
+
 fn read_ide_settings(root: &Path) -> (Option<String>, Value) {
     let file = root.join(".openidea").join("settings.toml");
     let Ok(text) = std::fs::read_to_string(file) else { return (None, Value::Null) };
@@ -642,14 +695,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("openidea-inspect-build-presets-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        let toolchain_bin = dir.join("toolchain").join("bin");
+        std::fs::create_dir_all(&toolchain_bin).unwrap();
+        let suffix = std::env::consts::EXE_SUFFIX;
+        std::fs::write(toolchain_bin.join(format!("arm-none-eabi-gcc{suffix}")), b"").unwrap();
+        std::fs::write(toolchain_bin.join(format!("arm-none-eabi-gdb{suffix}")), b"").unwrap();
         std::fs::write(
             dir.join("CMakePresets.json"),
             r#"{
               "version": 3,
               "configurePresets": [{
                 "name": "default",
-                "binaryDir": "${sourceDir}/build",
-                "cacheVariables": {"TOOLCHAIN_DIR": "${sourceDir}/../toolchain"}
+                "binaryDir": "${sourceDir}/build"
               }],
               "buildPresets": [
                 {"name": "all", "configurePreset": "default"},
@@ -668,9 +725,30 @@ mod tests {
         assert_eq!(build_presets[1]["targets"][0], "AiReady_DTRX");
         assert_eq!(build_presets[2]["targets"][0], "AiReady_DTTX");
         assert_eq!(build_presets[0]["targets"].as_array().unwrap().len(), 0);
+
+        // A project-local TOOLCHAIN_DIR in an unused configure preset is only a
+        // suggestion; inspection resolves paths by file existence without execution.
+        std::fs::write(
+            dir.join("CMakePresets.json"),
+            r#"{
+              "version": 3,
+              "configurePresets": [
+                {"name": "default", "binaryDir": "${sourceDir}/build"},
+                {"name": "unused", "cacheVariables": {"TOOLCHAIN_DIR": "${sourceDir}/toolchain"}}
+              ],
+              "buildPresets": [{"name": "all", "configurePreset": "default"}]
+            }"#,
+        )
+        .unwrap();
+        let value = project_inspect(&dir);
         let dirs = value["toolchainDirs"].as_array().unwrap();
         assert_eq!(dirs.len(), 1);
         assert!(dirs[0].as_str().unwrap().ends_with("/toolchain"));
+        let hints = value["toolchainHints"].as_array().unwrap();
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert_eq!(hints[0]["family"], "arm");
+        assert!(hints[0]["gcc"].as_str().unwrap().ends_with(&format!("toolchain/bin/arm-none-eabi-gcc{suffix}")));
+        assert!(hints[0]["gdb"].as_str().unwrap().ends_with(&format!("toolchain/bin/arm-none-eabi-gdb{suffix}")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

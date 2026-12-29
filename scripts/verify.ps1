@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97", "U98")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -328,11 +328,11 @@ Check "Project artifact containment wiring" {
 
 Check "CMake build preset and toolchain hint wiring" {
     $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
-    foreach ($needle in @("read_build_presets", '"buildPresets"', "read_toolchain_dirs", '"toolchainDirs"')) {
+    foreach ($needle in @("read_build_presets", '"buildPresets"', "read_toolchain_dirs", '"toolchainDirs"', "read_toolchain_hints", '"toolchainHints"')) {
         if ($agentInspect -notmatch [regex]::Escape($needle)) { throw "Agent inspect missing $needle" }
     }
     $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
-    foreach ($needle in @("riscv-nuclei-elf", "extra_tool_dirs", "detect_toolchain(&detect_params)")) {
+    foreach ($needle in @("riscv-nuclei-elf", "automatic_toolchain_path_dirs", "detect_toolchain_with", "ToolchainProber", "detect_toolchain_never_executes_project_supplied_toolchain_hint", "RecordingProber")) {
         if ($agentMain -notmatch [regex]::Escape($needle)) { throw "Agent toolchain detection missing $needle" }
     }
     $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
@@ -340,12 +340,15 @@ Check "CMake build preset and toolchain hint wiring" {
         if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing buildPreset support: $needle" }
     }
     $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    foreach ($needle in @("effective_configure_preset", '"configure_preset"', '"extra_dirs"')) {
+    foreach ($needle in @("effective_configure_preset", '"configure_preset"', "toolchain_detect_params", "toolchain_detect_does_not_forward_project_toolchain_hints")) {
         if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing $needle handling" }
     }
     $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
     if ($page -notmatch 'id="cfg-configure_preset"') { throw "workbench missing configure preset field" }
     if ($page -notmatch 'd\.buildPresets') { throw "workbench missing buildPresets detection handling" }
+    foreach ($needle in @('id="project-toolchain-hints"', "renderToolchainHints", "applyToolchainHint", "toolchainHints", "not executed automatically")) {
+        if ($page -notmatch [regex]::Escape($needle)) { throw "workbench missing project toolchain hint UI: $needle" }
+    }
 }
 
 Check "RISC-V toolchain detection wiring" {

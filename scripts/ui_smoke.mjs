@@ -356,7 +356,13 @@ const testScript = String.raw`
           { name: "all", configurePreset: "default" },
           { name: "dtrx", configurePreset: "default", targets: ["AiReady_DTRX"] },
           { name: "dttx", configurePreset: "default", targets: ["AiReady_DTTX"] }
-        ]
+        ],
+        toolchainDirs: ["G:/project/toolchain"],
+        toolchainHints: [{
+          family: "arm",
+          gcc: "G:/project/toolchain/bin/arm-none-eabi-gcc.exe",
+          gdb: "G:/project/toolchain/bin/arm-none-eabi-gdb.exe"
+        }]
       }
     });
     check("Build presets populate profile options",
@@ -364,6 +370,20 @@ const testScript = String.raw`
       [...$("preset-quick").options].some((option) => option.value === "dttx") &&
       ![...$("preset-quick").options].some((option) => option.value === "default"),
       [...$("preset-quick").options].map((option) => option.value).join(","));
+    check("Project toolchain hints are shown as unexecuted suggestions",
+      $("project-toolchain-hints").textContent.includes("not executed automatically") &&
+      $("project-toolchain-hints").textContent.includes("G:/project/toolchain/bin/arm-none-eabi-gcc.exe") &&
+      [...$("gcc-options").options].some((option) => option.value === "G:/project/toolchain/bin/arm-none-eabi-gcc.exe"),
+      $("project-toolchain-hints").textContent);
+    const toolchainDetectBeforeHint = sent().filter((item) => item.op === "toolchain.detect").length;
+    document.querySelector(".project-toolchain-hint").click();
+    const hintSaved = lastSave();
+    check("Project toolchain hint requires an explicit click and applies resolved paths",
+      sent().filter((item) => item.op === "toolchain.detect").length === toolchainDetectBeforeHint &&
+      hintSaved && hintSaved.config.toolchain_family === "arm" &&
+      hintSaved.config.toolchain_gcc === "G:/project/toolchain/bin/arm-none-eabi-gcc.exe" &&
+      hintSaved.config.gdb_path === "G:/project/toolchain/bin/arm-none-eabi-gdb.exe",
+      JSON.stringify(hintSaved));
     push({ type: "config", config: { ...baseConfig, configure_preset: "default", preset: "dtrx", default_preset: "dtrx" } });
     check("Configure preset round-trips to config", $("cfg-configure_preset").value === "default", $("cfg-configure_preset").value);
   } catch (error) {
