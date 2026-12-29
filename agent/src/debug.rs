@@ -497,17 +497,27 @@ impl DebugManager {
     }
 
     pub async fn start(&mut self, params: &Value, out: &Out) -> Result<Value, (i32, String)> {
+        let root = std::env::current_dir()
+            .map_err(|error| (-32000, format!("debug: cannot resolve project root: {error}")))?;
+        self.start_in(&root, params, out).await
+    }
+
+    pub(crate) async fn start_in(
+        &mut self,
+        root: &Path,
+        params: &Value,
+        out: &Out,
+    ) -> Result<Value, (i32, String)> {
         self.stop_internal(out, false).await;
 
         let backend = debug_backend(params.get("backend").and_then(Value::as_str).unwrap_or(""))?;
         let backend_key = backend.key().to_string();
-        let elf = param_str(params, "elf");
-        if elf.is_empty() {
+        let raw_elf = param_str(params, "elf");
+        if raw_elf.is_empty() {
             return Err((-32602, "debug.start needs 'elf'".into()));
         }
-        if !Path::new(&elf).is_file() {
-            return Err((-32000, format!("debug: ELF file not found: {elf}")));
-        }
+        let elf_path = crate::artifact::resolve_project_artifact(root, &raw_elf, "debug: ELF file")?;
+        let elf = elf_path.to_string_lossy().into_owned();
         diag::log(format!("debug.start backend={backend_key} elf={elf} port_requested={}", params.get("port").and_then(Value::as_u64).unwrap_or(0)));
         let protocol = {
             let value = param_str(params, "protocol").to_lowercase();
@@ -2068,7 +2078,41 @@ fn parse_mi_string(c: &[char], i: &mut usize) -> String {
 mod tests {
     use super::*;
 
-        #[test]
+    #[tokio::test]
+    async fn rejects_external_elf_before_starting_server() {
+        let base = std::env::temp_dir().join(format!(
+            "openidea-debug-escape-test-{}",
+            std::process::id()
+        ));
+        let project = base.join("project");
+        let other = base.join("other");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("fixture.elf"), b"ELF").unwrap();
+        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let out = Out::for_tests(tx);
+        let mut manager = DebugManager::new();
+        let error = manager
+            .start_in(
+                &project,
+                &json!({
+                    "backend": "jlink",
+                    "elf": "../other/fixture.elf",
+                    "device": "X"
+                }),
+                &out,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            error.1.contains("outside the project root"),
+            "external ELF must fail closed: {error:?}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn intermediate_startup_stops_are_not_queried() {
         assert!(should_skip_intermediate_stop(true, "stopped"));
         assert!(should_skip_intermediate_stop(true, "signal-received"));

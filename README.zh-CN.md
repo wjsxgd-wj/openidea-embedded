@@ -7,7 +7,7 @@
 自带工程自动探测，不依赖某个具体工程。
 
 - 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 与 0.1.63 上运行验证）
-- 当前本地版本：**0.2.4**（本机验证通过，**尚未提交插件市场**，待用户验证；GitHub 最新公开 Release 为 `v0.2.3`）
+- 当前本地版本：**0.2.5**（本机验证通过，**尚未提交插件市场**，待用户验证；GitHub 最新公开 Release 为 `v0.2.4`）
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
 - 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -229,12 +229,17 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 **不含 Agent**；Agent 作为同仓库 GitHub Release 的配套二进制单独下载。
 
 1. **获取 Agent 可执行文件、目标包与模板包**：从当前版本的 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）下载：
-   - `openidea-embedded-agent-windows-x86_64.exe`（Windows x86-64）或 `openidea-embedded-agent-linux-x86_64`（Linux x86-64）；
-   - `openidea-embedded-targets-<version>.zip`（例如 `openidea-embedded-targets-0.2.4.zip`）；
-   - `openidea-embedded-templates-<version>.zip`（例如 `openidea-embedded-templates-0.2.4.zip`）；
+   - **推荐的一次性安装包**：`openidea-embedded-bundle-<version>-windows-x64.zip` 或
+     `openidea-embedded-bundle-<version>-linux-x64.zip`。直接解压到一个固定目录（例如 `D:\armtools\openideaEmbeded\`），
+     包内已包含 Agent 可执行文件、`wjsxgd.embedded-<version>.oiplugin`、`targets/`、`templates/` 与 `INSTALL.md`；
+     在权限页选定该 Agent 后，目标包与模板包会自动加载；
+   - 单独资产（只更新某一组件或自定义目录时）：`openidea-embedded-agent-windows-x86_64.exe`（Windows x86-64）或
+     `openidea-embedded-agent-linux-x86_64`（Linux x86-64）、`openidea-embedded-targets-<version>.zip`（例如
+     `openidea-embedded-targets-0.2.5.zip`）、`openidea-embedded-templates-<version>.zip`（例如
+     `openidea-embedded-templates-0.2.5.zip`）；
    - `SHA256SUMS.txt`，用于校验下载文件（`Get-FileHash -Algorithm SHA256` / `sha256sum`）。
 
-   将 Agent 解压到固定目录（Windows 可改名为 `openidea-embedded-agent.exe` 以便通过 `PATH` 解析），并把 `targets/` 与 `templates/` 解压到其旁，
+   使用单独资产时，将 Agent 解压到固定目录（Windows 可改名为 `openidea-embedded-agent.exe` 以便通过 `PATH` 解析），并把 `targets/` 与 `templates/` 解压到其旁，
    或把包目录复制到 `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` 及
    `%APPDATA%\openidea-embedded\templates` / `~/.config/openidea-embedded/templates` / 工程
    `.openidea/embedded-targets` / `.openidea/embedded-templates`（完整查找顺序与环境变量见
@@ -382,25 +387,28 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，68 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表、多安装工具链 PATH 扫描与同目录
+- Agent（`cargo test --workspace`，73 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表、多安装工具链 PATH 扫描与同目录
   GDB 识别、inspect/glob/stat/read、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
   （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
-  外置工程模板包扫描/校验/读取、原生烧录命令构造/清理与 J-Link
-  字段校验、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
+  外置工程模板包扫描/校验/读取、原生烧录命令构造/清理、J-Link
+  字段校验、工程根目录产物 containment（`..`/绝对路径/符号链接逃逸在 Debug/Flash 前拒绝）、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，65 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+- 插件（`cd plugin; cargo test --release`，67 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
   （含 `{cc}`/`{cxx}`/`{gdb}`）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
   串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
-  通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息。
-- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 45 项真实 DOM 交互检查（Config 标签含 Tools、Preset、Target、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息、常用命令导出/导入）。
+  通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息、
+  不安全检测/配置 ELF/Flash 路径在请求 Agent 前拒绝。
+- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 50 项真实 DOM 交互检查（Config 标签含 Tools、Preset、Target、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息、常用命令导出/导入、全英文 UI 与串口栏位置选择器）。
 - 硬件无关模拟压测（`scripts/stress_agent.py`）：
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
   Server 与模拟 GDB/MI 走完 start/查询/断点/continue/halt/读内存/反汇编/stop；`job-cancel` 启动父子进程树并验证取消会杀掉
   子进程且只发送一次 cancelled 退出通知。
-- Config 布局：顶部标签顺序为 **Config / Debug / Output**（Config 为默认页）；Config 内部使用左侧竖排标签栏（**Preset / Build / Flash / Debug / Tools**），Toolchain 与 Probe/Toolchain 放在 Build 页，ELF 内存占用与静态分析放在 Tools 页；字段标签居左、输入/选择控件居右并左对齐，窄窗口自动堆叠，记住上次 Config 子标签。调试寄存器显示 GDB 名称（如 `sp`），SP 快捷按钮不再假设 ARM `r13`；Target 摘要显示多区域数量与全部目标包警告。
+- Config 布局：顶部标签顺序为 **Config / Debug / Output**（Config 为默认页）；界面统一为英文；Config 内部使用左侧竖排标签栏（**Preset / Build / Flash / Debug / Tools**）：重新检测工程与检出根目录/预设信息放在 Preset 页，Build 命令与 Toolchain 检测放在 Build 页，目标/探针刷新与调试后端/目标放在 Debug 页，ELF 内存占用、静态分析与 Maintenance & diagnostics 放在 Tools 页；串口面板位置选择器位于串口栏；字段标签居左、输入/选择控件居右并左对齐，窄窗口自动堆叠，记住上次 Config 子标签。调试寄存器显示 GDB 名称（如 `sp`），SP 快捷按钮不再假设 ARM `r13`；Target 摘要显示多区域数量与全部目标包警告。
 - 纯软件门禁：`pwsh -File scripts/verify.ps1`（单测、wasm 构建、清单/包文件、目标包资产、页面检查、Agent JSON-RPC smoke、
   并发压力、模拟调试/任务取消压测、发布资产 SHA 校验、签名包 `openidea-plugin check`、发版脚本语法与 CI 门禁检查；
   本地装有 `cargo audit` 时追加依赖审计）。
+- 提交市场前预审查：`pwsh -File scripts/pre_review.ps1` 额外检查清单/贡献点/能力声明、无 `net:`/`ide.commands`、私有路径与安全回归项、
+  `cargo check` 零 warning、签名包与当前源码一致、组合包/`SHA256SUMS.txt`、registry 草稿、`PUBLISHING.md` 哈希与安装文档。
 - CI（`.github/workflows/ci.yml`）：Windows/Linux Agent 测试与 release 构建、插件测试与 wasm 构建、workbench 页面检查，
   根/插件 lockfile 的 RustSec `cargo audit`，以及硬件无关模拟压测 job。发版版本同步/构建/签名打包由 `scripts/release.ps1` 完成（用法见 `PUBLISHING.md`）。
   真实 J-Link/probe-rs/板卡/串口验收由用户执行并记录在 `docs/VERIFICATION.md`。
@@ -446,9 +454,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：默认 8N1、无流控、DTR/RTS 开启；在串口面板 **⚙ 参数** 中可配置数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS 与可选断线自动重连（serialport 驱动不支持 Mark/Space 校验）；发送历史为本次会话（50 条）；自动重连在意外断开后最多重试 5 次，手动断开不重试；USB 端口 VID/PID/产品信息来自 serialport 驱动（可得时）；常用命令导出到插件目录并在编辑器打开，导入通过宿主文件选择器 + Agent `file.read`（回退粘贴），按 text+ending 去重，最多 64 条；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）；2 MiB 接收环形缓冲，溢出会显式提示。
 - **Tools（ELF 内存/静态分析）**：`memory.analyze` 直接从 ELF 头/节头/符号表统计已分配 sections 与最大符号（不依赖外部 `size`/`nm`）；Flash/RAM 汇总按已分配非 NOBITS/可写节计算，不替代链接器 `.map` 做详细区域/栈分析。Analyze 命令只解析 GCC 风格 `file:line:col: error|warning|note` 诊断；Cppcheck/clang-tidy 需用户自行安装并配置。
-- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.4 不实现。
+- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.5 不实现。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；最多 64 个断点、32 个 Watch 表达式；串口终端显示最多 4000 行。
-- **平台**：插件 UI 是跨平台的；0.2.4 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
+- **平台**：插件 UI 是跨平台的；0.2.5 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
   真机调试和串口尚未在 Linux 上验证）；macOS 需要另行构建 Agent。
 - **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` / J-Link Commander 由用户自行安装，插件不自动下载。
   J-Link 工具会自动从环境变量、SEGGER 注册表/标准安装目录或已配置的 GDB Server 路径查找（见 1.3 节）；`probe-rs` 可在

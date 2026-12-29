@@ -5,7 +5,7 @@
 //! JobManager starts the process, streams output and handles cancel.
 
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn string(params: &Value, key: &str) -> String {
@@ -293,16 +293,22 @@ impl FlashBackend for JLinkFlashBackend {
 /// Parses and validates the shared request, then builds the backend process.
 /// Returns params for `JobManager::start`: program/args/kind/label/cleanup.
 pub fn build_command(params: &Value) -> Result<Value, (i32, String)> {
+    let root = std::env::current_dir()
+        .map_err(|error| (-32000, format!("flash: cannot resolve project root: {error}")))?;
+    build_command_for_root(&root, params)
+}
+
+/// Same as [`build_command`] with an explicit project root (used by tests and
+/// callers that already resolved the workspace root).
+pub fn build_command_for_root(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
     let tool = string(params, "tool").to_ascii_lowercase();
     let backend = flash_backend(&tool)?;
-    let file_text = string(params, "file");
-    if file_text.is_empty() {
+    let raw_file = string(params, "file");
+    if raw_file.is_empty() {
         return Err((-32602, "flash.start needs 'file'".into()));
     }
-    let file = PathBuf::from(&file_text);
-    if !file.is_file() {
-        return Err((-32000, format!("flash artifact not found: {file_text}")));
-    }
+    let file = crate::artifact::resolve_project_artifact(root, &raw_file, "flash artifact")?;
+    let file_text = file.to_string_lossy().into_owned();
     let format = format_kind(&file).map_err(|message| (-32602, message))?;
     let address = match params.get("address") {
         Some(Value::Number(n)) => n.as_u64(),
@@ -351,13 +357,22 @@ pub fn cleanup_files(built: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
-    fn temp_file(name: &str, content: &[u8]) -> PathBuf {
+    fn test_root() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("openidea-flash-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join(name);
+        dir
+    }
+
+    fn temp_file(name: &str, content: &[u8]) -> PathBuf {
+        let path = test_root().join(name);
         std::fs::write(&path, content).unwrap();
         path
+    }
+
+    fn build_for_test(params: &Value) -> Result<Value, (i32, String)> {
+        build_command_for_root(&test_root(), params)
     }
 
     fn args_of(built: &Value) -> Vec<String> {
@@ -375,7 +390,7 @@ mod tests {
     #[test]
     fn probe_rs_elf_builds_download_command() {
         let file = temp_file("app.elf", b"ELF");
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "HC32F460KETA",
@@ -409,7 +424,7 @@ mod tests {
     #[test]
     fn probe_rs_maps_stale_jlink_device_alias_to_variant_and_yaml() {
         let file = temp_file("app_alias.elf", b"ELF");
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "HC32F460xE",
@@ -426,7 +441,7 @@ mod tests {
     #[test]
     fn probe_rs_resolves_ciu32l051_from_external_pack() {
         let file = temp_file("app_ciu32.elf", b"ELF");
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "CIU32L051K8Ux",
@@ -444,7 +459,7 @@ mod tests {
     #[test]
     fn probe_rs_uses_explicit_chip_yaml_over_embedded_description() {
         let file = temp_file("app_explicit.elf", b"ELF");
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "HC32F460KETA",
@@ -459,7 +474,7 @@ mod tests {
     #[test]
     fn probe_rs_hex_is_passed_without_binary_format_and_honors_options() {
         let file = temp_file("app.hex", b":00000001FF");
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "X",
@@ -476,7 +491,7 @@ mod tests {
         // probe-rs has one combined --reset flag: either requested option maps
         // to it; requesting both false omits it.
         for (reset, run) in [(true, false), (false, true), (true, true)] {
-            let built = build_command(&json!({
+            let built = build_for_test(&json!({
                 "tool": "probe-rs",
                 "file": file.to_string_lossy(),
                 "chip": "X",
@@ -494,9 +509,9 @@ mod tests {
     #[test]
     fn probe_rs_bin_requires_and_uses_base_address() {
         let file = temp_file("app.bin", b"BIN");
-        let missing = build_command(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
+        let missing = build_for_test(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
         assert!(missing.is_err());
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "probe-rs",
             "file": file.to_string_lossy(),
             "chip": "X",
@@ -515,8 +530,45 @@ mod tests {
     #[test]
     fn rejects_unknown_artifact_formats() {
         let file = temp_file("app.txt", b"TXT");
-        let result = build_command(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
+        let result = build_for_test(&json!({"tool":"probe-rs","file":file.to_string_lossy(),"chip":"X"}));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejects_project_external_artifact_before_command_build() {
+        let base = std::env::temp_dir().join(format!(
+            "openidea-flash-escape-test-{}",
+            std::process::id()
+        ));
+        let project = base.join("project");
+        let other = base.join("other");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let fixture = other.join("fixture.elf");
+        std::fs::write(&fixture, b"ELF").unwrap();
+
+        for params in [
+            json!({"tool": "probe-rs", "file": "../other/fixture.elf", "chip": "X"}),
+            json!({
+                "tool": "jlink",
+                "file": "../other/fixture.elf",
+                "device": "X",
+                "jlink_commander": "JLink.exe"
+            }),
+            json!({
+                "tool": "probe-rs",
+                "file": fixture.to_string_lossy(),
+                "chip": "X"
+            }),
+        ] {
+            let error = build_command_for_root(&project, &params).unwrap_err();
+            assert!(
+                error.1.contains("outside the project root"),
+                "external artifact must fail closed: {error:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -536,7 +588,7 @@ mod tests {
         let gdbserver = temp_file(gdbserver_name, b"");
         let commander = file.parent().unwrap().join(commander_name);
         std::fs::write(&commander, b"").unwrap();
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "jlink",
             "file": file.to_string_lossy(),
             "device": "HC32F460xE",
@@ -573,7 +625,7 @@ mod tests {
 
         let file = temp_file("app_jlink_safe.elf", b"ELF");
         for bad_device in ["HC32F460xE\nrun", "HC32F460xE\r\nrun", "HC32F460xE\"run"] {
-            let result = build_command(&json!({
+            let result = build_for_test(&json!({
                 "tool": "jlink",
                 "file": file.to_string_lossy(),
                 "device": bad_device,
@@ -586,7 +638,7 @@ mod tests {
     #[test]
     fn jlink_bin_script_uses_loadbin_and_address_and_can_skip_reset_run() {
         let file = temp_file("app_jlink.bin", b"BIN");
-        let built = build_command(&json!({
+        let built = build_for_test(&json!({
             "tool": "jlink",
             "file": file.to_string_lossy(),
             "device": "X",

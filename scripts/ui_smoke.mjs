@@ -103,6 +103,10 @@ const testScript = String.raw`
     check("Config has 5 left tabs", document.querySelectorAll(".cfg-tab").length === 5, document.querySelectorAll(".cfg-tab").length);
     document.querySelector('.cfg-tab[data-cfg-tab="build"]').click();
     check("Build left tab switches pane", document.querySelector('.cfg-pane.active')?.dataset.cfgPane === "build", document.querySelector('.cfg-pane.active')?.dataset.cfgPane);
+    check("Re-detect button lives in Preset pane", document.querySelector('[data-cfg-pane="preset"]').contains($("btn-redetect")), "btn-redetect not in Preset pane");
+    check("Toolchain controls stay in Build pane", document.querySelector('[data-cfg-pane="build"]').contains($("btn-toolchain")) && document.querySelector('[data-cfg-pane="build"]').contains($("toolchain-out")), "toolchain control not in Build pane");
+    check("Maintenance controls moved to Tools pane", document.querySelector('[data-cfg-pane="tools"]').contains($("btn-perms")) && document.querySelector('[data-cfg-pane="tools"]').contains($("btn-diag")), "maintenance control not in Tools pane");
+    check("Target refresh moved to Debug pane", document.querySelector('[data-cfg-pane="debug"]').contains($("btn-devices")), "btn-devices not in Debug pane");
     check("Templates populate onboarding options", [...$("onb-template").options].length === 2 && $("onb-core").options.length === 5, [...$("onb-template").options].map((o) => o.value).join(","));
     $("onb-template").value = "generic-riscv32";
     $("onb-template").dispatchEvent(new Event("change", { bubbles: true }));
@@ -193,7 +197,7 @@ const testScript = String.raw`
         ]
       }
     });
-    check("toolchain multi-family hint shown", $("toolchain-out").textContent.includes("检测到多套工具链"), $("toolchain-out").textContent);
+    check("toolchain multi-family hint shown", $("toolchain-out").textContent.includes("Multiple toolchains detected"), $("toolchain-out").textContent);
     const gccOptions = [...$("gcc-options").options].map((option) => option.value);
     check("gcc candidates populate datalist", gccOptions.includes("C:/Arm/bin/arm-none-eabi-gcc.exe") && gccOptions.includes("C:/Rv/bin/riscv-none-elf-gcc.exe"), gccOptions.join(","));
     const tcConfig = { ...baseConfig, toolchain_family: "riscv", toolchain_gcc: "C:/Rv/bin/riscv-none-elf-gcc.exe", gdb_path: "C:/Rv/bin/riscv-none-elf-gdb.exe", flash_backend: "probe-rs" };
@@ -218,6 +222,9 @@ const testScript = String.raw`
     // Serial line settings live in the serial pane, not in Config.
     check("Config no longer hosts serial pacing fields",
       !$("cfg-serial_command_gap_ms") && !$("cfg-serial_idle_ms"), "legacy serial fields still present");
+    check("Serial position selector lives in the serial bar",
+      $("serial-bar").contains($("serial-position")) && !document.querySelector(".tabs").contains($("serial-position")),
+      "serial-position not in serial bar");
     check("Serial settings are inside the serial pane and start hidden",
       $("serial-pane").contains($("serial-settings")) && $("serial-settings").classList.contains("hidden"),
       "serial settings not in pane or not collapsed");
@@ -311,7 +318,7 @@ const testScript = String.raw`
     $("serial-send-input").value = "";
     push({ type: "serialStatus", connected: false, error: "USB removed" });
     check("unexpected disconnect schedules auto reconnect",
-      $("serial-status").textContent.includes("自动重连"), $("serial-status").textContent);
+      $("serial-status").textContent.includes("reconnecting"), $("serial-status").textContent);
     $("serial-auto-reconnect").checked = false;
     $("serial-auto-reconnect").dispatchEvent(new Event("change", { bubbles: true }));
     push({ type: "serialStatus", connected: false });

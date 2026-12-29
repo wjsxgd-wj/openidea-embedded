@@ -533,7 +533,9 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
     {
         config.build_dir = dir.to_owned();
     }
-    if let Some(pattern) = detected["mcuTools"]["elfPattern"].as_str().filter(|s| !s.is_empty())
+    if let Some(pattern) = detected["mcuTools"]["elfPattern"]
+        .as_str()
+        .filter(|s| !s.is_empty() && is_safe_project_path(s))
         && matches!(config.elf_pattern.as_str(), ELF_PATTERN_PLAIN | ELF_PATTERN_WITH_PRESET)
     {
         config.elf_pattern = pattern.to_owned();
@@ -685,6 +687,24 @@ pub fn native_flash_tool(config: &ProjectConfig) -> Option<&'static str> {
     }
 }
 
+/// Project configuration must never point Debug/Flash at files outside the
+/// project root. Absolute paths, drive-prefixed paths, control characters and
+/// `..` path segments are rejected; the Agent repeats the check canonically
+/// (including symlinks) before building any debug or flash command.
+pub fn is_safe_project_path(raw: &str) -> bool {
+    let normalized = raw.trim().replace('\\', "/");
+    if normalized.is_empty() {
+        return true;
+    }
+    if normalized.chars().any(char::is_control) {
+        return false;
+    }
+    if normalized.starts_with('/') || normalized.as_bytes().get(1) == Some(&b':') {
+        return false;
+    }
+    !normalized.split('/').any(|part| part == "..")
+}
+
 /// Resolves the configured ELF pattern into a project-relative path pattern.
 pub fn elf_pattern_of(config: &ProjectConfig) -> String {
     substitute(
@@ -697,6 +717,22 @@ pub fn elf_pattern_of(config: &ProjectConfig) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn unsafe_detected_elf_pattern_is_not_adopted() {
+        let detected = json!({
+            "presets": [{"name": "Debug"}],
+            "mcuTools": {"buildDir": "build", "elfPattern": "../other/fixture.elf"}
+        });
+        let config = apply_detected(ProjectConfig::default(), &detected, false);
+        assert_eq!(config.elf_pattern, ELF_PATTERN_WITH_PRESET);
+        assert!(!is_safe_project_path("../other/fixture.elf"));
+        assert!(!is_safe_project_path("C:/outside/app.elf"));
+        assert!(!is_safe_project_path("/outside/app.elf"));
+        assert!(!is_safe_project_path("build\\..\\..\\outside.elf"));
+        assert!(is_safe_project_path("build/Debug/app.elf"));
+        assert!(is_safe_project_path("{build_dir}/{preset}/*.elf"));
+    }
 
     fn detected_with_presets() -> Value {
         json!({

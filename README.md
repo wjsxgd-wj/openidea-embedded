@@ -8,7 +8,7 @@ memory/static-analysis tools and an ANSI serial terminal** live in one `Embedded
 Project settings are auto-detected and nothing is tied to a specific firmware project.
 
 - Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62 and 0.1.63)
-- Current local version: **0.2.4** (verified locally; **not yet submitted to the marketplace** — wait for user verification; latest public GitHub release: `v0.2.3`)
+- Current local version: **0.2.5** (verified locally; **not yet submitted to the marketplace** — wait for user verification; latest public GitHub release: `v0.2.4`)
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -240,12 +240,17 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
 
 1. **Get the Agent executable, target packs and templates**: download the assets for the current release from the GitHub Release
    (<https://github.com/wjsxgd-wj/openidea-embedded/releases>):
-   - `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or `openidea-embedded-agent-linux-x86_64` (Linux x86-64);
-   - `openidea-embedded-targets-<version>.zip` (e.g. `openidea-embedded-targets-0.2.4.zip`);
-   - `openidea-embedded-templates-<version>.zip` (e.g. `openidea-embedded-templates-0.2.4.zip`);
+   - **Recommended one-download bundle**: `openidea-embedded-bundle-<version>-windows-x64.zip` or
+     `openidea-embedded-bundle-<version>-linux-x64.zip`; extract it to one permanent folder (for example
+     `D:\armtools\openideaEmbeded\`). It contains the Agent executable, `wjsxgd.embedded-<version>.oiplugin`, `targets/`,
+     `templates/` and `INSTALL.md` side by side, so target/template packs are found automatically after selecting that Agent;
+   - Individual assets (for updates or custom layouts): `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or
+     `openidea-embedded-agent-linux-x86_64` (Linux x86-64), `openidea-embedded-targets-<version>.zip` (e.g.
+     `openidea-embedded-targets-0.2.5.zip`) and `openidea-embedded-templates-<version>.zip` (e.g.
+     `openidea-embedded-templates-0.2.5.zip`);
    - `SHA256SUMS.txt` to verify the downloads (`Get-FileHash -Algorithm SHA256` / `sha256sum`).
 
-   Unpack the Agent to a permanent location (optionally rename the Windows download to
+   When using the individual assets, unpack the Agent to a permanent location (optionally rename the Windows download to
    `openidea-embedded-agent.exe` so it can be found on `PATH`) and unpack `targets/` and `templates/` next to it, or copy
    pack folders into `%APPDATA%\openidea-embedded\targets` / `~/.config/openidea-embedded/targets` and
    `%APPDATA%\openidea-embedded\templates` / `~/.config/openidea-embedded/templates` / the project's
@@ -398,36 +403,44 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 68 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list,
+- Agent (`cargo test --workspace`, 73 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list,
   multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
   RISC-V probe-rs YAML core/regions; no built-in target catalog), external template pack scanning/validation/reading,
-  native flash command construction/cleanup and J-Link field validation, GDB/MI parsing
+  native flash command construction/cleanup, J-Link field validation, project-root artifact containment
+  (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 65 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 67 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}` included), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
   settings persistence/connect overrides/agent `serial.open` parameters, quick-command export/import merge/dedupe/cap,
   ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, generic external-template
   rendering/validation (Cortex-M/RISC-V repo templates, CMake configure+build when toolchain available),
-  serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages.
+  serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages, unsafe
+  detected/configured ELF/flash paths rejected before agent requests.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists; `scripts/ui_smoke.mjs` drives
-  45 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, target, toolchain, registers/SP, memory
-  report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata, quick-command export/import).
+  50 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, target, toolchain, registers/SP, memory
+  report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata, quick-command export/import,
+  English UI placement and serial position selector in the serial bar).
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
   fake J-Link GDB servers plus a fake GDB/MI process through start/query/breakpoint/continue/halt/read-memory/disassembly/stop;
   `job-cancel` starts a parent+child process tree and verifies cancel kills the child and emits exactly one cancelled exit.
-- Config layout: top tabs are ordered **Config / Debug / Output** (Config is the default page); Config uses a left-side
-  section tab bar (**Preset / Build / Flash / Debug / Tools**) with Toolchain and Probe/Toolchain under Build, Debug
-  backend/target under Debug, and ELF memory usage + static analysis under Tools; field labels sit left of inputs/selects
-  (left-aligned), narrow windows stack them, and the last Config subtab is remembered. Debug registers show GDB names
+- Config layout: top tabs are ordered **Config / Debug / Output** (Config is the default page); the UI is English-only and
+  Config uses a left-side section tab bar (**Preset / Build / Flash / Debug / Tools**): Project re-detect and detected
+  root/presets live in Preset, Build commands + Toolchain detection live in Build, target/probe refresh and debug
+  backend/target live in Debug, ELF memory usage + static analysis + Maintenance & diagnostics live in Tools; the serial
+  pane position selector lives in the serial bar; field labels sit left of inputs/selects (left-aligned), narrow windows
+  stack them, and the last Config subtab is remembered. Debug registers show GDB names
   (e.g. `sp`) and the SP helper no longer assumes ARM `r13`; Target summaries show multi-region counts and all target-pack warnings.
 - Pure-software gate: `pwsh -File scripts/verify.ps1` (unit tests, wasm build, manifest/package files, target assets,
   page checks, Agent JSON-RPC smoke, concurrency stress, simulated debug/job-cancel stress, release asset SHA checks,
   signed package `openidea-plugin check`, release-script syntax/CI gate checks, and `cargo audit` when installed).
+- Pre-submission review: `pwsh -File scripts/pre_review.ps1` adds marketplace-oriented checks (manifest/contribution graph,
+  capability explanations, no `net:`/`ide.commands`, private-path/security regression markers, zero-warning `cargo check`,
+  release package vs workspace source, bundles/`SHA256SUMS`, registry draft, `PUBLISHING.md` hashes and install docs).
 - CI (`.github/workflows/ci.yml`): Agent tests + release build on Windows/Linux, plugin tests + wasm build + workbench page
   check, RustSec `cargo audit` on both lockfiles, and the hardware-free simulated stress job. Release staging/version bump is scripted by
   `scripts/release.ps1` (see `PUBLISHING.md`).
@@ -499,10 +512,10 @@ Examples:
   wizard, OpenOCD / ST-Link / DAPLink / PyOCD backends, multi-project workspace, MCP/AI tool interface, 8051/STM8/MIPS
   and other architectures, ARMCC/ARMClang toolchains; also SVD peripheral view, serial HEX/search-highlight/save-path
   options, and P1 items WP5/WP7/WP8/WP9. These remain listed in `docs/SPECIFICATION.md` and
-  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.4.
+  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.5.
 - **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
   expressions; serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.2.4 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+- **Platforms**: the plugin UI is cross-platform; 0.2.5 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
   not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard

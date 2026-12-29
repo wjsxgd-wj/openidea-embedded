@@ -1,3 +1,4 @@
+mod artifact;
 mod debug;
 mod device;
 mod diag;

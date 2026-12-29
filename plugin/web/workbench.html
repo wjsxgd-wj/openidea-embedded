@@ -96,7 +96,7 @@
          background: transparent; color: inherit; cursor: pointer; opacity: .7; }
   .tab.active { border-color: var(--openidea-border, #8886); border-bottom-color: transparent;
                 background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); opacity: 1; font-weight: 600; }
-  #serial-position { margin-bottom: 3px; }
+  #serial-bar #serial-position { margin: 0; }
   #main-body { flex: 1; min-height: 0; position: relative; }
   .tabpane { position: absolute; inset: 0; display: none; min-height: 0; min-width: 0; }
   .tabpane.active { display: flex; flex-direction: column; }
@@ -303,8 +303,8 @@
   <symbol id="i-refresh" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 8a5 5 0 1 1-1.5-3.6"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 2.5v3.2h-3.2"/></symbol>
 </svg>
 <div id="topbar">
-  <button id="btn-config" class="icon" title="打开 Config 标签页"><svg class="ico"><use href="#i-gear"/></svg></button>
-  <select id="preset-quick" title="当前 CMake 预设（切换后立即生效）"></select>
+  <button id="btn-config" class="icon" title="Open Config tab"><svg class="ico"><use href="#i-gear"/></svg></button>
+  <select id="preset-quick" title="Current CMake preset (applies immediately)"></select>
   <span class="vsep"></span>
   <button id="btn-configure" title="CMake configure"><svg class="ico"><use href="#i-gear"/></svg>Configure</button>
   <button id="btn-menuconfig" title="Kconfig menuconfig" hidden><svg class="ico"><use href="#i-menuconfig"/></svg>menuconfig</button>
@@ -334,7 +334,7 @@
   <span class="lbl">ELF</span><span id="elf-info" class="mono">checking…</span>
   <span class="vsep"></span>
   <span class="lbl">Probe</span><span id="probe-summary" class="mono muted">not checked</span>
-  <button id="btn-probe" class="small">检测探针</button>
+  <button id="btn-probe" class="small">Detect probe</button>
   <span class="vsep"></span>
   <span class="lbl">Debug</span><span id="debug-status" class="mono muted">idle</span>
   <span class="spacer"></span>
@@ -343,8 +343,8 @@
 
 <div id="agent-banner" hidden>
   <span id="agent-banner-text"></span>
-  <button id="btn-agent-perms" class="small">打开权限设置</button>
-  <button id="btn-agent-help" class="small">下载 Agent</button>
+  <button id="btn-agent-perms" class="small">Open permissions</button>
+  <button id="btn-agent-help" class="small">Get Agent</button>
 </div>
 
 <div id="workspace">
@@ -360,7 +360,7 @@
         <label class="field" style="margin:0 0 7px"><span>Template (from external templates/ packs)</span>
           <span class="field-control">
             <select id="onb-template" class="wide"><option value="">(loading templates…)</option></select>
-            <button id="btn-template-refresh" type="button" class="small" title="Re-scan external template packs">刷新</button>
+            <button id="btn-template-refresh" type="button" class="small" title="Re-scan external template packs">Refresh</button>
           </span>
         </label>
         <div id="onb-template-info" class="hint"></div>
@@ -408,12 +408,6 @@
           <button class="tab" data-tab="debug">Debug</button>
           <button class="tab" data-tab="output">Output</button>
           <button class="tab" id="tab-btn-serial" data-tab="serialpane" hidden>Serial</button>
-          <span class="spacer"></span>
-          <select id="serial-position" title="串口面板位置">
-            <option value="right">串口：右侧</option>
-            <option value="bottom">串口：下方</option>
-            <option value="tab">串口：标签页</option>
-          </select>
         </div>
         <div id="main-body">
           <div id="tab-output" class="tabpane"><div id="build-problems" class="hidden"></div><pre id="build-log" class="log"></pre></div>
@@ -421,13 +415,13 @@
             <div id="debug-grid">
               <div class="dbg-box">
                 <header>Breakpoints
-                  <input id="bp-input" type="text" placeholder="file:line 或 func" spellcheck="false">
-                  <button id="btn-bp-add" class="small">添加</button>
+                  <input id="bp-input" type="text" placeholder="file:line or func" spellcheck="false">
+                  <button id="btn-bp-add" class="small">Add</button>
                 </header>
                 <div id="bp-list" class="list"></div>
               </div>
               <div class="dbg-box">
-                <header>Call Stack <button id="btn-dbg-refresh" class="small" disabled>刷新</button></header>
+                <header>Call Stack <button id="btn-dbg-refresh" class="small" disabled>Refresh</button></header>
                 <div id="stack-list" class="list"></div>
               </div>
               <div class="dbg-box">
@@ -495,22 +489,25 @@
               <section class="cfg-group">
                 <div class="section">Preset list &amp; defaults</div>
                 <div class="row">
-                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="选择或输入 preset（如 Debug / riscv / Release）" spellcheck="false">
+                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="Select or type a preset (e.g. Debug / riscv / Release)" spellcheck="false">
                   <datalist id="preset-options"></datalist>
-                  <button id="btn-preset-save" title="Save the typed preset into this project's preset list">＋ 保存预设</button>
-                  <button id="btn-default" title="Remember the selected preset as this project's default">☆ 设为默认</button>
+                  <button id="btn-preset-save" title="Save the typed preset into this project's preset list">＋ Save preset</button>
+                  <button id="btn-default" title="Remember the selected preset as this project's default">☆ Set default</button>
                 </div>
                 <div class="row hidden" id="preset-saved-row">
-                  <span class="hint">已保存预设：</span>
+                  <span class="hint">Saved presets:</span>
                   <span id="preset-saved-list"></span>
-                  <button id="btn-preset-clear" class="small" title="Remove all saved manual presets (current preset stays)">清空</button>
+                  <button id="btn-preset-clear" class="small" title="Remove all saved manual presets (current preset stays)">Clear</button>
                 </div>
                 <div class="hint" id="default-info"></div>
                 <div class="hint" id="detected-info"></div>
-                <p class="hint">可连续输入不同预设名并按 Enter / 点“保存预设”累积；检测到的预设自动出现在候选中，无需重复保存；<code>{preset}</code> 始终引用当前选定值。</p>
+                <div class="row" style="margin:5px 0">
+                  <button id="btn-redetect" title="Re-read project files; saved settings are kept">Re-detect project</button>
+                </div>
+                <p class="hint">Type preset names and press Enter or click Save preset to keep several presets; detected presets appear automatically in the suggestions and do not need to be saved again; <code>{preset}</code> always resolves to the currently selected value.</p>
                 <details class="hint">
-                  <summary>检测规则与命令占位符</summary>
-                  首次打开项目时只读地读取 <code>CMakePresets.json</code>、<code>.openidea/settings.toml</code>、<code>mcu-tools.toml</code>、<code>.vscode/launch.json</code>、<code>chips/</code>（以及根目录 <code>Kconfig</code>）生成默认值；修改自动保存到插件存储，不改工程文件。手动预设最多保存 32 个。命令占位符：<code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code> <code>{cc}</code> <code>{cxx}</code> <code>{gdb}</code>，按空格/引号拆分，不经过 shell。
+                  <summary>Detection rules and command placeholders</summary>
+                  On first open the plugin reads <code>CMakePresets.json</code>, <code>.openidea/settings.toml</code>, <code>mcu-tools.toml</code>, <code>.vscode/launch.json</code>, <code>chips/</code> and root <code>Kconfig</code> read-only to fill defaults; edits are saved to plugin storage and never modify project files. Up to 32 manual presets are kept. Command placeholders: <code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code> <code>{cc}</code> <code>{cxx}</code> <code>{gdb}</code>; arguments are split by spaces/quotes without a shell.
                 </details>
               </section>
               </div>
@@ -522,15 +519,15 @@
                 <label class="field"><span>ELF pattern (<code>{build_dir}</code>, <code>{preset}</code>, <code>*</code>)</span><input id="cfg-elf_pattern" class="wide" type="text" spellcheck="false"></label>
                 <label class="field"><span>Preferred ELF artifact</span><select id="cfg-elf_file" class="wide"><option value="">Auto (first match)</option></select></label>
                 <label class="field"><span>Configure</span><input id="cfg-configure_cmd" class="wide mono" type="text" spellcheck="false"></label>
-                <label class="field"><span>menuconfig（留空则隐藏按钮）</span><input id="cfg-menuconfig_cmd" class="wide mono" type="text" spellcheck="false"></label>
+                <label class="field"><span>menuconfig (leave empty to hide the button)</span><input id="cfg-menuconfig_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Build</span><input id="cfg-build_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Rebuild</span><input id="cfg-rebuild_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <label class="field"><span>Clean</span><input id="cfg-clean_cmd" class="wide mono" type="text" spellcheck="false"></label>
                 <details class="hint">
-                  <summary>RISC-V / 无 CMakePresets 命令示例</summary>
+                  <summary>RISC-V / plain CMake command example</summary>
                   Configure: <code>cmake -S . -B {build_dir} -G Ninja -DCMAKE_C_COMPILER={cc} -DCMAKE_CXX_COMPILER={cxx}</code><br>
                   Build: <code>cmake --build {build_dir}</code> · Rebuild: <code>cmake --build {build_dir} --clean-first</code> · Clean: <code>cmake --build {build_dir} --target clean</code><br>
-                  ELF pattern: <code>{build_dir}/*.elf</code>；如工程有专用 CMake toolchain 文件，请按工程实际参数调整。
+                  ELF pattern: <code>{build_dir}/*.elf</code>; adjust the commands to the project's own CMake toolchain when needed.
                 </details>
               </section>
 
@@ -548,13 +545,12 @@
                   <input id="cfg-toolchain_gcc" class="wide" type="text" list="gcc-options" spellcheck="false" placeholder="Auto / detected GCC path">
                   <datalist id="gcc-options"></datalist>
                 </label>
-                <p class="hint">选择 family 或 GCC 后按最近一次“检测工具链”结果自动匹配同目录 GDB（不会覆盖手写的自定义 GDB/GCC 路径）；若尚未检测或刚重启，请先点下方“检测工具链”。检测会列出 PATH/注册表 PATH 中所有 ARM/RISC-V 匹配项。GCC 路径可在 Configure/Build 命令中用 <code>{cc}</code>（C++ 用 <code>{cxx}</code>，GDB 用 <code>{gdb}</code>）引用。</p>
+                <p class="hint">Selecting a toolchain family or GCC automatically matches a sibling GDB from the latest Detect toolchain result without overwriting custom GDB/GCC paths. If detection has not run yet after a restart, click Detect toolchain below. Detection lists all matching ARM/RISC-V toolchains found on PATH / registry PATH. Use <code>{cc}</code> in Configure/Build commands (C++: <code>{cxx}</code>, GDB: <code>{gdb}</code>).</p>
+                <div class="row" style="margin:6px 0">
+                  <button id="btn-toolchain" title="Detect ARM/RISC-V GCC/GDB, CMake, Ninja, probe-rs and J-Link">Detect toolchain</button>
+                  <button id="btn-toolchain-reset" title="Reset toolchain family/GCC/GDB to automatic">Reset to auto</button>
+                </div>
                 <div class="hint" id="toolchain-summary"></div>
-              </section>
-
-              <section class="cfg-group">
-                <div class="section">Probe / Toolchain</div>
-                <div class="row"><button id="btn-toolchain" title="Detect ARM/RISC-V GCC/GDB, CMake, Ninja, probe-rs and J-Link">检测工具链</button><button id="btn-toolchain-reset" title="Reset toolchain family/GCC/GDB to automatic">恢复自动工具链</button><button id="btn-redetect" title="Re-read project files; saved settings are kept">重新检测工程</button><button id="btn-devices" title="Refresh target profiles and probe-rs chip list">刷新目标</button><button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button><button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings > Plugins reload)">Reload</button><button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button></div>
                 <pre id="toolchain-out" class="log" style="margin-top:5px;max-height:140px;overflow:auto;opacity:.85"></pre>
               </section>
               </div>
@@ -580,7 +576,7 @@
                   <label class="chk"><input type="checkbox" id="cfg-flash_run">Run after</label>
                 </div>
                 <div class="row" style="margin-bottom:5px">
-                  <button id="btn-flash-probe" type="button" class="small" title="Detect connected probes">检测探针</button>
+                  <button id="btn-flash-probe" type="button" class="small" title="Detect connected probes">Detect probe</button>
                   <span id="flash-probe-info" class="hint"></span>
                 </div>
                 <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from the <b>Debug</b> tab in Config. Agent runs the programmer directly; no project flash script is needed. probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
@@ -590,16 +586,19 @@
               <div class="cfg-pane" data-cfg-pane="debug">
               <section class="cfg-group">
                 <div class="section">Debug · backend</div>
-                <label class="field"><span>Target profile (选择目标或手动输入目标/芯片名；fills device/chip; manual fields remain editable)</span>
+                <label class="field"><span>Target profile (select or type a target/chip name; fills device/chip; manual fields remain editable)</span>
                   <span class="field-control">
-                    <input id="cfg-target-select" type="text" list="target-profiles" placeholder="Custom / manual（选择目标或手动输入目标/芯片名，如 riscv 芯片名）" spellcheck="false">
-                    <button id="btn-target-clear" type="button" class="small" title="Clear target profile/device/chip/YAML">清除</button>
+                    <input id="cfg-target-select" type="text" list="target-profiles" placeholder="Custom / manual (select or type a target/chip name, e.g. a RISC-V chip)" spellcheck="false">
+                    <button id="btn-target-clear" type="button" class="small" title="Clear target profile/device/chip/YAML">Clear</button>
                   </span>
                   <datalist id="target-profiles"></datalist>
                 </label>
+                <div class="row" style="margin:0 0 5px">
+                  <button id="btn-devices" type="button" class="small" title="Refresh target profiles and probe-rs chip list">Refresh targets</button>
+                </div>
                 <div class="hint" id="device-info"></div>
                 <div class="hint" id="device-warnings" style="color:#d29922;white-space:pre-wrap"></div>
-                <p class="hint">选择已知目标会填充 J-Link device / probe-rs chip / YAML；手填自定义目标会同时写入两者，如名称不同可在下方按 Backend 分别修改。</p>
+                <p class="hint">Selecting a known target fills J-Link device / probe-rs chip / YAML; typing a custom target writes both and they can be adjusted per backend below.</p>
                 <label class="field"><span>Backend</span>
                   <select id="cfg-debug_backend" class="wide">
                     <option value="jlink">J-Link GDB Server</option>
@@ -625,20 +624,20 @@
                 <label class="field"><span>GDB program</span>
                   <span class="field-control">
                     <input id="cfg-gdb_path" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb / riscv-none-elf-gdb">
-                    <button id="btn-gdb-reset" type="button" class="small" title="Reset GDB program to arm-none-eabi-gdb">默认</button>
+                    <button id="btn-gdb-reset" type="button" class="small" title="Reset GDB program to arm-none-eabi-gdb">Default</button>
                   </span>
                 </label>
                 <div class="row" style="margin-bottom:5px">
-                  <label class="chk"><input type="checkbox" id="cfg-debug_build_before_start">Build before Debug（先构建再启动调试）</label>
+                  <label class="chk"><input type="checkbox" id="cfg-debug_build_before_start">Build before Debug</label>
                 </div>
                 <div class="row" style="margin-bottom:5px">
-                  <label class="chk"><input type="checkbox" id="cfg-debug_load">下载 ELF 后调试（load）</label>
+                  <label class="chk"><input type="checkbox" id="cfg-debug_load">Load ELF before debugging</label>
                 </div>
                 <div class="row" style="margin-bottom:5px">
-                  <label class="chk"><input type="checkbox" id="cfg-debug_reset_halt">连接后复位并暂停（reset &amp; halt）</label>
+                  <label class="chk"><input type="checkbox" id="cfg-debug_reset_halt">Reset and halt after connecting</label>
                 </div>
                 <div class="row" style="margin-bottom:5px">
-                  <label class="chk"><input type="checkbox" id="cfg-debug_run_to_main">启动后运行到 main（tbreak main + continue）</label>
+                  <label class="chk"><input type="checkbox" id="cfg-debug_run_to_main">Run to main after start (tbreak main + continue)</label>
                 </div>
               </section>
               </div>
@@ -647,21 +646,30 @@
               <section class="cfg-group">
                 <div class="section">Memory usage (ELF)</div>
                 <div class="row" style="margin-bottom:5px;align-items:center;flex-wrap:wrap">
-                  <button id="btn-memory-analyze" type="button" class="primary small" title="Parse the current ELF directly (no external size/nm needed)">分析当前 ELF</button>
+                  <button id="btn-memory-analyze" type="button" class="primary small" title="Parse the current ELF directly (no external size/nm needed)">Analyze current ELF</button>
                   <span id="memory-elf-hint" class="hint" style="margin:0"></span>
                 </div>
                 <div id="memory-report" class="memory-report">
-                  <p class="hint">点击“分析当前 ELF”查看 Flash/RAM 占用、各段大小与最大符号；直接解析 ELF 文件，不需要工程脚本或额外的 size/nm 工具。</p>
+                  <p class="hint">Click Analyze current ELF to inspect Flash/RAM usage, section sizes and largest symbols. The ELF is parsed directly; no project script or external size/nm tool is required.</p>
                 </div>
               </section>
               <section class="cfg-group">
                 <div class="section">Static analysis (Cppcheck / clang-tidy)</div>
-                <label class="field"><span>Analyze command（留空则隐藏运行分析）</span><input id="cfg-analyze_cmd" class="wide mono" type="text" spellcheck="false" placeholder="cppcheck --enable=warning,style --template=gcc --quiet ."></label>
+                <label class="field"><span>Analyze command (leave empty to hide Run analysis)</span><input id="cfg-analyze_cmd" class="wide mono" type="text" spellcheck="false" placeholder="cppcheck --enable=warning,style --template=gcc --quiet ."></label>
                 <div class="row" style="margin-bottom:5px">
-                  <button id="btn-analyze-run" type="button" class="small" title="Run the configured analyzer; diagnostics appear in Output and are clickable">运行分析</button>
+                  <button id="btn-analyze-run" type="button" class="small" title="Run the configured analyzer; diagnostics appear in Output and are clickable">Run analysis</button>
                   <span id="analyze-hint" class="hint" style="margin:0"></span>
                 </div>
-                <p class="hint">命令按空格/引号拆分为 argv（不经过 shell），支持 <code>{build_dir}</code> / <code>{preset}</code> / <code>{cc}</code> / <code>{cxx}</code> / <code>{gdb}</code>；输出中的 <code>file:line:col: error|warning|note</code> 会解析为可点击问题。Cppcheck 建议加 <code>--template=gcc</code>，clang-tidy 默认即 GCC 风格。可在 Build → 检测工具链中查看 cppcheck / clang-tidy 是否可用。</p>
+                <p class="hint">The command is split into argv by spaces/quotes (no shell) and supports <code>{build_dir}</code> / <code>{preset}</code> / <code>{cc}</code> / <code>{cxx}</code> / <code>{gdb}</code>; <code>file:line:col: error|warning|note</code> lines in the output become clickable problems. Cppcheck works best with <code>--template=gcc</code>; clang-tidy already emits GCC-style output. Check cppcheck / clang-tidy availability in Build → Detect toolchain.</p>
+              </section>
+              <section class="cfg-group">
+                <div class="section">Maintenance &amp; diagnostics</div>
+                <div class="row" style="margin-bottom:5px">
+                  <button id="btn-perms" title="Open all plugin permissions in Settings">Permissions</button>
+                  <button id="btn-reload" title="Reload this Embedded page (plugin code updates still need Settings &gt; Plugins reload)">Reload</button>
+                  <button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button>
+                </div>
+                <p class="hint">Reload refreshes this Embedded page; plugin code updates still need Settings &gt; Plugins reload. Diagnostics exports Agent/GDB/MI/server/config state to an editor tab.</p>
               </section>
               </div>
               </div>
@@ -670,10 +678,10 @@
           <div id="tab-serialpane" class="tabpane"></div>
         </div>
       </main>
-      <div id="split-v-serial" class="splitter vertical hidden" title="拖动调整串口栏宽度"></div>
+      <div id="split-v-serial" class="splitter vertical hidden" title="Drag to resize the serial pane width"></div>
       <div id="serial-right-host" class="serial-host"></div>
     </div>
-    <div id="split-h-serial" class="splitter horizontal hidden" title="拖动调整串口栏高度"></div>
+    <div id="split-h-serial" class="splitter horizontal hidden" title="Drag to resize the serial pane height"></div>
     <div id="serial-bottom-host" class="serial-host"></div>
   </div>
 </div>
@@ -686,50 +694,55 @@
 <section id="serial-pane">
   <header id="serial-bar">
     <strong>Serial</strong>
+    <select id="serial-position" title="Serial pane position">
+      <option value="right">Right</option>
+      <option value="bottom">Bottom</option>
+      <option value="tab">Tab</option>
+    </select>
     <select id="serial-port" title="Serial port" style="max-width:120px"></select>
     <button id="btn-ports" title="Refresh ports">⟳</button>
     <select id="serial-baud" title="Baud rate"></select>
-    <button id="btn-serial-settings" class="small" title="展开串口参数：数据位 / 校验 / 停止位 / 流控 / DTR / RTS / TX 间隔 / RX 空闲">⚙ 参数</button>
-    <button id="btn-serial-connect" class="primary">连接</button>
+    <button id="btn-serial-settings" class="small" title="Show serial settings: data bits / parity / stop bits / flow control / DTR / RTS / TX gap / RX idle">⚙ Settings</button>
+    <button id="btn-serial-connect" class="primary">Connect</button>
     <span id="serial-status" class="status muted"></span>
     <span class="spacer"></span>
-    <label class="chk"><input type="checkbox" id="serial-ts" checked>时间戳</label>
-    <label class="chk"><input type="checkbox" id="serial-follow" checked>跟随</label>
-    <label class="chk"><input type="checkbox" id="serial-pause">暂停</label>
-    <input type="text" id="serial-filter" placeholder="过滤…" style="width:100px">
-    <button id="btn-clear" class="small" title="清空视图与缓冲">清空</button>
-    <button id="btn-save-log" class="small" title="保存为日志文件并在编辑器打开">保存</button>
-    <button id="btn-output" class="small" title="在 IDE Output 面板显示（纯文本）">输出窗口</button>
-    <button id="btn-quick-toggle" class="small active" title="显示 / 隐藏常用命令栏">常用命令</button>
+    <label class="chk"><input type="checkbox" id="serial-ts" checked>Timestamp</label>
+    <label class="chk"><input type="checkbox" id="serial-follow" checked>Follow</label>
+    <label class="chk"><input type="checkbox" id="serial-pause">Pause</label>
+    <input type="text" id="serial-filter" placeholder="Filter…" style="width:100px">
+    <button id="btn-clear" class="small" title="Clear view and buffer">Clear</button>
+    <button id="btn-save-log" class="small" title="Save to a log file and open it in the editor">Save</button>
+    <button id="btn-output" class="small" title="Show in the IDE Output panel (plain text)">Output</button>
+    <button id="btn-quick-toggle" class="small active" title="Show / hide quick commands">Quick commands</button>
   </header>
   <div id="serial-settings" class="hidden">
-    <label class="sfield"><span>数据位</span>
-      <select id="serial-data-bits" title="数据位（5-8，默认 8）">
+    <label class="sfield"><span>Data bits</span>
+      <select id="serial-data-bits" title="Data bits (5-8, default 8)">
         <option value="8">8</option><option value="7">7</option><option value="6">6</option><option value="5">5</option>
       </select>
     </label>
-    <label class="sfield"><span>校验</span>
-      <select id="serial-parity" title="校验位（默认 None；支持 None/Even/Odd）">
+    <label class="sfield"><span>Parity</span>
+      <select id="serial-parity" title="Parity (default None; supports None/Even/Odd)">
         <option value="none">None</option><option value="even">Even</option><option value="odd">Odd</option>
       </select>
     </label>
-    <label class="sfield"><span>停止位</span>
-      <select id="serial-stop-bits" title="停止位（默认 1）">
+    <label class="sfield"><span>Stop bits</span>
+      <select id="serial-stop-bits" title="Stop bits (default 1)">
         <option value="1">1</option><option value="2">2</option>
       </select>
     </label>
-    <label class="sfield"><span>流控</span>
-      <select id="serial-flow" title="流控（默认 None）">
+    <label class="sfield"><span>Flow control</span>
+      <select id="serial-flow" title="Flow control (default None)">
         <option value="none">None</option>
         <option value="software">Software (XON/XOFF)</option>
         <option value="hardware">Hardware (RTS/CTS)</option>
       </select>
     </label>
-    <label class="chk" title="DTR（部分板卡用于复位/下载/使能；默认开启）"><input type="checkbox" id="serial-dtr" checked>DTR</label>
-    <label class="chk" title="RTS（部分板卡用于复位/启动；默认开启，硬件流控时由驱动接管）"><input type="checkbox" id="serial-rts" checked>RTS</label>
-    <label class="chk" title="串口意外断开（如 USB-CDC 复位/拔插）后自动尝试重新连接；手动断开不会重连"><input type="checkbox" id="serial-auto-reconnect">断线重连</label>
-    <label class="sfield"><span>TX 间隔(ms)</span><input id="serial-tx-gap" type="number" min="0" max="5000" step="5" style="width:64px" title="连续排队发送之间的最小间隔；0 表示不额外等待"></label>
-    <label class="sfield"><span>RX 空闲(ms)</span><input id="serial-idle" type="number" min="0" max="5000" step="5" style="width:64px" title="发送下一条排队命令前等待接收静默的毫秒数"></label>
+    <label class="chk" title="DTR (used by some boards for reset/download/enable; default on)"><input type="checkbox" id="serial-dtr" checked>DTR</label>
+    <label class="chk" title="RTS (used by some boards for reset/boot; default on, taken over by the driver with hardware flow control)"><input type="checkbox" id="serial-rts" checked>RTS</label>
+    <label class="chk" title="Automatically try to reconnect after an unexpected disconnect (e.g. USB-CDC reset or replug); manual disconnect does not reconnect"><input type="checkbox" id="serial-auto-reconnect">Auto reconnect</label>
+    <label class="sfield"><span>TX gap (ms)</span><input id="serial-tx-gap" type="number" min="0" max="5000" step="5" style="width:64px" title="Minimum gap between queued transmissions; 0 means no extra delay"></label>
+    <label class="sfield"><span>RX idle (ms)</span><input id="serial-idle" type="number" min="0" max="5000" step="5" style="width:64px" title="Milliseconds to wait for RX idle before sending the next queued command"></label>
     <div class="serial-settings-hint hint" id="serial-port-info" style="flex-basis:100%;margin:0"></div>
     <div class="serial-settings-hint hint" id="serial-settings-hint"></div>
   </div>
@@ -738,38 +751,38 @@
       <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
       <div id="serial-sendrow">
         <span class="tx-prompt">TX</span>
-        <textarea id="serial-send-input" rows="3" placeholder="发送内容（Enter 发送，Shift+Enter 换行）" spellcheck="false"></textarea>
-        <button id="btn-tx-expand" class="small" title="展开 / 收起发送输入框">⤢</button>
-        <select id="serial-ending" title="发送时追加的行尾">
+        <textarea id="serial-send-input" rows="3" placeholder="Send data (Enter to send, Shift+Enter for newline)" spellcheck="false"></textarea>
+        <button id="btn-tx-expand" class="small" title="Expand / collapse send input">⤢</button>
+        <select id="serial-ending" title="Line ending appended on send">
           <option value="CRLF">CRLF</option>
           <option value="LF">LF</option>
-          <option value="NONE">无行尾</option>
+          <option value="NONE">None</option>
         </select>
-        <button id="btn-send" class="primary small">发送</button>
+        <button id="btn-send" class="primary small">Send</button>
       </div>
     </div>
     <aside id="serial-quick">
       <div class="q-head">
-        <span>常用命令</span>
+        <span>Quick commands</span>
         <span class="spacer"></span>
-        <button id="btn-quick-export" class="small" title="导出常用命令为 JSON 并在编辑器打开">导出</button>
-        <button id="btn-quick-import" class="small" title="选择 JSON 文件导入常用命令（重复项自动跳过）">导入</button>
-        <button id="btn-quick-add" class="small" title="新增常用命令">＋</button>
-        <button id="btn-quick-close" class="small" title="关闭常用命令栏">✕</button>
+        <button id="btn-quick-export" class="small" title="Export quick commands as JSON and open in the editor">Export</button>
+        <button id="btn-quick-import" class="small" title="Choose a JSON file to import quick commands (duplicates are skipped)">Import</button>
+        <button id="btn-quick-add" class="small" title="Add quick command">＋</button>
+        <button id="btn-quick-close" class="small" title="Close quick commands panel">✕</button>
       </div>
       <div id="quick-list" class="q-list"></div>
       <div id="quick-editor" class="q-editor hidden">
-        <input id="quick-name" type="text" placeholder="名称（可选）" spellcheck="false">
-        <input id="quick-text" type="text" placeholder="命令内容，例如 help" spellcheck="false">
+        <input id="quick-name" type="text" placeholder="Name (optional)" spellcheck="false">
+        <input id="quick-text" type="text" placeholder="Command text, e.g. help" spellcheck="false">
         <div class="q-row">
-          <select id="quick-ending" title="结束符">
+          <select id="quick-ending" title="Line ending">
             <option value="CRLF">CRLF</option>
             <option value="LF">LF</option>
-            <option value="NONE">无结束符</option>
+            <option value="NONE">None</option>
           </select>
           <span class="spacer"></span>
-          <button id="quick-save" class="small primary">保存</button>
-          <button id="quick-cancel" class="small">取消</button>
+          <button id="quick-save" class="small primary">Save</button>
+          <button id="quick-cancel" class="small">Cancel</button>
         </div>
       </div>
     </aside>
@@ -914,7 +927,7 @@
     const list = Array.isArray(target.saved_presets) ? target.saved_presets.slice() : [];
     if (!list.some((item) => String(item || "").trim().toLowerCase() === clean.toLowerCase())) {
       if (list.length >= 32) {
-        toast("已保存预设最多 32 个，请先移除不用的预设", true);
+        toast("At most 32 saved presets; remove unused presets first", true);
         return target;
       }
       list.push(clean);
@@ -935,7 +948,7 @@
       const pick = document.createElement("button");
       pick.type = "button";
       pick.textContent = name;
-      pick.title = "选择此预设为当前预设";
+      pick.title = "Select this preset as the current preset";
       pick.addEventListener("click", () => {
         if (!cfg) return;
         $("cfg-preset").value = name;
@@ -949,7 +962,7 @@
       remove.type = "button";
       remove.className = "preset-chip-remove";
       remove.textContent = "×";
-      remove.title = "从已保存预设中移除";
+      remove.title = "Remove from saved presets";
       remove.addEventListener("click", () => {
         if (!cfg) return;
         const next = collectConfig();
@@ -959,7 +972,7 @@
         send("config.save", { config: next });
         renderSavedPresets();
         fillPresetOptions(next.preset);
-        if (wasCurrent) toast("已从保存列表移除；当前预设值仍保留", false);
+        if (wasCurrent) toast("Removed from saved presets; the current preset value is kept", false);
       });
       chip.append(pick, remove);
       list.appendChild(chip);
@@ -970,7 +983,7 @@
     if (!cfg) return;
     const name = $("cfg-preset").value.trim();
     if (!name) {
-      toast("请输入预设名称", true);
+      toast("Enter a preset name", true);
       return;
     }
     const current = String(cfg.preset || "").trim();
@@ -1137,8 +1150,8 @@
     const elf = currentElfLabel();
     const hint = $("memory-elf-hint");
     if (hint) {
-      const pattern = cfg && cfg.elf_pattern ? `（规则 ${cfg.elf_pattern}）` : "";
-      hint.textContent = elf ? `当前 ELF: ${elf}` : `尚未找到 ELF${pattern}；先构建或在 Build 页设置 ELF 规则`;
+      const pattern = cfg && cfg.elf_pattern ? ` (pattern ${cfg.elf_pattern})` : "";
+      hint.textContent = elf ? `Current ELF: ${elf}` : `No ELF found${pattern}; build first or set the ELF pattern on the Build tab`;
       hint.title = elf || pattern;
     }
     const input = $("cfg-analyze_cmd");
@@ -1148,7 +1161,7 @@
     const hasCommand = !!input.value.trim();
     button.hidden = !hasCommand;
     button.disabled = busy || !hasCommand;
-    analyzeHint.textContent = hasCommand ? "" : "填写 Analyze 命令后显示运行按钮";
+    analyzeHint.textContent = hasCommand ? "" : "Fill in an Analyze command to show the Run button";
   }
 
   function memKindLabel(kind) {
@@ -1165,7 +1178,7 @@
     if (!report) {
       const placeholder = document.createElement("p");
       placeholder.className = "hint";
-      placeholder.textContent = "点击“分析当前 ELF”查看 Flash/RAM 占用、各段大小与最大符号；直接解析 ELF 文件，不需要工程脚本或额外的 size/nm 工具。";
+      placeholder.textContent = "Click Analyze current ELF to inspect Flash/RAM usage, section sizes and largest symbols; the ELF is parsed directly with no project script or external size/nm tool.";
       box.appendChild(placeholder);
       return;
     }
@@ -1294,9 +1307,9 @@
     if (!cfg) return;
     const sel = ($("cfg-preset").value || "").trim() || cfg.preset;
     const isDefault = !!(sel && sel === cfg.default_preset);
-    $("default-info").textContent = "默认预设：" + (cfg.default_preset || "(未设置)") + (isDefault ? "  ★ 当前即默认" : "");
+    $("default-info").textContent = "Default preset: " + (cfg.default_preset || "(not set)") + (isDefault ? "  ★ current" : "");
     $("btn-default").disabled = !sel || isDefault;
-    $("btn-default").textContent = isDefault ? "★ 已设为默认" : "☆ 设为默认";
+    $("btn-default").textContent = isDefault ? "★ Is default" : "☆ Set default";
   }
 
   function syncDebugFields() {
@@ -1318,7 +1331,7 @@
     const gcc = String(cfg.toolchain_gcc || "").trim() || "(auto / not detected)";
     const gdb = String(cfg.gdb_path || "").trim() || "(default)";
     const flash = cfg.flash_backend || "command";
-    el.textContent = `当前生效：Toolchain=${family} · GCC=${gcc} · GDB=${gdb} · Flash≈${flash}`;
+    el.textContent = `Effective: Toolchain=${family} · GCC=${gcc} · GDB=${gdb} · Flash≈${flash}`;
     el.title = el.textContent;
   }
 
@@ -1526,12 +1539,12 @@
     if (!template) {
       info.textContent = warnings.length
         ? warnings.join(" · ")
-        : "未加载模板包：请把模板目录放入 templates/（Agent 可执行文件旁、用户目录或 OPENIDEA_EMBEDDED_TEMPLATE_DIRS），再点刷新。";
+        : "No template packs loaded: put template directories in templates/ (next to the Agent executable, in the user directory, or OPENIDEA_EMBEDDED_TEMPLATE_DIRS), then click Refresh.";
       info.style.color = "#d29922";
       if (create) create.disabled = true;
       return;
     }
-    const parts = [template.description || "", `模板目录: ${template.dir || "(unknown)"}`];
+    const parts = [template.description || "", `Template dir: ${template.dir || "(unknown)"}`];
     if (warnings.length) parts.push(...warnings);
     info.textContent = parts.filter(Boolean).join(" · ");
     info.title = info.textContent;
@@ -1659,11 +1672,13 @@
     syncToolsUi();
     defaultUi();
     const compileCommands = detected && Array.isArray(detected.compileCommands) ? detected.compileCommands : [];
-    let detectedInfo = presets.length
-      ? `检测到 ${presets.length} 个预设${detectedActive ? "，活动预设 " + detectedActive : ""}`
-      : "未检测到 CMake 预设（使用普通 CMake 命令模板，可自行修改）";
-    if (compileCommands.length) detectedInfo += ` · compile_commands: ${compileCommands.slice(0, 2).join(", ")}`;
-    $("detected-info").textContent = detectedInfo;
+    const infoParts = [];
+    if (detected && detected.root) infoParts.push(`Root: ${detected.root}`);
+    infoParts.push(presets.length
+      ? `Detected ${presets.length} preset${presets.length === 1 ? "" : "s"}${detectedActive ? ", active " + detectedActive : ""}`
+      : "No CMake presets detected (using the generic CMake command template; editable)");
+    if (compileCommands.length) infoParts.push(`compile_commands: ${compileCommands.slice(0, 2).join(", ")}`);
+    $("detected-info").textContent = infoParts.join(" · ");
     $("serial-position").value = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
     renderElfChoices(lastElfMatches);
     updateArtifacts({ matches: lastArtifacts });
@@ -2191,11 +2206,11 @@
     const hw = $("serial-flow").value === "hardware";
     $("serial-rts").disabled = hw;
     $("serial-rts").title = hw
-      ? "硬件流控（RTS/CTS）时 RTS 由驱动接管"
-      : "RTS（部分板卡用于复位/启动；默认开启）";
+      ? "RTS is controlled by the driver when hardware flow control (RTS/CTS) is enabled"
+      : "RTS (used by some boards for reset/boot; default on)";
     $("serial-settings-hint").textContent =
-      `当前格式：${serialFramingLabel()} · 常用 8N1；7E1/7O1 用于部分旧设备；` +
-      "硬件流控使用 RTS/CTS，DTR/RTS 可关闭以适配自动复位/下载电路；修改连接参数后重新连接生效。";
+      `Current format: ${serialFramingLabel()} · common is 8N1; 7E1/7O1 is used by some older devices; ` +
+      "Hardware flow control uses RTS/CTS; DTR/RTS can be disabled for auto-reset/download circuits; connection parameter changes take effect after reconnecting.";
   }
 
   function serialSettingsFromControls() {
@@ -2255,7 +2270,7 @@
     if (!el || !sel) return;
     const port = sel.value || "";
     const desc = describePort(lastPortMeta[port]);
-    el.textContent = port ? `${port}${desc ? " · " + desc : ""}` : "未选择串口";
+    el.textContent = port ? `${port}${desc ? " · " + desc : ""}` : "No serial port selected";
     el.title = el.textContent;
     sel.title = port ? (desc ? `${port} · ${desc}` : port) : "Serial port";
   }
@@ -2369,9 +2384,9 @@
     } else {
       stopSerialTick();
     }
-    $("btn-serial-connect").textContent = connected ? "断开" : "连接";
+    $("btn-serial-connect").textContent = connected ? "Disconnect" : "Connect";
     $("btn-serial-connect").className = connected ? "danger" : "primary";
-    $("serial-status").textContent = label || (connected ? "已连接" : "未连接");
+    $("serial-status").textContent = label || (connected ? "Connected" : "Not connected");
     $("serial-status").className = "status " + (connected ? "ok" : "muted");
   }
 
@@ -2381,14 +2396,14 @@
     const port = $("serial-port").value || cfg.serial_port || "";
     if (!port) return;
     if (serialReconnectAttempts >= 5) {
-      $("serial-status").textContent = `自动重连失败（5 次）: ${reason || "已断开"}`;
+      $("serial-status").textContent = `Auto reconnect failed (5 attempts): ${reason || "disconnected"}`;
       $("serial-status").className = "status error";
       return;
     }
     serialReconnectAttempts += 1;
     const attempt = serialReconnectAttempts;
     const delay = Math.min(5000, 1000 * attempt);
-    $("serial-status").textContent = `已断开，${Math.round(delay / 1000)}s 后自动重连 (${attempt}/5)`;
+    $("serial-status").textContent = `Disconnected; reconnecting in ${Math.round(delay / 1000)}s (${attempt}/5)`;
     $("serial-status").className = "status error";
     serialAutoReconnectTimer = setTimeout(() => {
       serialAutoReconnectTimer = null;
@@ -2528,7 +2543,7 @@
     if (!quickCommands.length) {
       const empty = document.createElement("div");
       empty.className = "q-empty";
-      empty.textContent = "暂无常用命令，点 ＋ 添加";
+      empty.textContent = "No quick commands yet; click ＋ to add";
       list.appendChild(empty);
       return;
     }
@@ -2537,22 +2552,22 @@
       row.className = "q-item";
       const run = document.createElement("button");
       run.className = "q-run";
-      run.textContent = q.name || q.text || "(空)";
-      run.title = `${q.text}  [${q.ending === "NONE" ? "无结束符" : q.ending}]`;
+      run.textContent = q.name || q.text || "(empty)";
+      run.title = `${q.text}  [${q.ending === "NONE" ? "no ending" : q.ending}]`;
       run.addEventListener("click", () => runQuick(q));
       const end = document.createElement("span");
       end.className = "q-end";
       end.textContent = q.ending === "LF" ? "LF" : q.ending === "NONE" ? "∅" : "CRLF";
-      end.title = "结束符";
+      end.title = "Line ending";
       const edit = document.createElement("button");
       edit.className = "q-act";
       edit.textContent = "✎";
-      edit.title = "编辑";
+      edit.title = "Edit";
       edit.addEventListener("click", () => openQuickEditor(index));
       const del = document.createElement("button");
       del.className = "q-act";
       del.textContent = "✕";
-      del.title = "删除";
+      del.title = "Delete";
       del.addEventListener("click", () => {
         quickCommands.splice(index, 1);
         if (quickEditing === index) closeQuickEditor();
@@ -2575,7 +2590,7 @@
     return token === "LF" ? "\n" : token === "NONE" ? "" : "\r\n";
   }
   function runQuick(q) {
-    if (!serialConnected) { toast("先连接串口", true); return; }
+    if (!serialConnected) { toast("Connect the serial port first", true); return; }
     if (!q.text) return;
     markSerialFast(900);
     send("serial.send", { text: q.text, ending: q.ending || "CRLF" });
@@ -2599,7 +2614,7 @@
   function saveQuickEditor() {
     const text = $("quick-text").value.trim();
     const name = $("quick-name").value.trim();
-    if (!text) { toast("请输入命令内容", true); return; }
+    if (!text) { toast("Enter command text", true); return; }
     const item = { name, text, ending: $("quick-ending").value };
     if (quickEditing >= 0) quickCommands[quickEditing] = item;
     else quickCommands.push(item);
@@ -2639,7 +2654,7 @@
   }
 
   function sendSerialInput() {
-    if (!serialConnected) { toast("先连接串口", true); return; }
+    if (!serialConnected) { toast("Connect the serial port first", true); return; }
     const input = $("serial-send-input");
     const text = input.value;
     if (!text) return;
@@ -2724,7 +2739,7 @@
     el.textContent = text.replace(/\s*\n\s*/g, " · ");
     el.title = text;
     el.className = "mono" + (p.available === false ? " status error" : "");
-    $("btn-probe").textContent = "检测探针";
+    $("btn-probe").textContent = "Detect probe";
     $("flash-probe-info").textContent = text.replace(/\s*\n\s*/g, " · ");
     $("flash-probe-info").title = text;
   }
@@ -2864,7 +2879,7 @@
           ]);
           const families = [...new Set(toolchains.map((t) => t.family).filter(Boolean))];
           const familyHint = families.length > 1 && (!cfg || (cfg.toolchain_family || "auto") === "auto")
-            ? "检测到多套工具链（ARM/RISC-V）：请在 Config → Build → Toolchain family 选择，或从 GCC 候选中选择具体工具链。"
+            ? "Multiple toolchains detected (ARM/RISC-V): select one in Config → Build → Toolchain family, or pick a specific GCC from the candidates."
             : "";
           const candidateLines = toolchains.length
             ? ["", "Detected toolchain candidates:", ...toolchains.map((t) => `  [${t.family || "?"}] ${t.gcc || "(no gcc)"}${t.gdb ? "  +  " + t.gdb : ""}`)]
@@ -2893,7 +2908,7 @@
         lastPorts = msg.ports || [];
         renderPortOptions(lastPorts, cfg ? cfg.serial_port : "");
         if (msg.error) {
-          $("serial-status").textContent = "端口枚举失败: " + msg.error;
+          $("serial-status").textContent = "Port enumeration failed: " + msg.error;
           $("serial-status").className = "status error";
         }
         break;
@@ -2907,14 +2922,14 @@
       case "serialStatus":
         if (msg.connected) {
           const framing = msg.framing || serialFramingLabel();
-          setSerialConnected(true, `已连接 ${msg.port || ""} @ ${msg.baud || ""} ${framing}`.replace(/\s+/g, " ").trim());
+          setSerialConnected(true, `Connected ${msg.port || ""} @ ${msg.baud || ""} ${framing}`.replace(/\s+/g, " ").trim());
           if (Array.isArray(msg.warnings) && msg.warnings.length) {
-            toast("串口已打开，但部分控制线未生效: " + msg.warnings.join("; "), true);
+            toast("Serial port opened, but some control lines could not be applied: " + msg.warnings.join("; "), true);
           }
         } else {
           const err = msg.error;
           const wasConnected = serialConnected;
-          setSerialConnected(false, err ? `错误: ${err}` : "未连接");
+          setSerialConnected(false, err ? `Error: ${err}` : "Not connected");
           if (err) {
             $("serial-status").className = "status error";
             toast(err, true);
@@ -3014,8 +3029,8 @@
         break;
       case "loading":
         if (msg.active) {
-          setJobStatus(msg.message || "正在加载工程配置…", "muted");
-        } else if (String(($("job-status") || {}).textContent || "").includes("加载")) {
+          setJobStatus(msg.message || "Loading project configuration…", "muted");
+        } else if (String(($("job-status") || {}).textContent || "").includes("Loading")) {
           setJobStatus("ready", "muted");
         }
         break;
@@ -3160,7 +3175,7 @@
     box.textContent = "";
     const line = document.createElement("p");
     line.className = "hint";
-    line.textContent = "分析中…";
+    line.textContent = "Analyzing…";
     box.appendChild(line);
     send("memory.analyze");
   });
@@ -3221,7 +3236,7 @@
   });
 
   $("btn-toolchain").addEventListener("click", () => {
-    toolchainOut = "检测中…";
+    toolchainOut = "Detecting…";
     $("toolchain-out").textContent = toolchainOut;
     send("toolchain.detect");
   });
@@ -3258,10 +3273,10 @@
   $("btn-build-flash").addEventListener("click", () => startJob("build.buildFlash"));
   $("btn-cancel").addEventListener("click", () => send("job.cancel"));
   function refreshProbe() {
-    $("probe-summary").textContent = "检测中…";
+    $("probe-summary").textContent = "Detecting…";
     $("probe-summary").className = "mono muted";
-    $("btn-probe").textContent = "检测中…";
-    $("flash-probe-info").textContent = "检测中…";
+    $("btn-probe").textContent = "Detecting…";
+    $("flash-probe-info").textContent = "Detecting…";
     send("probe.refresh");
   }
   $("btn-probe").addEventListener("click", refreshProbe);
@@ -3370,7 +3385,7 @@
   $("onb-backend").addEventListener("change", syncOnboardFields);
   $("btn-onboard-create").addEventListener("click", () => {
     if (!selectedTemplate()) {
-      toast("未加载模板包，无法创建工程；请把模板目录放到 templates/ 并点刷新", true);
+      toast("No template packs loaded; cannot create project. Put template directories in templates/ and click Refresh", true);
       return;
     }
     send("project.scaffold", {
@@ -3412,14 +3427,14 @@
     const hidden = $("serial-settings").classList.toggle("hidden");
     $("btn-serial-settings").classList.toggle("active", !hidden);
     $("btn-serial-settings").title = hidden
-      ? "展开串口参数：数据位 / 校验 / 停止位 / 流控 / DTR / RTS / TX 间隔 / RX 空闲"
-      : "收起串口参数";
+      ? "Show serial settings: data bits / parity / stop bits / flow control / DTR / RTS / TX gap / RX idle"
+      : "Hide serial settings";
   });
   function onSerialLinkChange() {
     syncSerialSettingsState();
     syncSerialPortInfo();
     saveConfig();
-    if (serialConnected || serialConnecting) toast("串口连接参数已保存，重新连接后生效");
+    if (serialConnected || serialConnecting) toast("Serial connection parameters saved; reconnect to apply");
   }
   function onSerialPacingChange() {
     saveConfig();
@@ -3443,14 +3458,14 @@
     if (serialConnected || serialConnecting) return;
     const port = $("serial-port").value;
     if (!port) {
-      if (!auto) toast("没有可用的串口，先点 ⟳ 刷新", true);
+      if (!auto) toast("No serial port available; click ⟳ to refresh first", true);
       return;
     }
     const baud = parseInt($("serial-baud").value, 10) || 115200;
     const line = serialSettingsFromControls();
     serialConnecting = true;
     $("btn-serial-connect").disabled = true;
-    $("serial-status").textContent = auto ? "自动重连中…" : "连接中…";
+    $("serial-status").textContent = auto ? "Reconnecting…" : "Connecting…";
     $("serial-status").className = "status muted";
     markSerialFast(1500);
     startSerialTick();
@@ -3470,7 +3485,7 @@
       if (!serialConnecting) return;
       serialConnecting = false;
       $("btn-serial-connect").disabled = false;
-      $("serial-status").textContent = "连接超时";
+      $("serial-status").textContent = "Connection timed out";
       $("serial-status").className = "status error";
       stopSerialTick();
     }, 6000);
@@ -3508,7 +3523,7 @@
   $("btn-tx-expand").addEventListener("click", () => {
     const expanded = $("serial-send-input").classList.toggle("expanded");
     $("btn-tx-expand").classList.toggle("active", expanded);
-    $("btn-tx-expand").title = expanded ? "收起发送输入框" : "展开发送输入框";
+    $("btn-tx-expand").title = expanded ? "Collapse send input" : "Expand send input";
   });
   $("serial-send-input").addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendSerialInput(); return; }
@@ -3542,7 +3557,7 @@
     persistQuick();
   });
   $("btn-quick-add").addEventListener("click", () => {
-    if (!cfg) { toast("配置尚未加载", true); return; }
+    if (!cfg) { toast("Configuration is still loading", true); return; }
     openQuickEditor(-1);
   });
   $("quick-save").addEventListener("click", saveQuickEditor);
@@ -3554,7 +3569,7 @@
   renderBaudOptions(115200);
   renderPortOptions([], "");
   renderQuick();
-  setSerialConnected(false, "未连接");
+  setSerialConnected(false, "Not connected");
   applySerialPlacement("right");
   updateJobButtons();
   fillOnbTemplateOptions();

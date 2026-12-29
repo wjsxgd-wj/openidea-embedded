@@ -3,7 +3,8 @@ mod scaffold;
 
 use config::{
     apply_detected, artifact_pattern_of, build_command, elf_pattern_of, export_quick_commands_json,
-    merge_quick_commands, native_flash_tool, sanitize, BreakpointMeta, ProjectConfig,
+    is_safe_project_path, merge_quick_commands, native_flash_tool, sanitize, BreakpointMeta,
+    ProjectConfig,
 };
 use openidea_plugin::{
     host::{self, Child, Command},
@@ -651,7 +652,7 @@ impl SessionState {
         match self.agent_request("project.inspect", json!({}), Pending::Inspect) {
             Ok(()) => {
                 if !self.config_loaded {
-                    post(&json!({ "type": "loading", "active": true, "message": "正在加载工程配置…" }));
+                    post(&json!({ "type": "loading", "active": true, "message": "Loading project configuration…" }));
                 }
                 Ok(())
             }
@@ -1784,7 +1785,7 @@ impl SessionState {
                 return;
             }
             self.queued_job = Some(kind.to_owned());
-            post(&json!({ "type": "notice", "message": "正在加载工程配置，稍后自动开始…" }));
+            post(&json!({ "type": "notice", "message": "Loading project configuration; the queued action will start automatically…" }));
             return;
         }
         self.start_job(kind);
@@ -1862,6 +1863,9 @@ impl SessionState {
     fn flash_artifact(&self, config: &ProjectConfig) -> Result<String, String> {
         let explicit = config.flash_file.trim();
         if !explicit.is_empty() {
+            if !is_safe_project_path(explicit) {
+                return Err("Flash artifact path must stay inside the project root".into());
+            }
             return Ok(explicit.to_string());
         }
         self.debug_elf(config).map_err(|error| {
@@ -2178,8 +2182,12 @@ impl SessionState {
     // ----- debugger --------------------------------------------------------------------
 
     fn debug_elf(&self, config: &ProjectConfig) -> Result<String, String> {
-        if !config.elf_file.trim().is_empty() {
-            return Ok(config.elf_file.trim().to_string());
+        let explicit = config.elf_file.trim();
+        if !explicit.is_empty() {
+            if !is_safe_project_path(explicit) {
+                return Err("ELF path must stay inside the project root".into());
+            }
+            return Ok(explicit.to_string());
         }
         if let Some(path) = self
             .elf
@@ -2189,11 +2197,16 @@ impl SessionState {
             .and_then(|first| first["path"].as_str())
             .filter(|path| !path.is_empty())
         {
+            if !is_safe_project_path(path) {
+                return Err("ELF path must stay inside the project root".into());
+            }
             return Ok(path.to_owned());
         }
         let pattern = elf_pattern_of(config);
         if pattern.contains('*') || pattern.contains('?') {
             Err(format!("ELF not found for `{pattern}`. Build first or fix the ELF pattern in the configuration."))
+        } else if !is_safe_project_path(&pattern) {
+            Err(format!("ELF path `{pattern}` must stay inside the project root."))
         } else {
             Ok(pattern)
         }
@@ -2356,7 +2369,7 @@ impl SessionState {
     /// was still loading its project configuration after a reload.
     fn resume_queued_message(&mut self, message: &Value) {
         let op = message.get("op").and_then(Value::as_str).unwrap_or("");
-        post(&json!({ "type": "notice", "message": "工程配置已加载，继续执行刚才的操作…" }));
+        post(&json!({ "type": "notice", "message": "Project configuration loaded; resuming the previous action…" }));
         match op {
             "debug.start" => self.start_debug(),
             "debug.continue" => self.debug_command("debug.continue", json!({}), "debug.continue"),
@@ -4454,6 +4467,49 @@ mod tests {
         assert_eq!(session.debug_stop["func"], "Reset_Handler");
         let messages = view_messages(&host);
         assert!(messages.iter().any(|m| m["type"] == "debugStopped"), "{messages:?}");
+    }
+
+    #[test]
+    fn external_elf_pattern_fails_closed_for_debug_and_flash() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            elf_pattern: "../other/fixture.elf".into(),
+            flash_backend: "probe-rs".into(),
+            probe_rs_chip: "CHIP-X".into(),
+            ..Default::default()
+        });
+        session.elf = Some(json!({"matches": []}));
+        session.start_debug();
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| {
+                m["type"] == "error"
+                    && m["op"] == "debug.start"
+                    && m["message"].as_str().unwrap_or("").contains("inside the project root")
+            }),
+            "{messages:?}"
+        );
+        let config = session.config.clone().unwrap();
+        let error = session.flash_artifact(&config).unwrap_err();
+        assert!(error.contains("inside the project root"), "{error}");
+        assert!(session.debug_elf(&config).is_err());
+
+        // A normal project-relative literal still resolves.
+        let safe = session_with_config(ProjectConfig {
+            elf_pattern: "build/Debug/app.elf".into(),
+            ..Default::default()
+        });
+        assert_eq!(safe.debug_elf(safe.config.as_ref().unwrap()).unwrap(), "build/Debug/app.elf");
+
+        // Explicit fields cannot bypass the containment check either.
+        let explicit = session_with_config(ProjectConfig {
+            elf_file: "../other/fixture.elf".into(),
+            flash_file: "C:/outside/fixture.elf".into(),
+            ..Default::default()
+        });
+        let config = explicit.config.as_ref().unwrap();
+        assert!(explicit.debug_elf(config).unwrap_err().contains("inside the project root"));
+        assert!(explicit.flash_artifact(config).unwrap_err().contains("inside the project root"));
     }
 
     #[test]

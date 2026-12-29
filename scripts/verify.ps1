@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -283,6 +283,49 @@ Check "P2 tools, serial UX and RISC-V scaffold wiring" {
     }
 }
 
+Check "Workbench English UI and config layout" {
+    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    if ($page -match '[\u4e00-\u9fff]') { throw "workbench.html contains Chinese UI text; the workbench UI must stay English" }
+    $serialBar = [regex]::Match($page, '(?s)<header id="serial-bar">(.*?)</header>').Groups[1].Value
+    if ($serialBar -notmatch 'id="serial-position"') { throw "serial-position selector must live in the serial bar" }
+    $tabsRow = [regex]::Match($page, '(?s)<div class="tabs">(.*?)</div>').Groups[1].Value
+    if ($tabsRow -match 'id="serial-position"') { throw "serial-position selector must not sit in the main tab bar" }
+    $presetPane = [regex]::Match($page, '(?s)data-cfg-pane="preset">(.*?)<div class="cfg-pane').Groups[1].Value
+    if ($presetPane -notmatch 'id="btn-redetect"') { throw "Re-detect button must live in the Preset pane" }
+    $buildPane = [regex]::Match($page, '(?s)data-cfg-pane="build">(.*?)<div class="cfg-pane').Groups[1].Value
+    if ($buildPane -notmatch 'id="btn-toolchain"' -or $buildPane -notmatch 'id="toolchain-out"') { throw "Toolchain controls must stay in the Build pane" }
+    if ($buildPane -match 'id="btn-redetect"|id="btn-perms"|id="btn-diag"|id="btn-devices"') { throw "Build pane still mixes unrelated project/maintenance controls" }
+    $debugPane = [regex]::Match($page, '(?s)data-cfg-pane="debug">(.*?)<div class="cfg-pane').Groups[1].Value
+    if ($debugPane -notmatch 'id="btn-devices"') { throw "Target refresh must live in the Debug pane" }
+    $toolsStart = $page.IndexOf('data-cfg-pane="tools"')
+    $toolsEnd = $page.IndexOf('id="tab-serialpane"', $toolsStart)
+    if ($toolsStart -lt 0 -or $toolsEnd -le $toolsStart) { throw "cannot locate Tools pane" }
+    $toolsPane = $page.Substring($toolsStart, $toolsEnd - $toolsStart)
+    if ($toolsPane -notmatch 'id="btn-perms"' -or $toolsPane -notmatch 'id="btn-reload"' -or $toolsPane -notmatch 'id="btn-diag"') { throw "Maintenance controls must live in the Tools pane" }
+}
+
+Check "Project artifact containment wiring" {
+    $artifact = Get-Content (Join-Path $repo "agent\src\artifact.rs") -Raw
+    foreach ($needle in @("pub fn resolve_project_artifact", "canonicalize", "starts_with", "outside the project root")) {
+        if ($artifact -notmatch [regex]::Escape($needle)) { throw "agent artifact containment missing $needle" }
+    }
+    $flash = Get-Content (Join-Path $repo "agent\src\flash.rs") -Raw
+    $debug = Get-Content (Join-Path $repo "agent\src\debug.rs") -Raw
+    if ($flash -notmatch 'resolve_project_artifact') { throw "flash command builder must validate project containment" }
+    if ($debug -notmatch 'resolve_project_artifact') { throw "debug start must validate project containment" }
+    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    if ($pluginConfig -notmatch 'pub fn is_safe_project_path') { throw "plugin config missing safe project path helper" }
+    if ($pluginConfig -notmatch 'is_safe_project_path\(s\)') { throw "apply_detected must reject unsafe mcu-tools elfPattern" }
+    if ($pluginLib -notmatch 'is_safe_project_path\(explicit\)' -or $pluginLib -notmatch 'is_safe_project_path\(&pattern\)') {
+        throw "debug_elf/flash_artifact must fail closed on unsafe paths"
+    }
+    foreach ($testName in @("rejects_project_external_artifact_before_command_build", "rejects_external_elf_before_starting_server", "external_elf_pattern_fails_closed_for_debug_and_flash", "unsafe_detected_elf_pattern_is_not_adopted")) {
+        $found = ($flash -match $testName) -or ($debug -match $testName) -or ($pluginLib -match $testName) -or ($pluginConfig -match $testName)
+        if (-not $found) { throw "missing regression test: $testName" }
+    }
+}
+
 Check "RISC-V toolchain detection wiring" {
     $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
     $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
@@ -414,8 +457,31 @@ Check "Release script + CI audit gate" {
         throw "scripts/release.ps1 parse error: $($parseErrors[0].Message)"
     }
     $releaseText = Get-Content $releaseScript -Raw
-    foreach ($needle in @("wasm32-wasip2", "SHA256SUMS.txt", "registry", "verify.ps1")) {
+    foreach ($needle in @("wasm32-wasip2", "SHA256SUMS.txt", "registry", "verify.ps1", "openidea-embedded-bundle", "BUNDLE_INSTALL.md")) {
         if ($releaseText -notmatch [regex]::Escape($needle)) { throw "release.ps1 missing expected step: $needle" }
+    }
+    $preReviewScript = Join-Path $repo "scripts\pre_review.ps1"
+    if (-not (Test-Path $preReviewScript)) { throw "missing scripts\pre_review.ps1" }
+    $preTokens = $null
+    $preErrors = $null
+    [System.Management.Automation.Language.Parser]::ParseFile($preReviewScript, [ref]$preTokens, [ref]$preErrors) | Out-Null
+    if ($preErrors -and $preErrors.Count -gt 0) {
+        throw "scripts/pre_review.ps1 parse error: $($preErrors[0].Message)"
+    }
+    $preText = Get-Content $preReviewScript -Raw
+    foreach ($needle in @("Plugin manifest and package requirements", "Security review regressions", "Release package matches workspace source", "Release assets, bundles and SHA256SUMS", "Registry draft matches release", "Marketplace documentation")) {
+        if ($preText -notmatch [regex]::Escape($needle)) { throw "pre_review.ps1 missing expected check: $needle" }
+    }
+    $bundleGuide = Join-Path $repo "docs\BUNDLE_INSTALL.md"
+    if (-not (Test-Path $bundleGuide)) { throw "missing docs\BUNDLE_INSTALL.md" }
+    $bundleGuideText = Get-Content $bundleGuide -Raw -Encoding UTF8
+    foreach ($needle in @("openidea-embedded-agent", "wjsxgd.embedded-", "targets/", "templates/", "Settings > Plugins", "Refresh targets", "Refresh")) {
+        if ($bundleGuideText -notmatch [regex]::Escape($needle)) { throw "BUNDLE_INSTALL.md missing expected guidance: $needle" }
+    }
+    $readmeText = Get-Content (Join-Path $repo "README.md") -Raw -Encoding UTF8
+    $readmeZhText = Get-Content (Join-Path $repo "README.zh-CN.md") -Raw -Encoding UTF8
+    if ($readmeText -notmatch 'openidea-embedded-bundle-<version>' -or $readmeZhText -notmatch 'openidea-embedded-bundle-<version>') {
+        throw "README installation docs must mention the combined bundle asset"
     }
     $workflow = Join-Path $repo ".github\workflows\ci.yml"
     if (-not (Test-Path $workflow)) { throw "missing .github\workflows\ci.yml" }
@@ -445,6 +511,47 @@ if ($cargoAudit) {
     Write-Host ""
     Write-Host "== Dependency audit (cargo audit) =="
     Write-Host "SKIP: cargo-audit not installed locally; CI job 'Dependency audit (RustSec)' enforces it."
+}
+
+Check "Combined installation bundle contents" {
+    $manifest = Get-Content (Join-Path $pluginDir "plugin.toml") -Raw
+    $versionMatch = [regex]::Match($manifest, '(?m)^version\s*=\s*"([^"]+)"')
+    if (-not $versionMatch.Success) { throw "plugin.toml version missing" }
+    $pluginVersion = $versionMatch.Groups[1].Value
+    $bundles = @(
+        @{ Name = "openidea-embedded-bundle-$pluginVersion-windows-x64.zip"; Agent = "openidea-embedded-agent-windows-x86_64.exe" },
+        @{ Name = "openidea-embedded-bundle-$pluginVersion-linux-x64.zip"; Agent = "openidea-embedded-agent-linux-x86_64" }
+    )
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $checked = 0
+    foreach ($bundle in $bundles) {
+        $path = Join-Path $releaseDir $bundle.Name
+        if (-not (Test-Path -LiteralPath $path)) { continue }
+        $checked++
+        $zip = [System.IO.Compression.ZipFile]::OpenRead($path)
+        try {
+            $entries = @($zip.Entries | ForEach-Object { $_.FullName -replace '\\', '/' })
+            foreach ($required in @(
+                $bundle.Agent,
+                "wjsxgd.embedded-$pluginVersion.oiplugin",
+                "INSTALL.md",
+                "targets/base/target.json",
+                "targets/hc32f460/target.json",
+                "targets/ciu32l0/target.json",
+                "templates/generic-cortex-m/template.json",
+                "templates/generic-riscv32/template.json",
+                "templates/generic-riscv64/template.json"
+            )) {
+                if ($entries -notcontains $required) { throw "$($bundle.Name) missing $required" }
+            }
+            if ($entries -match '^(docs/|\.git|plugin/|agent/)') { throw "$($bundle.Name) contains unexpected source paths" }
+        } finally {
+            $zip.Dispose()
+        }
+    }
+    if ($checked -eq 0) {
+        Write-Host "No combined bundle staged in release-out yet (generated by release.ps1)."
+    }
 }
 
 Check "Release SHA256SUMS consistency" {

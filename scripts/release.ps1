@@ -246,6 +246,54 @@ if (Test-Path -LiteralPath $templatesZip) { Remove-Item -LiteralPath $templatesZ
     $false
 )
 
+# 5b) Combined one-download bundles: Agent + plugin + targets + templates + INSTALL.md.
+$windowsBundleName = "openidea-embedded-bundle-$Version-windows-x64.zip"
+$linuxBundleName = "openidea-embedded-bundle-$Version-linux-x64.zip"
+$bundleInstallSrc = Join-Path $repo 'docs\BUNDLE_INSTALL.md'
+if (-not (Test-Path -LiteralPath $bundleInstallSrc)) { throw "Missing bundle install guide: $bundleInstallSrc" }
+function New-EmbeddedBundle([string]$BundlePath, [string]$AgentAsset, [bool]$WindowsBundle) {
+    if (-not (Test-Path -LiteralPath (Join-Path $ReleaseDir $AgentAsset))) {
+        throw "Missing Agent asset for bundle: $AgentAsset"
+    }
+    $stage = Join-Path ([System.IO.Path]::GetTempPath()) ("openidea-bundle-" + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Force -Path $stage | Out-Null
+        Copy-Item -LiteralPath (Join-Path $ReleaseDir $AgentAsset) -Destination (Join-Path $stage $AgentAsset) -Force
+        Copy-Item -LiteralPath $pluginPackageOut -Destination (Join-Path $stage $pluginPackageName) -Force
+        Copy-Item -LiteralPath (Join-Path $repo 'targets') -Destination (Join-Path $stage 'targets') -Recurse -Force
+        Copy-Item -LiteralPath (Join-Path $repo 'templates') -Destination (Join-Path $stage 'templates') -Recurse -Force
+        Copy-Item -LiteralPath $bundleInstallSrc -Destination (Join-Path $stage 'INSTALL.md') -Force
+        if (Test-Path -LiteralPath $BundlePath) { Remove-Item -LiteralPath $BundlePath -Force }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::CreateFromDirectory(
+            $stage,
+            $BundlePath,
+            [System.IO.Compression.CompressionLevel]::Optimal,
+            $false
+        )
+        $kind = if ($WindowsBundle) { 'Windows x64' } else { 'Linux x64' }
+        Write-Host "Bundle ($kind): $BundlePath"
+    } finally {
+        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+$bundleAssets = @()
+if (Test-Path -LiteralPath $pluginPackageOut) {
+    Write-Step "Combined installation bundles"
+    $windowsBundleOut = Join-Path $ReleaseDir $windowsBundleName
+    New-EmbeddedBundle $windowsBundleOut 'openidea-embedded-agent-windows-x86_64.exe' $true
+    $bundleAssets += $windowsBundleName
+    $linuxBundlePath = Join-Path $ReleaseDir $linuxBundleName
+    if (Test-Path -LiteralPath $linuxAgentOut) {
+        New-EmbeddedBundle $linuxBundlePath 'openidea-embedded-agent-linux-x86_64' $false
+        $bundleAssets += $linuxBundleName
+    } else {
+        Write-Host "Skipping Linux bundle (Linux Agent not staged)."
+    }
+} else {
+    Write-Host "Skipping combined bundles (plugin package not staged; run without -SkipLinux or provide the .oiplugin)."
+}
+
 # 6) SHA256SUMS and registry entry.
 Write-Step "SHA256SUMS.txt"
 $assets = [ordered]@{}
@@ -261,6 +309,7 @@ if ($SkipLinux) {
         Test-Path -LiteralPath (Join-Path $ReleaseDir $_)
     }
 }
+$assetFiles += $bundleAssets
 $lines = @()
 foreach ($name in $assetFiles) {
     $path = Join-Path $ReleaseDir $name
