@@ -2,9 +2,9 @@ mod config;
 mod scaffold;
 
 use config::{
-    apply_detected, artifact_pattern_of, build_command, elf_pattern_of, export_quick_commands_json,
-    is_safe_project_path, merge_quick_commands, native_flash_tool, sanitize, BreakpointMeta,
-    ProjectConfig,
+    apply_detected, artifact_pattern_of, build_command, effective_configure_preset, elf_pattern_of,
+    export_quick_commands_json, is_safe_project_path, merge_quick_commands, native_flash_tool, sanitize,
+    BreakpointMeta, ProjectConfig,
 };
 use openidea_plugin::{
     host::{self, Child, Command},
@@ -1484,7 +1484,18 @@ impl SessionState {
             "toolchain.detect" => {
                 // Reuse the persistent Agent and its async detect task so the
                 // workbench stays responsive while external tools answer.
-                if let Err(error) = self.agent_request("toolchain.detect", json!({}), Pending::ToolchainDetect) {
+                let extra_dirs = self
+                    .detected
+                    .as_ref()
+                    .and_then(|detected| detected["toolchainDirs"].as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let params = if extra_dirs.is_empty() {
+                    json!({})
+                } else {
+                    json!({ "extra_dirs": extra_dirs })
+                };
+                if let Err(error) = self.agent_request("toolchain.detect", params, Pending::ToolchainDetect) {
                     post(&json!({ "type": "toolchain", "ok": false, "error": error }));
                 }
             }
@@ -1826,8 +1837,10 @@ impl SessionState {
         let elf = elf_pattern_of(&config);
         let cxx = sibling_tool_from_gcc(&config.toolchain_gcc, "-g++").unwrap_or_default();
         let gdb = config.gdb_path.trim().to_string();
+        let configure_preset = effective_configure_preset(&config).to_string();
         let vars = [
             ("preset", config.preset.as_str()),
+            ("configure_preset", configure_preset.as_str()),
             ("build_dir", config.build_dir.as_str()),
             ("elf", elf.as_str()),
             ("cc", config.toolchain_gcc.as_str()),

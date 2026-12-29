@@ -40,8 +40,13 @@ pub struct QuickCommand {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProjectConfig {
-    /// Preset used for the next task. Empty when the project does not use presets.
+    /// Active profile/preset used for the next task. When the project defines
+    /// CMake `buildPresets` with different names from its configure presets,
+    /// this is the build preset; otherwise it is the configure preset.
     pub preset: String,
+    /// Optional explicit CMake configure preset (`{configure_preset}`). Empty
+    /// means the active `preset` is used for Configure for compatibility.
+    pub configure_preset: String,
     /// Preset remembered as the project default (the star in the workbench).
     pub default_preset: String,
     /// Manually entered preset names remembered for this project (detected
@@ -150,6 +155,7 @@ impl Default for ProjectConfig {
     fn default() -> Self {
         Self {
             preset: String::new(),
+            configure_preset: String::new(),
             default_preset: String::new(),
             saved_presets: Vec::new(),
             target_profile: String::new(),
@@ -232,6 +238,7 @@ fn plain_commands() -> (&'static str, &'static str, &'static str, &'static str, 
 pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     let clean = |s: String, max: usize| s.trim().chars().take(max).collect::<String>();
     config.preset = clean(config.preset, 128);
+    config.configure_preset = clean(config.configure_preset, 128);
     config.default_preset = clean(config.default_preset, 128);
     let saved_presets = std::mem::take(&mut config.saved_presets);
     config.saved_presets = saved_presets
@@ -477,14 +484,29 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
         .map(|items| items.iter().filter_map(|p| p["name"].as_str().map(str::to_owned)).collect())
         .unwrap_or_default();
     let active = detected["activeProfile"].as_str().filter(|s| !s.is_empty()).map(str::to_owned);
-    let has_presets = !presets.is_empty();
+    let build_presets = detected["buildPresets"].as_array().cloned().unwrap_or_default();
+    let build_names: Vec<String> = build_presets
+        .iter()
+        .filter_map(|preset| preset["name"].as_str().map(str::to_owned))
+        .collect();
+    // A project whose build presets have names different from its configure
+    // presets (e.g. one configure preset `default` + build presets
+    // `all`/`dtrx`/`dttx`) uses build presets as selectable profiles and keeps
+    // the configure preset separately in `configure_preset`.
+    let use_build_profiles = !build_names.is_empty()
+        && (build_names.iter().any(|name| !presets.iter().any(|known| known == name))
+            || (presets.len() == 1 && build_names.len() > 1));
+    let profiles: Vec<String> = if use_build_profiles { build_names.clone() } else { presets.clone() };
+    let has_presets = !profiles.is_empty();
 
     if has_presets {
-        let pick = active.filter(|p| presets.iter().any(|known| known == p)).unwrap_or_else(|| presets[0].clone());
-        if config.default_preset.is_empty() || !presets.contains(&config.default_preset) {
+        let pick = active
+            .filter(|profile| profiles.iter().any(|known| known == profile))
+            .unwrap_or_else(|| profiles[0].clone());
+        if config.default_preset.is_empty() || !profiles.contains(&config.default_preset) {
             config.default_preset = pick.clone();
         }
-        if config.preset.is_empty() || !presets.contains(&config.preset) {
+        if config.preset.is_empty() || !profiles.contains(&config.preset) {
             config.preset = config.default_preset.clone();
         }
         if config.elf_pattern == ELF_PATTERN_PLAIN {
@@ -492,7 +514,22 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
         }
         let defaults = ProjectConfig::default();
         let (configure, build, rebuild, clean, flash) = preset_commands();
-        if config.configure_cmd == defaults.configure_cmd {
+        if use_build_profiles {
+            let configure_name = build_presets
+                .iter()
+                .find(|preset| preset["name"].as_str() == Some(config.preset.as_str()))
+                .and_then(|preset| preset["configurePreset"].as_str())
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .or_else(|| presets.first().cloned())
+                .unwrap_or_default();
+            if config.configure_preset.is_empty() || !presets.iter().any(|known| known == &config.configure_preset) {
+                config.configure_preset = configure_name;
+            }
+            if config.configure_cmd == defaults.configure_cmd || config.configure_cmd == "cmake --preset {preset}" {
+                config.configure_cmd = "cmake --preset {configure_preset}".into();
+            }
+        } else if config.configure_cmd == defaults.configure_cmd {
             config.configure_cmd = configure.into();
         }
         if config.build_cmd == defaults.build_cmd {
@@ -705,11 +742,23 @@ pub fn is_safe_project_path(raw: &str) -> bool {
     !normalized.split('/').any(|part| part == "..")
 }
 
+/// Effective configure preset: explicit `configure_preset` when set, else the
+/// active preset (backwards compatible with same-name configure/build presets).
+pub fn effective_configure_preset(config: &ProjectConfig) -> &str {
+    let explicit = config.configure_preset.trim();
+    if explicit.is_empty() { config.preset.as_str() } else { explicit }
+}
+
 /// Resolves the configured ELF pattern into a project-relative path pattern.
 pub fn elf_pattern_of(config: &ProjectConfig) -> String {
+    let configure_preset = effective_configure_preset(config);
     substitute(
         &config.elf_pattern,
-        &[("build_dir", config.build_dir.as_str()), ("preset", config.preset.as_str())],
+        &[
+            ("build_dir", config.build_dir.as_str()),
+            ("preset", config.preset.as_str()),
+            ("configure_preset", configure_preset),
+        ],
     )
 }
 
@@ -717,6 +766,57 @@ pub fn elf_pattern_of(config: &ProjectConfig) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn build_presets_use_separate_configure_preset() {
+        let detected = json!({
+            "presets": [{"name": "default"}],
+            "buildPresets": [
+                {"name": "all", "configurePreset": "default"},
+                {"name": "dtrx", "configurePreset": "default", "targets": ["AiReady_DTRX"]},
+                {"name": "dttx", "configurePreset": "default", "targets": ["AiReady_DTTX"]}
+            ],
+            "mcuTools": {"buildDir": "build", "elfPattern": "{build_dir}/*/AiReady_*.elf"}
+        });
+        let config = apply_detected(ProjectConfig::default(), &detected, false);
+        assert_eq!(config.preset, "all");
+        assert_eq!(config.default_preset, "all");
+        assert_eq!(config.configure_preset, "default");
+        assert_eq!(config.configure_cmd, "cmake --preset {configure_preset}");
+        assert_eq!(config.build_cmd, "cmake --build --preset {preset}");
+        assert_eq!(config.elf_pattern, "{build_dir}/*/AiReady_*.elf");
+
+        let selected = apply_detected(
+            ProjectConfig { preset: "dtrx".into(), configure_preset: "default".into(), ..Default::default() },
+            &detected,
+            false,
+        );
+        assert_eq!(selected.preset, "dtrx");
+        assert_eq!(selected.configure_preset, "default");
+        assert_eq!(effective_configure_preset(&selected), "default");
+        assert_eq!(
+            build_command("cmake --preset {configure_preset}", &[("configure_preset", effective_configure_preset(&selected))])
+                .unwrap()
+                .1,
+            vec!["--preset".to_string(), "default".to_string()]
+        );
+
+        // Old auto-filled configs are migrated to the explicit configure preset.
+        let migrated = apply_detected(
+            ProjectConfig {
+                preset: "default".into(),
+                default_preset: "default".into(),
+                configure_cmd: "cmake --preset {preset}".into(),
+                build_cmd: "cmake --build --preset {preset}".into(),
+                ..Default::default()
+            },
+            &detected,
+            false,
+        );
+        assert_eq!(migrated.preset, "all");
+        assert_eq!(migrated.configure_preset, "default");
+        assert_eq!(migrated.configure_cmd, "cmake --preset {configure_preset}");
+    }
 
     #[test]
     fn unsafe_detected_elf_pattern_is_not_adopted() {

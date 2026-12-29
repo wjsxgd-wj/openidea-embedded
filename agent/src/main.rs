@@ -238,8 +238,9 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
         "toolchain.detect" => {
             let out = out.clone();
             let task_id = id.clone();
+            let detect_params = params.clone();
             tokio::spawn(async move {
-                let result = detect_toolchain().await;
+                let result = detect_toolchain(&detect_params).await;
                 send_result(&out, task_id, result);
             });
             return None;
@@ -388,7 +389,29 @@ fn riscv_toolchain_prefixes() -> Vec<&'static str> {
         "riscv32-unknown-elf",
         "riscv32-esp-elf",
         "riscv64-esp-elf",
+        "riscv-nuclei-elf",
     ]
+}
+
+fn extra_tool_dirs(params: &Value) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let Some(items) = params.get("extra_dirs").and_then(Value::as_array) else { return dirs };
+    for raw in items.iter().filter_map(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
+        let path = PathBuf::from(raw);
+        if !path.is_dir() {
+            continue;
+        }
+        let bin = path.join("bin");
+        for candidate in [bin, path] {
+            if candidate.is_dir() {
+                let key = candidate.to_string_lossy().to_ascii_lowercase();
+                if !dirs.iter().any(|existing| existing.to_string_lossy().to_ascii_lowercase() == key) {
+                    dirs.push(candidate);
+                }
+            }
+        }
+    }
+    dirs
 }
 
 fn riscv_gcc_candidates() -> Vec<String> {
@@ -507,13 +530,13 @@ async fn probe_first(programs: &[String]) -> Value {
     })
 }
 
-async fn detect_toolchain() -> Result<Value, (i32, String)> {
+async fn detect_toolchain(params: &Value) -> Result<Value, (i32, String)> {
     let gcc = probe("arm-none-eabi-gcc", &["--version"]).await;
     let cmake = probe(if cfg!(windows) { "cmake.exe" } else { "cmake" }, &["--version"]).await;
     let ninja = probe(if cfg!(windows) { "ninja.exe" } else { "ninja" }, &["--version"]).await;
     let gdb = probe("arm-none-eabi-gdb", &["--version"]).await;
-    let riscv_gcc = probe_first(&riscv_gcc_candidates()).await;
-    let riscv_gdb = probe_first(&riscv_gdb_candidates(
+    let mut riscv_gcc = probe_first(&riscv_gcc_candidates()).await;
+    let mut riscv_gdb = probe_first(&riscv_gdb_candidates(
         riscv_gcc["available"]
             .as_bool()
             .unwrap_or(false)
@@ -536,7 +559,8 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
             "error": "not found in standard install folders or JLINK_GDBSERVER; set the path in Config"
         }),
     };
-    let path_dirs: Vec<PathBuf> = std::env::split_paths(toolpath::effective_path()).collect();
+    let mut path_dirs = extra_tool_dirs(params);
+    path_dirs.extend(std::env::split_paths(toolpath::effective_path()));
     let mut toolchains = Vec::new();
     for entry in scan_toolchains_in_path_dirs(&path_dirs, &toolchain_profiles()) {
         let gcc_probe = probe(&entry.gcc, &["--version"]).await;
@@ -561,6 +585,23 @@ async fn detect_toolchain() -> Result<Value, (i32, String)> {
             "gdb": gdb,
             "gdbVersion": gdb_version,
         }));
+    }
+    // If a project-supplied toolchain directory found a RISC-V GCC that is not
+    // on PATH, promote it to the top-level RISC-V result as well.
+    if riscv_gcc["available"] != true
+        && let Some(entry) = toolchains.iter().find(|entry| entry["family"] == "riscv")
+        && let Some(gcc_program) = entry["gcc"].as_str().filter(|value| !value.is_empty())
+    {
+        let gcc_probe = probe(gcc_program, &["--version"]).await;
+        if gcc_probe["available"] == true {
+            if let Some(gdb_program) = entry["gdb"].as_str().filter(|value| !value.is_empty()) {
+                let gdb_probe = probe(gdb_program, &["--version"]).await;
+                if gdb_probe["available"] == true {
+                    riscv_gdb = gdb_probe;
+                }
+            }
+            riscv_gcc = gcc_probe;
+        }
     }
     let cmake_ready = cmake["available"] == true;
     let ninja_ready = ninja["available"] == true;
@@ -693,6 +734,7 @@ mod tests {
             "riscv32-unknown-elf-gcc",
             "riscv32-esp-elf-gcc",
             "riscv64-esp-elf-gcc",
+            "riscv-nuclei-elf-gcc",
         ] {
             assert!(gcc.contains(&expected.to_string()), "missing {expected}");
         }
@@ -703,6 +745,18 @@ mod tests {
         let fallback = riscv_gdb_candidates(None);
         assert_eq!(fallback[0], "riscv-none-elf-gdb");
         assert_eq!(fallback.len(), gcc.len());
+    }
+
+    #[test]
+    fn extra_tool_dirs_include_toolchain_bin_folder() {
+        let root = std::env::temp_dir().join(format!("openidea-extra-tools-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let dirs = extra_tool_dirs(&json!({"extra_dirs": [root.to_string_lossy()]}));
+        assert!(dirs.contains(&bin), "{dirs:?}");
+        assert!(dirs.contains(&root), "{dirs:?}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

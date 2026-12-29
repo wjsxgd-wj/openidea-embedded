@@ -344,6 +344,28 @@ const testScript = String.raw`
     // Subtab persistence.
     document.querySelector('.cfg-tab[data-cfg-tab="debug"]').click();
     check("Debug config left tab switches pane", document.querySelector('.cfg-pane.active')?.dataset.cfgPane === "debug", document.querySelector('.cfg-pane.active')?.dataset.cfgPane);
+
+    // CMake configure preset + buildPresets profiles.
+    check("Configure preset field exists", !!$("cfg-configure_preset"), "missing cfg-configure_preset");
+    push({
+      type: "detected",
+      detected: {
+        root: "G:/project",
+        presets: [{ name: "default" }],
+        buildPresets: [
+          { name: "all", configurePreset: "default" },
+          { name: "dtrx", configurePreset: "default", targets: ["AiReady_DTRX"] },
+          { name: "dttx", configurePreset: "default", targets: ["AiReady_DTTX"] }
+        ]
+      }
+    });
+    check("Build presets populate profile options",
+      [...$("preset-quick").options].some((option) => option.value === "dtrx") &&
+      [...$("preset-quick").options].some((option) => option.value === "dttx") &&
+      ![...$("preset-quick").options].some((option) => option.value === "default"),
+      [...$("preset-quick").options].map((option) => option.value).join(","));
+    push({ type: "config", config: { ...baseConfig, configure_preset: "default", preset: "dtrx", default_preset: "dtrx" } });
+    check("Configure preset round-trips to config", $("cfg-configure_preset").value === "default", $("cfg-configure_preset").value);
   } catch (error) {
     results.push({ name: "ui-smoke exception", ok: false, detail: String(error && error.stack || error) });
   }

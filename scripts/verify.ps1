@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -324,6 +324,28 @@ Check "Project artifact containment wiring" {
         $found = ($flash -match $testName) -or ($debug -match $testName) -or ($pluginLib -match $testName) -or ($pluginConfig -match $testName)
         if (-not $found) { throw "missing regression test: $testName" }
     }
+}
+
+Check "CMake build preset and toolchain hint wiring" {
+    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
+    foreach ($needle in @("read_build_presets", '"buildPresets"', "read_toolchain_dirs", '"toolchainDirs"')) {
+        if ($agentInspect -notmatch [regex]::Escape($needle)) { throw "Agent inspect missing $needle" }
+    }
+    $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
+    foreach ($needle in @("riscv-nuclei-elf", "extra_tool_dirs", "detect_toolchain(&detect_params)")) {
+        if ($agentMain -notmatch [regex]::Escape($needle)) { throw "Agent toolchain detection missing $needle" }
+    }
+    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    foreach ($needle in @("configure_preset", "effective_configure_preset", "buildPresets", "use_build_profiles")) {
+        if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing buildPreset support: $needle" }
+    }
+    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    foreach ($needle in @("effective_configure_preset", '"configure_preset"', '"extra_dirs"')) {
+        if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing $needle handling" }
+    }
+    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    if ($page -notmatch 'id="cfg-configure_preset"') { throw "workbench missing configure preset field" }
+    if ($page -notmatch 'd\.buildPresets') { throw "workbench missing buildPresets detection handling" }
 }
 
 Check "RISC-V toolchain detection wiring" {

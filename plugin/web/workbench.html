@@ -499,15 +499,16 @@
                   <span id="preset-saved-list"></span>
                   <button id="btn-preset-clear" class="small" title="Remove all saved manual presets (current preset stays)">Clear</button>
                 </div>
+                <label class="field" style="margin-top:6px"><span>Configure preset (optional; empty uses the current preset; available as <code>{configure_preset}</code>)</span><input id="cfg-configure_preset" class="wide mono" type="text" list="preset-options" placeholder="Optional; e.g. default" spellcheck="false"></label>
                 <div class="hint" id="default-info"></div>
                 <div class="hint" id="detected-info"></div>
                 <div class="row" style="margin:5px 0">
                   <button id="btn-redetect" title="Re-read project files; saved settings are kept">Re-detect project</button>
                 </div>
-                <p class="hint">Type preset names and press Enter or click Save preset to keep several presets; detected presets appear automatically in the suggestions and do not need to be saved again; <code>{preset}</code> always resolves to the currently selected value.</p>
+                <p class="hint">Type preset names and press Enter or click Save preset to keep several presets; detected configure presets and CMake build presets appear automatically in the suggestions. When build presets have different names from the configure preset (for example <code>default</code> + <code>dtrx</code>/<code>dttx</code>), select a build preset here and set the Configure preset separately; <code>{preset}</code> is the selected profile and <code>{configure_preset}</code> is the configure preset.</p>
                 <details class="hint">
                   <summary>Detection rules and command placeholders</summary>
-                  On first open the plugin reads <code>CMakePresets.json</code>, <code>.openidea/settings.toml</code>, <code>mcu-tools.toml</code>, <code>.vscode/launch.json</code>, <code>chips/</code> and root <code>Kconfig</code> read-only to fill defaults; edits are saved to plugin storage and never modify project files. Up to 32 manual presets are kept. Command placeholders: <code>{preset}</code> <code>{build_dir}</code> <code>{elf}</code> <code>{cc}</code> <code>{cxx}</code> <code>{gdb}</code>; arguments are split by spaces/quotes without a shell.
+                  On first open the plugin reads <code>CMakePresets.json</code> (configurePresets and buildPresets), <code>.openidea/settings.toml</code>, <code>mcu-tools.toml</code>, <code>.vscode/launch.json</code>, <code>chips/</code> and root <code>Kconfig</code> read-only to fill defaults; edits are saved to plugin storage and never modify project files. Up to 32 manual presets are kept. Command placeholders: <code>{preset}</code> <code>{configure_preset}</code> <code>{build_dir}</code> <code>{elf}</code> <code>{cc}</code> <code>{cxx}</code> <code>{gdb}</code>; arguments are split by spaces/quotes without a shell.
                 </details>
               </section>
               </div>
@@ -798,7 +799,7 @@
   const $ = (id) => document.getElementById(id);
   const send = (op, extra = {}) => window.embeddedUi.send(op, { ...extra });
 
-  const TEXT_FIELDS = ["build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "analyze_cmd", "build_cmd", "rebuild_cmd",
+  const TEXT_FIELDS = ["configure_preset", "build_dir", "elf_pattern", "configure_cmd", "menuconfig_cmd", "analyze_cmd", "build_cmd", "rebuild_cmd",
     "clean_cmd", "flash_cmd", "flash_file", "flash_address", "probe_rs_program", "jlink_device", "jlink_gdbserver",
     "probe_rs_chip", "probe_rs_chip_yaml", "gdb_path", "toolchain_gcc"];
   const NUM_FIELDS = ["debug_speed", "debug_port"];
@@ -813,6 +814,8 @@
 
   let cfg = null;
   let presets = [];
+  let profiles = [];
+  let buildPresets = [];
   let detectedActive = "";
   let detected = null;
   let onboardDismissed = false;
@@ -913,7 +916,7 @@
       }
     };
     for (const name of savedPresets()) add(name);
-    for (const name of presets) add(name);
+    for (const name of profiles) add(name);
     add(extra);
     return names;
   }
@@ -921,7 +924,7 @@
   function rememberPreset(target, name) {
     const clean = String(name || "").trim();
     if (!clean) return target;
-    if (presets.some((preset) => String(preset || "").trim().toLowerCase() === clean.toLowerCase())) {
+    if (profiles.some((preset) => String(preset || "").trim().toLowerCase() === clean.toLowerCase())) {
       return target;
     }
     const list = Array.isArray(target.saved_presets) ? target.saved_presets.slice() : [];
@@ -987,7 +990,7 @@
       return;
     }
     const current = String(cfg.preset || "").trim();
-    const isDetected = presets.some((preset) => String(preset || "").trim().toLowerCase() === name.toLowerCase());
+    const isDetected = profiles.some((preset) => String(preset || "").trim().toLowerCase() === name.toLowerCase());
     const wasSaved = savedPresets().some((item) => item.toLowerCase() === name.toLowerCase());
     const next = collectConfig();
     if (current === name && (isDetected || wasSaved)) {
@@ -1674,9 +1677,16 @@
     const compileCommands = detected && Array.isArray(detected.compileCommands) ? detected.compileCommands : [];
     const infoParts = [];
     if (detected && detected.root) infoParts.push(`Root: ${detected.root}`);
-    infoParts.push(presets.length
-      ? `Detected ${presets.length} preset${presets.length === 1 ? "" : "s"}${detectedActive ? ", active " + detectedActive : ""}`
-      : "No CMake presets detected (using the generic CMake command template; editable)");
+    const configureNames = presets.length ? presets.join(", ") : "none";
+    if (buildPresets.length) {
+      const activeNote = detectedActive ? `, active configure preset ${detectedActive}` : "";
+      const buildNames = buildPresets.map((preset) => preset.name).filter(Boolean);
+      infoParts.push(`Configure presets: ${configureNames}${activeNote} · Build presets (${buildNames.length}): ${buildNames.join(", ")}`);
+    } else {
+      infoParts.push(presets.length
+        ? `Detected ${presets.length} preset${presets.length === 1 ? "" : "s"}${detectedActive ? ", active " + detectedActive : ""}`
+        : "No CMake presets detected (using the generic CMake command template; editable)");
+    }
     if (compileCommands.length) infoParts.push(`compile_commands: ${compileCommands.slice(0, 2).join(", ")}`);
     $("detected-info").textContent = infoParts.join(" · ");
     $("serial-position").value = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
@@ -2777,7 +2787,16 @@
       case "detected": {
         const d = msg.detected || {};
         detected = d;
-        presets = (d.presets || []).map((p) => p.name).filter(Boolean);
+        const configureNames = (d.presets || []).map((p) => p.name).filter(Boolean);
+        const detectedBuildPresets = (d.buildPresets || [])
+          .filter((p) => p && p.name)
+          .map((p) => ({ ...p, name: String(p.name) }));
+        const buildNames = detectedBuildPresets.map((p) => p.name);
+        const useBuildProfiles = buildNames.length > 0
+          && (buildNames.some((name) => !configureNames.includes(name)) || (configureNames.length === 1 && buildNames.length > 1));
+        presets = configureNames;
+        buildPresets = useBuildProfiles ? detectedBuildPresets : [];
+        profiles = useBuildProfiles ? buildNames : configureNames;
         detectedActive = d.activeProfile || "";
         if (d.root) rootText = d.root;
         renderConfig();

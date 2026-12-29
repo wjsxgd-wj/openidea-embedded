@@ -403,8 +403,8 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 73 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list,
-  multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
+- Agent (`cargo test --workspace`, 75 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+  (including Nuclei prefix), project-supplied toolchain directories from CMakePresets, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets` inspection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
   RISC-V probe-rs YAML core/regions; no built-in target catalog), external template pack scanning/validation/reading,
@@ -412,8 +412,9 @@ Examples:
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 67 tests): response parsing, config defaults/detection merge/sanitize/template
-  expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}` included), editable preset/target_profile/toolchain fields
+- Plugin (`cd plugin; cargo test --release`, 68 tests): response parsing, config defaults/detection merge/sanitize/template
+  expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
+  separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
   settings persistence/connect overrides/agent `serial.open` parameters, quick-command export/import merge/dedupe/cap,
   ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, generic external-template
@@ -421,9 +422,9 @@ Examples:
   serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages, unsafe
   detected/configured ELF/flash paths rejected before agent requests.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists; `scripts/ui_smoke.mjs` drives
-  50 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, target, toolchain, registers/SP, memory
-  report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata, quick-command export/import,
-  English UI placement and serial position selector in the serial bar).
+  53 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target,
+  toolchain, registers/SP, memory report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata,
+  quick-command export/import, English UI placement and serial position selector in the serial bar).
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
   fake J-Link GDB servers plus a fake GDB/MI process through start/query/breakpoint/continue/halt/read-memory/disassembly/stop;

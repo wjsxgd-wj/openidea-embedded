@@ -7,6 +7,8 @@ use std::time::UNIX_EPOCH;
 pub fn project_inspect(root: &Path) -> Value {
     let presets_file = root.join("CMakePresets.json");
     let presets = read_presets(root, &presets_file);
+    let build_presets = read_build_presets(root, &presets_file);
+    let toolchain_dirs = read_toolchain_dirs(root, &presets_file);
     let (active_profile, enabled_presets) = read_ide_settings(root);
     let mcu_tools = read_mcu_tools(root);
     let compile_commands = find_compile_commands(root);
@@ -17,6 +19,8 @@ pub fn project_inspect(root: &Path) -> Value {
         "cmakeLists": root.join("CMakeLists.txt").is_file(),
         "sourceFiles": count_source_files(root),
         "presets": presets,
+        "buildPresets": build_presets,
+        "toolchainDirs": toolchain_dirs,
         "activeProfile": active_profile,
         "enabledPresets": enabled_presets,
         "mcuTools": mcu_tools,
@@ -433,6 +437,93 @@ fn read_presets(root: &Path, file: &Path) -> Vec<Value> {
         .collect()
 }
 
+fn resolve_preset_macros(root: &Path, value: &str) -> String {
+    let source_dir = forward_slashes(&root.to_string_lossy());
+    let with_source = value.replace("${sourceDir}", &source_dir);
+    // Resolve CMake preset `$env{VAR}` macros when the environment defines them.
+    let mut rest = with_source.as_str();
+    let mut expanded = String::with_capacity(with_source.len());
+    while let Some(open) = rest.find("$env{") {
+        expanded.push_str(&rest[..open]);
+        let after = &rest[open + 5..];
+        if let Some(close) = after.find('}') {
+            let name = &after[..close];
+            if let Ok(value) = std::env::var(name) {
+                expanded.push_str(&value);
+            }
+            rest = &after[close + 1..];
+        } else {
+            expanded.push_str(&rest[open..]);
+            rest = "";
+            break;
+        }
+    }
+    expanded.push_str(rest);
+    expanded
+}
+
+fn read_build_presets(root: &Path, file: &Path) -> Vec<Value> {
+    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let Some(list) = parsed.get("buildPresets").and_then(Value::as_array) else { return Vec::new() };
+    list.iter()
+        .filter_map(|preset| {
+            let name = preset.get("name").and_then(Value::as_str)?;
+            let targets = match preset.get("targets") {
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>(),
+                Some(Value::String(item)) => vec![item.clone()],
+                _ => Vec::new(),
+            };
+            let configure_preset = preset
+                .get("configurePreset")
+                .and_then(Value::as_str)
+                .map(|value| resolve_preset_macros(root, value));
+            Some(json!({
+                "name": name,
+                "displayName": preset.get("displayName").and_then(Value::as_str),
+                "description": preset.get("description").and_then(Value::as_str),
+                "configurePreset": configure_preset,
+                "targets": targets,
+                "configuration": preset.get("configuration").and_then(Value::as_str),
+            }))
+        })
+        .collect()
+}
+
+fn read_toolchain_dirs(root: &Path, file: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+    let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    let Some(list) = parsed.get("configurePresets").and_then(Value::as_array) else { return Vec::new() };
+    let mut dirs: Vec<String> = Vec::new();
+    for preset in list {
+        let Some(cache) = preset.get("cacheVariables").and_then(Value::as_object) else { continue };
+        for (key, value) in cache {
+            let key_upper = key.to_ascii_uppercase();
+            if !key_upper.contains("TOOLCHAIN") {
+                continue;
+            }
+            let Some(raw) = value.as_str().map(str::trim).filter(|value| !value.is_empty()) else { continue };
+            let resolved = resolve_preset_macros(root, raw);
+            let resolved = resolved.trim();
+            if resolved.is_empty() {
+                continue;
+            }
+            let normalized = forward_slashes(resolved);
+            if !dirs.iter().any(|existing| existing.eq_ignore_ascii_case(&normalized)) {
+                dirs.push(normalized);
+            }
+            if dirs.len() >= 16 {
+                return dirs;
+            }
+        }
+    }
+    dirs
+}
+
 fn read_ide_settings(root: &Path) -> (Option<String>, Value) {
     let file = root.join(".openidea").join("settings.toml");
     let Ok(text) = std::fs::read_to_string(file) else { return (None, Value::Null) };
@@ -543,6 +634,43 @@ mod tests {
         assert!(wildcard_match("app-?.elf", "app-1.elf"));
         assert!(!wildcard_match("app-?.elf", "app-12.elf"));
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reads_build_presets_and_toolchain_dirs() {
+        let dir = std::env::temp_dir().join(format!("openidea-inspect-build-presets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("CMakePresets.json"),
+            r#"{
+              "version": 3,
+              "configurePresets": [{
+                "name": "default",
+                "binaryDir": "${sourceDir}/build",
+                "cacheVariables": {"TOOLCHAIN_DIR": "${sourceDir}/../toolchain"}
+              }],
+              "buildPresets": [
+                {"name": "all", "configurePreset": "default"},
+                {"name": "dtrx", "displayName": "DTRX", "configurePreset": "default", "targets": ["AiReady_DTRX"]},
+                {"name": "dttx", "configurePreset": "default", "targets": "AiReady_DTTX"}
+              ]
+            }"#,
+        )
+        .unwrap();
+        let value = project_inspect(&dir);
+        assert_eq!(value["presets"][0]["name"], "default");
+        let build_presets = value["buildPresets"].as_array().unwrap();
+        assert_eq!(build_presets.len(), 3);
+        assert_eq!(build_presets[1]["name"], "dtrx");
+        assert_eq!(build_presets[1]["configurePreset"], "default");
+        assert_eq!(build_presets[1]["targets"][0], "AiReady_DTRX");
+        assert_eq!(build_presets[2]["targets"][0], "AiReady_DTTX");
+        assert_eq!(build_presets[0]["targets"].as_array().unwrap().len(), 0);
+        let dirs = value["toolchainDirs"].as_array().unwrap();
+        assert_eq!(dirs.len(), 1);
+        assert!(dirs[0].as_str().unwrap().ends_with("/toolchain"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
