@@ -101,20 +101,20 @@ openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
 
 本次 v0.2.5（本地验证构建，尚未上架）已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.2.5.oiplugin`（367,045 字节，已签名 by `wjsxgd`）
-- 插件包 SHA-256：`b9fe580f638372b0920c1fb0b8c24936a1fa5037d6b4a7dd89227f4e587cdba5`
+- `release-out/wjsxgd.embedded-0.2.5.oiplugin`（369,637 字节，已签名 by `wjsxgd`）
+- 插件包 SHA-256：`74d746c16aa54ab4b524b92db5b8b8a73ec6c72e3634984794432bbd04c299b5`
 - `release-out/openidea-embedded-targets-0.2.5.zip`（10,407 字节，包含 `targets/` 下 base 入门包、HC32F460/CIU32L0 及说明）
 - 目标包 SHA-256：`3bcab50a04df1691e01b6f4425977b85f8ffac87f954c75056a632079ec40907`
 - `release-out/openidea-embedded-templates-0.2.5.zip`（12,833 字节，包含 `templates/` 下通用 Cortex-M/RV32/RV64 模板包及说明）
 - 模板包 SHA-256：`250589cfcc1f190d5779eed22c9f2a90abc5d572767aa3ae40ad94c141723f95`
-- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,074,566 字节）
-- Windows Agent SHA-256：`53a1b108375990676e8e76937640e81dc9ec2ff4fd2e3d387ea2507b3cc22007`
-- `release-out/openidea-embedded-agent-linux-x86_64`（3,296,472 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
-- Linux Agent SHA-256：`d5b7c497a001f7744d050d3bcab1b57961b826e2f167cd77428ae5c21860d99c`
-- `release-out/openidea-embedded-bundle-0.2.5-windows-x64.zip`（2,181,925 字节，含 Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
-- Windows 组合包 SHA-256：`84f103d06311ef51651488626ac61ae4303a55eb5bd1671603707ec1d32c62a5`
-- `release-out/openidea-embedded-bundle-0.2.5-linux-x64.zip`（1,656,192 字节，含 Linux Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
-- Linux 组合包 SHA-256：`69dda2d727effbd32d6c4ec337b2105fc79323a43e94a01c2a85bd9aaa3c5f1b`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,079,679 字节）
+- Windows Agent SHA-256：`13866bdff8702aed90d9906142630168190cf6319e4b86521b1faf37274c0697`
+- `release-out/openidea-embedded-agent-linux-x86_64`（3,326,560 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
+- Linux Agent SHA-256：`8269df506fa3ab9ca77ca91962205911b59fc330066aec4d2165a723706b57d1`
+- `release-out/openidea-embedded-bundle-0.2.5-windows-x64.zip`（2,189,458 字节，含 Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
+- Windows 组合包 SHA-256：`1c76343243b0b57797bf2b0084519328a00cd244fe9b58ae0ab3a37e6ad078d7`
+- `release-out/openidea-embedded-bundle-0.2.5-linux-x64.zip`（1,674,048 字节，含 Linux Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
+- Linux 组合包 SHA-256：`92628c700d94fad3041aeac7ffea2a23651aae59329c10ab915d65307cd661fa`
 - `release-out/SHA256SUMS.txt`（包含上述全部资产）
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
@@ -180,7 +180,7 @@ suggest = ["CMakePresets.json", "mcu-tools.toml", "Kconfig", "chips"]
 [[versions]]
 version = "0.2.5"
 package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.5/wjsxgd.embedded-0.2.5.oiplugin"
-sha256 = "b9fe580f638372b0920c1fb0b8c24936a1fa5037d6b4a7dd89227f4e587cdba5"
+sha256 = "74d746c16aa54ab4b524b92db5b8b8a73ec6c72e3634984794432bbd04c299b5"
 
 [[versions]]
 version = "0.2.2"
