@@ -8,7 +8,7 @@ memory/static-analysis tools and an ANSI serial terminal** live in one `Embedded
 Project settings are auto-detected and nothing is tied to a specific firmware project.
 
 - Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62 and 0.1.63)
-- Current local version: **0.2.5** (verified locally; **not yet submitted to the marketplace** — wait for user verification; latest public GitHub release: `v0.2.4`)
+- Current version: **0.2.6** (security follow-up for marketplace PR #1219; GitHub Release `v0.2.6`; marketplace PR pending review)
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -249,8 +249,8 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
      `templates/` and `INSTALL.md` side by side, so target/template packs are found automatically after selecting that Agent;
    - Individual assets (for updates or custom layouts): `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or
      `openidea-embedded-agent-linux-x86_64` (Linux x86-64), `openidea-embedded-targets-<version>.zip` (e.g.
-     `openidea-embedded-targets-0.2.5.zip`) and `openidea-embedded-templates-<version>.zip` (e.g.
-     `openidea-embedded-templates-0.2.5.zip`);
+     `openidea-embedded-targets-0.2.6.zip`) and `openidea-embedded-templates-<version>.zip` (e.g.
+     `openidea-embedded-templates-0.2.6.zip`);
    - `SHA256SUMS.txt` to verify the downloads (`Get-FileHash -Algorithm SHA256` / `sha256sum`).
 
    When using the individual assets, unpack the Agent to a permanent location (optionally rename the Windows download to
@@ -516,10 +516,10 @@ Examples:
   wizard, OpenOCD / ST-Link / DAPLink / PyOCD backends, multi-project workspace, MCP/AI tool interface, 8051/STM8/MIPS
   and other architectures, ARMCC/ARMClang toolchains; also SVD peripheral view, serial HEX/search-highlight/save-path
   options, and P1 items WP5/WP7/WP8/WP9. These remain listed in `docs/SPECIFICATION.md` and
-  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.5.
+  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.6.
 - **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
   expressions; serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.2.5 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+- **Platforms**: the plugin UI is cross-platform; 0.2.6 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
   not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard

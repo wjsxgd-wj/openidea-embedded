@@ -1,7 +1,7 @@
 # OpenIDEA Embedded 插件与 Agent 规格说明书
 
-状态：0.2.5 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
-版本：0.2.5
+状态：0.2.6 实现基线（自动门禁通过；硬件/真串口验收由用户执行）
+版本：0.2.6
 目标仓库：`openidea-embedded`（<https://github.com/wjsxgd-wj/openidea-embedded>）
 正式落盘位置：`docs/SPECIFICATION.md`
 
@@ -35,7 +35,7 @@
 
 ## 3. 范围与优先级
 
-> 状态说明（0.2.5 本地基线）：P0 代码功能及下列 P1/P2 子集已实现并通过自动门禁；真实 J-Link/probe-rs/板卡/串口与 RISC-V 真机验收由用户执行；3.2/3.3 中明确标注“暂不实现”的项目保留为后续 AI/贡献者扩展范围，当前版本不投入开发。0.2.5 尚未提交插件市场。
+> 状态说明（0.2.6 本地基线）：P0 代码功能及下列 P1/P2 子集已实现并通过自动门禁；真实 J-Link/probe-rs/板卡/串口与 RISC-V 真机验收由用户执行；3.2/3.3 中明确标注“暂不实现”的项目保留为后续 AI/贡献者扩展范围，当前版本不投入开发。0.2.6 作为 PR #1219 审查意见的安全修复版已提交市场审核。
 
 ### 3.1 V1（必须完成 / P0）
 
@@ -53,7 +53,7 @@
 
 ### 3.2 V1.1（随后 / P1）
 
-已实现（0.2.5 本地增量）：
+已实现（0.2.6 本地增量）：
 - 通用自定义 shell 烧录命令（`flash_cmd` 自定义命令回退）。
 - 串口意外断连识别与可选自动重连（计划外提前完成；USB-CDC 复位断连依赖驱动上报断开事件，不保证区分复位原因）。
 
@@ -64,7 +64,7 @@
 
 ### 3.3 V2（按需 / P2）
 
-已实现（0.2.5 本地增量，自动门禁通过；真实工具/板卡待用户验证）：
+已实现（0.2.6 本地增量，自动门禁通过；真实工具/板卡待用户验证）：
 - **ELF 内存占用视图**：Config → Tools 直接解析当前 ELF（ELF32/64、大小端、section flags/符号表），显示 Flash/RAM/text/data/bss 汇总、sections 与最大符号；不依赖外部 `size`/`nm`，不要求工程调试脚本。
 - **静态分析**：可选 `analyze_cmd`（Cppcheck/clang-tidy 等），Config → Tools 一键运行，GCC 风格诊断进入 Output 并可点击跳转；`toolchain.detect` 报告 cppcheck / clang-tidy 可用性。
 - **RISC-V 最小工程脚手架（外部模板）**：模板与所有新工程文件内容都来自外部 `templates/<id>/template.json` 包，不再硬编码在插件或 Agent 中；内置仓库模板 `generic-cortex-m` / `generic-riscv32` / `generic-riscv64` 仅提供通用启动/链接骨架，引导页的 Template/Core 选项由模板 manifest 动态生成；`cmake/riscv-gcc.cmake` 多前缀探测，RISC-V RV32IMAC/ilp32 与 RV64IMAC/lp64 通过模板变量 `{{arch}}`/`{{abi}}` 渲染。真实 RISC-V 编译/烧录/调试由用户验证。

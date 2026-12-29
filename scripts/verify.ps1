@@ -199,8 +199,8 @@ Check "Deferred scope documented" {
     if ($spec -notmatch 'Keil MDK / IAR' -or $plan -notmatch 'Keil/IAR' -or $verification -notmatch '暂不实现范围') {
         throw "deferred items list is incomplete in SPEC / PRODUCTIZATION / VERIFICATION"
     }
-    if ($readme -notmatch 'not yet submitted to the marketplace' -or $readmeZh -notmatch '尚未提交插件市场') {
-        throw "README version status must clarify local 0.2.4 is not yet marketplace-submitted"
+    if ($readme -notmatch 'marketplace PR pending review' -or $readmeZh -notmatch '市场 PR 待审核') {
+        throw "README version status must clarify the current marketplace PR state"
     }
     $armTemplate = Get-Content (Join-Path $repo "templates\generic-cortex-m\template.json") -Raw
     $riscvTemplate = Get-Content (Join-Path $repo "templates\generic-riscv32\template.json") -Raw

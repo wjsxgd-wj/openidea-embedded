@@ -93,46 +93,46 @@ openidea-plugin keygen wjsxgd.key
 ```sh
 openidea-plugin build
 openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
-# 产出：wjsxgd.embedded-0.2.5.oiplugin
+# 产出：wjsxgd.embedded-0.2.6.oiplugin
 ```
 
 产物包内应包含：`plugin.toml`、`dist/plugin.wasm`、`web/*`、`icons/*`、`README.md`、`LICENSE`、
 `SIGNATURE.json`（`publisher` / `key` / `signature`）。
 
-本次 v0.2.5（本地验证构建，尚未上架）已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
+本次 v0.2.6（市场 PR #1219 审查意见修复版，待审核）已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.2.5.oiplugin`（369,637 字节，已签名 by `wjsxgd`）
-- 插件包 SHA-256：`74d746c16aa54ab4b524b92db5b8b8a73ec6c72e3634984794432bbd04c299b5`
-- `release-out/openidea-embedded-targets-0.2.5.zip`（10,407 字节，包含 `targets/` 下 base 入门包、HC32F460/CIU32L0 及说明）
+- `release-out/wjsxgd.embedded-0.2.6.oiplugin`（369,758 字节，已签名 by `wjsxgd`）
+- 插件包 SHA-256：`819f42805cc1fccc4030aee6bc090e734cc5665f6ac1e8ce50d285bfde7a95ec`
+- `release-out/openidea-embedded-targets-0.2.6.zip`（10,407 字节，包含 `targets/` 下 base 入门包、HC32F460/CIU32L0 及说明）
 - 目标包 SHA-256：`3bcab50a04df1691e01b6f4425977b85f8ffac87f954c75056a632079ec40907`
-- `release-out/openidea-embedded-templates-0.2.5.zip`（12,833 字节，包含 `templates/` 下通用 Cortex-M/RV32/RV64 模板包及说明）
+- `release-out/openidea-embedded-templates-0.2.6.zip`（12,833 字节，包含 `templates/` 下通用 Cortex-M/RV32/RV64 模板包及说明）
 - 模板包 SHA-256：`250589cfcc1f190d5779eed22c9f2a90abc5d572767aa3ae40ad94c141723f95`
-- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,079,679 字节）
-- Windows Agent SHA-256：`13866bdff8702aed90d9906142630168190cf6319e4b86521b1faf37274c0697`
-- `release-out/openidea-embedded-agent-linux-x86_64`（3,326,560 字节，在 WSL Debian 13 用 rustc 1.99.1 构建）
-- Linux Agent SHA-256：`8269df506fa3ab9ca77ca91962205911b59fc330066aec4d2165a723706b57d1`
-- `release-out/openidea-embedded-bundle-0.2.5-windows-x64.zip`（2,189,458 字节，含 Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
-- Windows 组合包 SHA-256：`1c76343243b0b57797bf2b0084519328a00cd244fe9b58ae0ab3a37e6ad078d7`
-- `release-out/openidea-embedded-bundle-0.2.5-linux-x64.zip`（1,674,048 字节，含 Linux Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
-- Linux 组合包 SHA-256：`92628c700d94fad3041aeac7ffea2a23651aae59329c10ab915d65307cd661fa`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,109,610 字节）
+- Windows Agent SHA-256：`a9cc0c6f5c513d8cfafa976350bb5f0a8f18d9ccf891869fce403a0c590c09ec`
+- `release-out/openidea-embedded-agent-linux-x86_64`（3,327,432 字节，在 WSL Debian 13 构建）
+- Linux Agent SHA-256：`4bfd59c19752b582a49ccda055be97193e229f3f21b864abcc7eb863104441ab`
+- `release-out/openidea-embedded-bundle-0.2.6-windows-x64.zip`（2,198,511 字节，含 Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
+- Windows 组合包 SHA-256：`5cbf0ebe70079d4550040a9c99ee23c9d5bf5729753ff9e442b03c12cb84872e`
+- `release-out/openidea-embedded-bundle-0.2.6-linux-x64.zip`（1,674,876 字节，含 Linux Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
+- Linux 组合包 SHA-256：`f868384ab4a998377b51955305ad09410eb9f1160b2dfc299ab71f16cbee756a`
 - `release-out/SHA256SUMS.txt`（包含上述全部资产）
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
 
-> 范围说明（2026-12-29）：0.2.5 在 0.2.4 基础上包含全英文 UI、Config 按用途拆分（Preset 重新检测/根目录、Build Toolchain、Debug 目标刷新、Tools 维护）、串口位置选择器移入串口栏、组合安装包（Windows/Linux）、`scripts/pre_review.ps1` 预审查，以及工程外 ELF/固件路径 containment 安全修复（U94）；Agent 不含内置 MCU target 表，全部目标/模板位于外部 `targets/`、`templates/` 文件包（`targets/base` 入门包、`templates/generic-*` 模板）。**Keil/IAR 导入、板卡/RTOS 示例模板库与在线模板市场、Live Watch、完整 .map/Callgraph/栈用量/单测运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等其它架构暂不实现**，保留在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md` 供后续 AI/贡献者实现。本地 0.2.5 尚未提交插件市场，需用户验证后再发布。
+> 范围说明（2026-12-29）：0.2.6 在 0.2.5 基础上修复市场审查 PR #1219 的安全阻塞项（U98）：自动工具链检测只探测可信 PATH / Windows 注册表 PATH，不再把工程 `CMakePresets.json` 的 `TOOLCHAIN*` 目录传给 Agent 执行；`project.inspect` 新增 `toolchainHints`（仅解析路径、不执行），工作台作为建议展示，用户点击提示按钮显式批准 resolved GCC/GDB 路径后才写入配置；Agent 增加 mock 进程运行器回归测试，插件/UI 同步增加不自动转发与显式应用测试。0.2.5 仍保留在 GitHub Release 历史中，但**不列入市场 registry**；市场条目保留 0.2.2 并追加 0.2.6。**Keil/IAR 导入、板卡/RTOS 示例模板库与在线模板市场、Live Watch、完整 .map/Callgraph/栈用量/单测运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等其它架构暂不实现**，保留在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md` 供后续 AI/贡献者实现。
 
 ## 4. 创建 GitHub Release
 
-在仓库 Releases 创建 tag（如 `v0.2.5`），上传同一版本的全部资产：
+在仓库 Releases 创建 tag（如 `v0.2.6`），上传同一版本的全部资产：
 
 ```
-wjsxgd.embedded-0.2.5.oiplugin
-openidea-embedded-targets-0.2.5.zip
-openidea-embedded-templates-0.2.5.zip
+wjsxgd.embedded-0.2.6.oiplugin
+openidea-embedded-targets-0.2.6.zip
+openidea-embedded-templates-0.2.6.zip
 openidea-embedded-agent-windows-x86_64.exe
 openidea-embedded-agent-linux-x86_64
-openidea-embedded-bundle-0.2.5-windows-x64.zip
-openidea-embedded-bundle-0.2.5-linux-x64.zip
+openidea-embedded-bundle-0.2.6-windows-x64.zip
+openidea-embedded-bundle-0.2.6-linux-x64.zip
 SHA256SUMS.txt
 ```
 
@@ -142,7 +142,7 @@ SHA256SUMS.txt
 生成校验和：
 
 ```sh
-shasum -a 256 wjsxgd.embedded-0.2.5.oiplugin openidea-embedded-targets-0.2.5.zip openidea-embedded-templates-0.2.5.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64 openidea-embedded-bundle-0.2.5-windows-x64.zip openidea-embedded-bundle-0.2.5-linux-x64.zip
+shasum -a 256 wjsxgd.embedded-0.2.6.oiplugin openidea-embedded-targets-0.2.6.zip openidea-embedded-templates-0.2.6.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64 openidea-embedded-bundle-0.2.6-windows-x64.zip openidea-embedded-bundle-0.2.6-linux-x64.zip
 ```
 
 注意：
@@ -178,9 +178,9 @@ repository = "https://github.com/wjsxgd-wj/openidea-embedded"
 suggest = ["CMakePresets.json", "mcu-tools.toml", "Kconfig", "chips"]
 
 [[versions]]
-version = "0.2.5"
-package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.5/wjsxgd.embedded-0.2.5.oiplugin"
-sha256 = "74d746c16aa54ab4b524b92db5b8b8a73ec6c72e3634984794432bbd04c299b5"
+version = "0.2.6"
+package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.6/wjsxgd.embedded-0.2.6.oiplugin"
+sha256 = "819f42805cc1fccc4030aee6bc090e734cc5665f6ac1e8ce50d285bfde7a95ec"
 
 [[versions]]
 version = "0.2.2"
