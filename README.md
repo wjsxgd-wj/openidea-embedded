@@ -7,8 +7,9 @@ development: **project configuration, CMake build, flashing, in-IDE GDB/MI debug
 memory/static-analysis tools and an ANSI serial terminal** live in one `Embedded` tool window.
 Project settings are auto-detected and nothing is tied to a specific firmware project.
 
-- Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62 and 0.1.63)
-- Current version: **0.2.6** (security follow-up for marketplace PR #1219; GitHub Release `v0.2.6`; marketplace PR pending review)
+- Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62, 0.1.63 and 0.1.64)
+- Current local version: **0.2.7** (unreleased local work: cJTAG support + `mcu-tools.toml` debug/flash metadata + workbench/Output UI improvements; latest public GitHub Release and marketplace version: `v0.2.6`, registry PR #1219 merged)
+- Build version: semver plus a 3-digit build segment (`0.2.7.001`, bumped by `scripts/release.ps1` from repo-root `BUILD_NUMBER`); Plugin and Agent versions are shown in the status bar and Config → Tools
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -32,8 +33,8 @@ Project settings are auto-detected and nothing is tied to a specific firmware pr
 +-----------------------------------------------------------------------------------+
 ```
 
-- Toolbar icons are inline SVG; separator bars sit before and after the debug button group; the gear opens the Config tab.
-- Always-available buttons: `Cancel` (abort the current job), `Flash`, `Build + Flash` (flashes only after a successful build), `menuconfig` (shown only when a template is configured).
+- Toolbar icons are inline SVG; Build/Flash/Debug actions are distinguished by icon colour only (neutral button border/background/text, no wrapper groups; `Cancel` sits independently after Flash/`Build + Flash`); the gear opens the Config tab.
+- Always-available buttons: `Flash`, `Build + Flash` (flashes only after a successful build), `menuconfig` (shown only when a template is configured); `Cancel` is enabled while a build/flash task is running.
 - Debug buttons enable/disable with state: `Debug` (start session) -> `Continue` -> `Halt` -> `Step Over / Step Into / Step Out` -> `Reset` (reset and halt) -> `Stop` (end the session).
 - The IDE **main toolbar** also gets command buttons with coloured in-package SVG icons:
   `Build`, `Clean`, `Flash`, `Debug`, `Halt`, `Step Over`, `Step Into`, `Step Out`, `Reset`, `Stop` (execution
@@ -56,12 +57,12 @@ to enable the generated `Debug` CMake preset for OpenIDEA's native build panel.
 | Debug | `debug_backend` | `jlink` (J-Link GDBServer) or `probe-rs` (`probe-rs gdb`) |
 | Debug | `jlink_device`, `jlink_gdbserver` | J-Link device name (e.g. `HC32F460xE`) and `JLinkGDBServerCL` path (auto-detected when empty) |
 | Debug | `probe_rs_chip`, `probe_rs_chip_yaml`, `probe_rs_program` | probe-rs target chip, optional custom chip-description YAML, probe-rs executable path |
-| Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG, kHz, port (0 = auto-pick a free loopback port, preferring 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
+| Debug | `debug_protocol`, `debug_speed`, `debug_port`, `gdb_path` | SWD/JTAG/cJTAG (cJTAG requires J-Link; probe-rs supports SWD/JTAG only), probe speed in kHz (shared by Flash and Debug: J-Link `-Speed` / probe-rs `--speed`), port (0 = auto-pick a free loopback port, preferring 2331/1337), GDB program (default `arm-none-eabi-gdb`) |
 | Debug | `debug_load`, `debug_reset_halt`, `debug_run_to_main`, `debug_build_before_start` | Whether to `load` the ELF after connecting, whether to reset and halt, whether to stop at `main` like a native run configuration, and optional Build-before-Debug (default off) |
 | Flash | `flash_backend`, `flash_file`, `flash_address`, `flash_erase`, `flash_reset`, `flash_run` | `command` (legacy project command), `auto`, `jlink`, or `probe-rs`; preferred artifact and .bin load address. New projects use Agent-native flash; probe-rs has one combined `--reset` option |
-| Target | Target profile selector / **Refresh targets** | All targets come from external target packs (`targets/<id>/target.json` + optional probe-rs YAML; schema 1/2, schema 2 supports multiple Flash/RAM regions); Agent has no built-in MCU table. `targets/base` is an ordinary editable starter pack; selecting a profile fills core, device/chip and primary memory layout; values remain editable |
+| Target | Target profile selector / **Refresh targets** | All targets come from external target packs (`targets/<id>/target.json` + optional probe-rs YAML; schema 1/2, schema 2 supports multiple Flash/RAM regions); Agent has no built-in MCU table. `targets/base` is an ordinary editable starter pack; selecting a profile fills core, device/chip and primary memory layout; values remain editable; recently selected profiles/chips (`target_history`) and presets (`preset_history`) are remembered per project (up to 16, newest first) and listed first in the toolbar/Config suggestions |
 | New project | External template packs / **Refresh templates** | Files and Core options come from `templates/<id>/template.json` + files (`templates/README.md`); repo packs include generic Cortex-M, RISC-V RV32 and RV64. No template text or core list is hardcoded in plugin/Agent; rendered by the plugin with `{{placeholder}}` substitution and written only after confirmation |
-| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_data_bits`, `serial_parity`, `serial_stop_bits`, `serial_flow_control`, `serial_dtr`, `serial_rts`, `serial_auto_reconnect`, `serial_line_ending`, `serial_command_gap_ms`, `serial_idle_ms` | Serial pane position `right` / `bottom` / `tab`; default port/baud/line format (5–8 data bits, None/Even/Odd parity, 1/2 stop bits, None/Software/Hardware flow control, DTR/RTS), auto-reconnect after unexpected disconnect, line ending, TX pacing and RX-quiet wait — all editable in the serial pane's **⚙ 参数** panel |
+| Serial | `serial_position`, `serial_port`, `serial_baud`, `serial_baud_history`, `serial_data_bits`, `serial_parity`, `serial_stop_bits`, `serial_flow_control`, `serial_dtr`, `serial_rts`, `serial_auto_reconnect`, `serial_line_ending`, `serial_command_gap_ms`, `serial_idle_ms` | Serial pane position `right` / `bottom` / `tab`; default port/baud/line format (5–8 data bits, None/Even/Odd parity, 1/2 stop bits, None/Software/Hardware flow control, DTR/RTS), auto-reconnect after unexpected disconnect, line ending, TX pacing and RX-quiet wait — all editable in the serial pane's **⚙ 参数** panel |
 | Serial | `serial_quick_visible`, `serial_quick_commands` | Quick-command column visibility and entries with `name` / `text` / `ending` (`CRLF` / `LF` / `NONE`); export/import JSON buttons in the column header |
 
 **Auto-detection (read-only)**: on first project open the Agent's `project.inspect` reads
@@ -80,6 +81,13 @@ probes trusted PATH / Windows-registry installations; project `TOOLCHAIN*` direc
 a hint explicitly applies its resolved GCC/GDB path. `{cc}` can be used
 in Configure/Build commands. `Re-detect project` re-reads the project files.
 
+Optional project metadata in `mcu-tools.toml` provides generic debug/flash defaults (no
+chip hardcoding in the plugin): `[debug]` accepts `backend` (`jlink`/`probe-rs`), `device`
+(J-Link device), `protocol` (`swd`/`jtag`/`cjtag`), `speed` (kHz) and `probe_rs_chip`;
+`[flash]` accepts `backend` (`jlink`/`probe-rs`/`auto`/`command`), `file`, `address`, and
+`erase`/`reset`/`run` booleans. Detection only fills default/empty fields; unsafe project
+artifact paths are rejected and user-edited values are preserved.
+
 ### 1.3 Build / flash jobs
 
 - Every job runs as a child process in the Agent and **streams** stdout/stderr to the Output tab; it can be cancelled with `Cancel`.
@@ -90,8 +98,12 @@ in Configure/Build commands. `Re-detect project` re-reads the project files.
   `... --target flash` custom command; the new-project wizard configures Agent-native J-Link Commander /
   `probe-rs download` flashing instead (including external target-pack YAML resolution) and does not write a
   CMake flash target or debug scripts into the project.
-- Build output is parsed for GCC/Clang `file:line[:col]: error|warning|note` diagnostics shown above the log;
-  `compile_commands.json` locations are detected and reported in Config.
+- Build/flash output is parsed for GCC/Clang `file:line[:col]: error|warning|note` diagnostics shown above the log;
+  log lines with error/failure/abort/cancel keywords are highlighted red with a `✖` prefix, warnings amber with `⚠`,
+  and OK/success/done/completed/verified/build-target lines green with `✔` (appended as plain-text DOM nodes, so log
+  HTML is never interpreted and copy keeps literal text; filename-like tokens such as `failed.c`/`done.c.obj` stay
+  neutral); click in the Output log and use `Ctrl+A` to select the log text and `Ctrl+C` to copy it (a drag selection
+  copies only the selected text); `compile_commands.json` locations are detected and reported in Config.
 - J-Link tool auto-discovery: `JLinkGDBServerCL` and J-Link Commander (`JLink.exe` / `JLinkExe`) are located from
   `JLINK_GDBSERVER` / `JLINK` / `JLINK_INSTALL_PATH`, the SEGGER Windows registry
   `SOFTWARE\SEGGER\J-Link\InstallPath` (`HKLM`/`HKCU`, including `WOW6432Node`), standard
@@ -102,8 +114,8 @@ in Configure/Build commands. `Re-detect project` re-reads the project files.
 
 One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i=mi <elf>`**, with the Agent parsing MI records and forwarding them.
 
-- **J-Link backend**: `JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG -speed <kHz> -port <port> -LocalhostOnly 1 -nogui`; reset/halt uses separate `monitor reset` + `monitor halt` commands (J-Link rejects `monitor reset halt`).
-- **probe-rs backend**: `probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`. External target packs supply the chip-description YAML automatically when the chip is not in probe-rs' built-in table.
+- **J-Link backend**: `JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG|cJTAG -speed <kHz> -port <port> -LocalhostOnly 1 -nogui` (plus `-JTAGConf -1,-1` for JTAG/cJTAG); reset/halt uses separate `monitor reset` + `monitor halt` commands (J-Link rejects `monitor reset halt`). J-Link flash mirrors the EIDE Commander flow: `-ExitOnError 1 -AutoConnect 1 -Device <device> -If SWD|JTAG|cJTAG -Speed <kHz> -CommandFile <script>` (plus `-JTAGConf -1,-1` for JTAG/cJTAG); the script only runs `r`, `halt`, optional `erase`, `loadfile` (BIN with `,0x<address>`), optional `r`, optional `go`, `exit` — it does not re-select the interface or add a second `connect`.
+- **probe-rs backend**: `probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`. probe-rs does not support cJTAG; cJTAG requests fail with a clear error instead of falling back to SWD. External target packs supply the chip-description YAML automatically when the chip is not in probe-rs' built-in table.
 - The Agent waits for the server (up to 20 s; early exit includes the server log tail), then starts GDB with
   `-target-select extended-remote`, optionally `load`s the ELF, optionally halts/continues, and queries stack/variables/registers/breakpoints. GDB/server crashes clean up the other process and release the session.
 - Supported actions: start/continue/halt, step over/into/out, reset and halt, **reset-to-main (`Main`)**, stop, refresh, breakpoints (`file:line` or function, plus condition/log message/enabled/disabled metadata), **Run to Cursor** (temporary breakpoint, editor context menu / `Ctrl+Alt+F10`), Watch, Memory, read-only Disassembly, frame selection, and **Build before Debug** (optional).
@@ -118,12 +130,14 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 ### 1.5 Serial terminal
 
 - Three positions: **right** (default, 50% of the workspace width, draggable splitter), **bottom**, or **main-area tab**.
-- Connection: port dropdown + refresh (USB adapters show VID:PID/manufacturer/product/serial number in the **⚙ 参数** panel), baud dropdown (9600...2000000, custom values accepted), connect/disconnect, status message showing the effective framing (e.g. `8N1`). The **⚙ 参数** panel in the serial pane configures data bits (5–8), parity (None/Even/Odd), stop bits (1/2), flow control (None / Software XON-XOFF / Hardware RTS-CTS), DTR/RTS toggles (useful for auto-reset/download circuits; RTS is owned by the driver under hardware flow control), optional **断线重连** (up to 5 retries with 1–5 s backoff after unexpected disconnect; manual Disconnect never retries), and TX gap / RX-idle pacing. Changing connection parameters takes effect on reconnect. A 6-second timeout resets both the page and plugin state; unexpected disconnects release the Agent session/threads and allow immediate or automatic reconnect. A single command is sent immediately; back-to-back queued commands use the TX gap / RX-idle pacing.
+- Connection: port dropdown + refresh (USB adapters show VID:PID/manufacturer/product/serial number in the **⚙ 参数** panel), baud input with a ▾ common-rate menu (9600...2000000) and custom values (300...4000000 accepted), connect/disconnect, status message showing the effective framing (e.g. `8N1`). The **⚙ 参数** panel in the serial pane configures data bits (5–8), parity (None/Even/Odd), stop bits (1/2), flow control (None / Software XON-XOFF / Hardware RTS-CTS), DTR/RTS toggles (useful for auto-reset/download circuits; RTS is owned by the driver under hardware flow control), optional **断线重连** (up to 5 retries with 1–5 s backoff after unexpected disconnect; manual Disconnect never retries), and TX gap / RX-idle pacing. Changing connection parameters takes effect on reconnect. A 6-second timeout resets both the page and plugin state; unexpected disconnects release the Agent session/threads and allow immediate or automatic reconnect. A single command is sent immediately; back-to-back queued commands use the TX gap / RX-idle pacing.
 - Terminal: **ANSI colours** (SGR reset/bold/dim/italic/underline/inverse, 30-37/90-97 foreground, 40-47/100-107 background,
   `38;5;n` 256-colour and `38;2;r;g;b` true-colour, palette adapted to the IDE light/dark theme), timestamps toggle,
   auto-follow, pause rendering (buffers in background), keyword filter, clear, save log (written to the plugin directory and
   opened in the editor), and mirroring to the native Output channel `embedded-serial` (plain text with ANSI stripped,
-  escape sequences split across chunks handled correctly).
+  escape sequences split across chunks handled correctly). Click in the serial receive log and use `Ctrl+A` to select
+  all receive text and `Ctrl+C` to copy the selection (or the whole log when nothing is selected); copies stay limited
+  to the focused log pane.
 - TX box: multi-line textarea (~4 lines by default), one-click expand/collapse, resizable from the bottom-right corner;
   `Enter` sends, `Shift+Enter` inserts a newline; line ending CRLF / LF / none; `↑`/`↓` recall up to 50 session commands
   (draft preserved).
@@ -245,7 +259,7 @@ The plugin id is `wjsxgd.embedded` (publisher `wjsxgd`). The `.oiplugin` package
    (<https://github.com/wjsxgd-wj/openidea-embedded/releases>):
    - **Recommended one-download bundle**: `openidea-embedded-bundle-<version>-windows-x64.zip` or
      `openidea-embedded-bundle-<version>-linux-x64.zip`; extract it to one permanent folder (for example
-     `D:\armtools\openideaEmbeded\`). It contains the Agent executable, `wjsxgd.embedded-<version>.oiplugin`, `targets/`,
+     `C:\Tools\openidea-embedded\`). It contains the Agent executable, `wjsxgd.embedded-<version>.oiplugin`, `targets/`,
      `templates/` and `INSTALL.md` side by side, so target/template packs are found automatically after selecting that Agent;
    - Individual assets (for updates or custom layouts): `openidea-embedded-agent-windows-x86_64.exe` (Windows x86-64) or
      `openidea-embedded-agent-linux-x86_64` (Linux x86-64), `openidea-embedded-targets-<version>.zip` (e.g.
@@ -406,8 +420,8 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 75 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
-  (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets` inspection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
+- Agent (`cargo test --workspace`, 80 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+  (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets`/`mcu-tools.toml` debug+flash metadata inspection, cJTAG J-Link Flash/Debug arguments and probe-rs rejection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
   RISC-V probe-rs YAML core/regions; no built-in target catalog), external template pack scanning/validation/reading,
@@ -415,7 +429,7 @@ Examples:
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 69 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 77 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
   separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
@@ -423,10 +437,10 @@ Examples:
   ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, generic external-template
   rendering/validation (Cortex-M/RISC-V repo templates, CMake configure+build when toolchain available),
   serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages, unsafe
-  detected/configured ELF/flash paths rejected before agent requests, and `toolchain.detect` requests never forwarding project toolchain hints.
+  detected/configured ELF/flash paths rejected before agent requests, `toolchain.detect` requests never forwarding project toolchain hints, cJTAG protocol support and probe-rs cJTAG rejection, `mcu-tools.toml` debug/flash default prefill, and selected-preset preference when multiple build artifacts match.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists; `scripts/ui_smoke.mjs` drives
-  55 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target,
-  project toolchain hints applied only on explicit click, toolchain, registers/SP, memory report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata,
+  74 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target, recent target/preset ordering, toolbar and Config preset list sync, saved serial pane position restore, old-Agent version warning, project toolchain hints applied only on explicit click, cJTAG protocol option, directly editable bounded numeric inputs including custom serial baud history and common-rate menu, Plugin/Agent version display, visible button chrome on action buttons,
+  Build/Flash/Debug actions color-coded by icon only (neutral button border/background/text; no wrapper groups; Cancel independent), inline Embedded title/toolbar, Output log error/warn/ok line highlighting with icons, filename-safe matching (including hyphenated names), DOM text escaping and incremental append/reclassification with 400k cap trimming, Output right-click Clear output, Output and serial receive log click + Ctrl+A select-all and Ctrl+C copy (pane-isolated), collapsible help rows, toolchain, registers/SP, memory report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata/saved custom baud rates,
   quick-command export/import, English UI placement and serial position selector in the serial bar).
 - Hardware-free simulated stress (`scripts/stress_agent.py`):
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` drives fake probe-rs (attach + native pre-flash) and
@@ -516,10 +530,10 @@ Examples:
   wizard, OpenOCD / ST-Link / DAPLink / PyOCD backends, multi-project workspace, MCP/AI tool interface, 8051/STM8/MIPS
   and other architectures, ARMCC/ARMClang toolchains; also SVD peripheral view, serial HEX/search-highlight/save-path
   options, and P1 items WP5/WP7/WP8/WP9. These remain listed in `docs/SPECIFICATION.md` and
-  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.6.
+  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.7.
 - **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
   expressions; serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.2.6 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+- **Platforms**: the plugin UI is cross-platform; 0.2.7 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
   not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard

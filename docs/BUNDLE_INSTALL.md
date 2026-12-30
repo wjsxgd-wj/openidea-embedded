@@ -17,12 +17,12 @@ them over the network.
 ## Windows
 
 1. Extract the whole archive to a permanent folder, for example
-   `D:\armtools\openideaEmbeded\`.
+   `C:\Tools\openidea-embedded\`.
 
    The folder must contain:
 
    ```text
-   D:\armtools\openideaEmbeded\
+   C:\Tools\openidea-embedded\
    ├─ openidea-embedded-agent-windows-x86_64.exe
    ├─ wjsxgd.embedded-<version>.oiplugin
    ├─ targets\

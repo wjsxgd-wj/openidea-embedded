@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97", "U98")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97", "U98", "U99", "U100", "U101", "U102", "U103", "U104", "U105", "U106", "U107")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -199,8 +199,8 @@ Check "Deferred scope documented" {
     if ($spec -notmatch 'Keil MDK / IAR' -or $plan -notmatch 'Keil/IAR' -or $verification -notmatch '暂不实现范围') {
         throw "deferred items list is incomplete in SPEC / PRODUCTIZATION / VERIFICATION"
     }
-    if ($readme -notmatch 'marketplace PR pending review' -or $readmeZh -notmatch '市场 PR 待审核') {
-        throw "README version status must clarify the current marketplace PR state"
+    if ($readme -notmatch 'PR #1219.*merged' -or $readmeZh -notmatch 'PR #1219.*已合并') {
+        throw "README version status must reflect that marketplace PR #1219 is merged"
     }
     $armTemplate = Get-Content (Join-Path $repo "templates\generic-cortex-m\template.json") -Raw
     $riscvTemplate = Get-Content (Join-Path $repo "templates\generic-riscv32\template.json") -Raw
@@ -340,7 +340,7 @@ Check "CMake build preset and toolchain hint wiring" {
         if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing buildPreset support: $needle" }
     }
     $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    foreach ($needle in @("effective_configure_preset", '"configure_preset"', "toolchain_detect_params", "toolchain_detect_does_not_forward_project_toolchain_hints")) {
+    foreach ($needle in @("effective_configure_preset", '"configure_preset"', "toolchain_detect_params", "toolchain_detect_does_not_forward_project_toolchain_hints", "selected_preset_prefers_matching_artifact_among_multiple_matches")) {
         if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing $needle handling" }
     }
     $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
@@ -349,6 +349,27 @@ Check "CMake build preset and toolchain hint wiring" {
     foreach ($needle in @('id="project-toolchain-hints"', "renderToolchainHints", "applyToolchainHint", "toolchainHints", "not executed automatically")) {
         if ($page -notmatch [regex]::Escape($needle)) { throw "workbench missing project toolchain hint UI: $needle" }
     }
+}
+
+Check "cJTAG and mcu-tools metadata wiring" {
+    $agentFlash = Get-Content (Join-Path $repo "agent\src\flash.rs") -Raw
+    $agentDebug = Get-Content (Join-Path $repo "agent\src\debug.rs") -Raw
+    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
+    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    foreach ($needle in @("cJTAG", "-JTAGConf", "probe-rs does not support cJTAG", "jlink_cjtag_flash_uses_jtagconf_and_cjtag_script", "probe_rs_rejects_cjtag_flash_instead_of_falling_back_to_swd")) {
+        if ($agentFlash -notmatch [regex]::Escape($needle)) { throw "Agent flash missing cJTAG support/test: $needle" }
+    }
+    foreach ($needle in @("cjtag", "probe-rs does not support cJTAG", "jlink_gdbserver_cjtag_uses_jtagconf_and_probe_rs_rejects_cjtag")) {
+        if ($agentDebug -notmatch [regex]::Escape($needle)) { throw "Agent debug missing cJTAG support/test: $needle" }
+    }
+    foreach ($needle in @("debugProtocol", "debugDevice", "debugSpeed", "debugProbeRsChip", "flashBackend", "flashFile", "flashAddress", "flashErase", "flashReset", "flashRun")) {
+        if ($agentInspect -notmatch $needle) { throw "Agent inspect missing mcu-tools metadata field: $needle" }
+    }
+    foreach ($needle in @("cjtag", "debugProtocol", "debugDevice", "debugSpeed", "flashBackend", "mcu_tools_metadata_prefills_cjtag_jlink_and_flash_settings")) {
+        if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing cJTAG/mcu-tools handling: $needle" }
+    }
+    if ($page -notmatch '<option value="cjtag">cJTAG') { throw "workbench missing cJTAG protocol option" }
 }
 
 Check "RISC-V toolchain detection wiring" {
@@ -385,9 +406,55 @@ Check "RISC-V toolchain detection wiring" {
     if ($page -notmatch 'grid-template-columns:\s*minmax\(') {
         throw "Config field labels must render to the left of controls"
     }
+    $manifest = Get-Content (Join-Path $pluginDir "plugin.toml") -Raw
+    if ($manifest -notmatch '(?ms)\[\[contributes\.views\]\].*?id\s*=\s*"embedded\.workbench".*?header\s*=\s*"none"') {
+        throw "workbench view must use header = none to render its own inline Embedded header"
+    }
+    if ($page -notmatch 'id="view-title">Embedded<' -or $page -notmatch 'id="output-context-menu"' -or $page -notmatch 'id="ctx-clear-output"' -or $page -notmatch 'function clearBuildOutput') {
+        throw "workbench missing inline Embedded title or Output Clear-context menu"
+    }
+    if ($page -notmatch 'function classifyLogLine' -or $page -notmatch 'function appendBuildLogChunk' -or $page -notmatch 'function setLogLineElement' -or $page -notmatch '\.log-line\.log-error::before' -or $page -notmatch '\.log-line\.log-warn::before' -or $page -notmatch '\.log-line\.log-ok::before') {
+        throw "workbench output log must highlight error/warn/ok lines with icons incrementally"
+    }
+    if ($page -match 'renderBuildLogHtml' -or $page -match '\.innerHTML\s*=\s*renderBuild') {
+        throw "workbench output log must not rebuild the whole HTML on every append"
+    }
+    if ($page -notmatch 'details\.hint\s*\{' -or $page -notmatch 'button\.small\s*\{') {
+        throw "workbench missing highlighted interactive control styles"
+    }
+    if ($page -match 'type="number"') { throw "workbench numeric fields must be directly editable text inputs" }
+    foreach ($needle in @('function clampBoundedNumeric', 'data-min="100"', 'data-max="50000"', 'data-min="0"', 'data-max="65535"', 'data-max="5000"', 'data-min="300"', 'data-max="4000000"', 'id="btn-baud-presets"', 'id="baud-menu"', 'id="version-info"', 'id="version-detail"', 'agentVersionMissing', 'function selectCopyAreaContents', 'function copyPlainText', 'id="tab-output" class="tabpane" tabindex="0"', 'id="serial-log-wrap" tabindex="0"', 'function recentValues', 'function rememberRecent', 'preset_history', 'target_history', 'dataset.applied', 'Probe speed kHz (100–50000; Flash &amp; Debug)')) {
+        if ($page -notmatch [regex]::Escape($needle)) { throw "workbench numeric/version/copy/recent wiring missing: $needle" }
+    }
+    if ($page -match 'baud-options') { throw "serial baud must not use a redundant native datalist" }
+    $buildNumberPath = Join-Path $repo 'BUILD_NUMBER'
+    if (-not (Test-Path -LiteralPath $buildNumberPath)) { throw "BUILD_NUMBER missing" }
+    if ((Get-Content -Raw -LiteralPath $buildNumberPath).Trim() -notmatch '^\d{3}$') { throw "BUILD_NUMBER must be exactly 3 digits" }
+    $agentMain = Get-Content (Join-Path $repo 'agent\src\main.rs') -Raw
+    if ($agentMain -notmatch 'fn agent_version\(\)' -or $agentMain -notmatch 'include_str!\("\.\./\.\./BUILD_NUMBER"\)' -or $agentMain -notmatch '"agentVersion": agent_version\(\)' -or $agentMain -notmatch 'job_timeout_terminates_a_hung_process') {
+        throw "Agent build version or job-timeout wiring missing"
+    }
+    $agentJobs = Get-Content (Join-Path $repo 'agent\src\jobs.rs') -Raw
+    if ($agentJobs -notmatch 'timeoutMs' -or $agentJobs -notmatch 'timedOut' -or $agentJobs -notmatch 'kill_process_tree') {
+        throw "Agent job timeout/tree-kill wiring missing"
+    }
+    $agentFlash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
+    if ($agentFlash -notmatch 'timeoutMs' -or $agentFlash -notmatch '120_000') {
+        throw "Agent flash timeout wiring missing"
+    }
     $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
-    foreach ($needle in @("target_profile", "toolchain_family", "toolchain_gcc", "saved_presets")) {
+    foreach ($needle in @("target_profile", "target_history", "preset_history", "toolchain_family", "toolchain_gcc", "saved_presets", "serial_baud_history", "mcu_tools_prefilled")) {
         if ($pluginConfig -notmatch $needle) { throw "config missing $needle persistence" }
+    }
+    if ($page -notmatch 'serial_baud_history' -or $page -notmatch 'customBaudHistory') {
+        throw "workbench missing saved custom baud history wiring"
+    }
+    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    foreach ($needle in @("fn on_agent_stopped", "stale_agent_handle_is_replaced_on_next_event", "agent_write_failure_clears_session_and_next_event_restarts_agent", "mcu_tools_metadata_prefills_only_once_and_preserves_user_choices", "version_state_clears_on_agent_stop_and_ping_failure", "mcu_tools_prefilled", "fn plugin_version()", "Pending::Version", "agent_version_missing", "speed={}")) {
+        if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing stale-Agent recovery or version wiring/test: $needle" }
+    }
+    if ($pluginLib -notmatch [regex]::Escape('include_str!("../../BUILD_NUMBER")')) {
+        throw "plugin missing BUILD_NUMBER include"
     }
 }
 

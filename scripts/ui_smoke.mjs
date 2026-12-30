@@ -40,7 +40,7 @@ const testScript = String.raw`
   const lastSave = () => [...sent()].reverse().find((item) => item.op === "config.save");
 
   const baseConfig = {
-    preset: "", default_preset: "", saved_presets: [], target_profile: "",
+    preset: "", default_preset: "", saved_presets: [], preset_history: [], target_profile: "", target_history: [],
     toolchain_family: "auto", toolchain_gcc: "",
     build_dir: "build", elf_pattern: "{build_dir}/*.elf", elf_file: "",
     configure_cmd: "cmake -S . -B {build_dir}", menuconfig_cmd: "", analyze_cmd: "",
@@ -103,10 +103,155 @@ const testScript = String.raw`
     check("Config has 5 left tabs", document.querySelectorAll(".cfg-tab").length === 5, document.querySelectorAll(".cfg-tab").length);
     document.querySelector('.cfg-tab[data-cfg-tab="build"]').click();
     check("Build left tab switches pane", document.querySelector('.cfg-pane.active')?.dataset.cfgPane === "build", document.querySelector('.cfg-pane.active')?.dataset.cfgPane);
+    const numericIds = ["cfg-debug_speed", "cfg-debug_port", "serial-tx-gap", "serial-idle", "serial-baud"];
+    check("Numeric inputs are directly editable text fields with explicit bounds",
+      numericIds.every((id) => $(id).tagName === "INPUT" && $(id).type === "text" && !$(id).disabled && !$(id).readOnly &&
+        !$(id).hasAttribute("pattern") && !$(id).hasAttribute("maxlength")) &&
+      $("cfg-debug_speed").dataset.min === "100" && $("cfg-debug_speed").dataset.max === "50000" &&
+      $("cfg-debug_port").dataset.min === "0" && $("cfg-debug_port").dataset.max === "65535" &&
+      $("serial-tx-gap").dataset.min === "0" && $("serial-tx-gap").dataset.max === "5000" &&
+      $("serial-idle").dataset.min === "0" && $("serial-idle").dataset.max === "5000" &&
+      $("serial-baud").dataset.min === "300" && $("serial-baud").dataset.max === "4000000" &&
+      !$("serial-baud").hasAttribute("list") && !document.getElementById("baud-options"),
+      JSON.stringify(numericIds.map((id) => [id, $(id)?.type, $(id)?.disabled, $(id)?.readOnly, $(id)?.getAttribute("pattern"), $(id)?.dataset.min, $(id)?.dataset.max])));
+    const typeNumeric = (id, raw) => {
+      const el = $(id);
+      el.focus();
+      el.value = raw;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+      return el.value;
+    };
+    const directSpeed = typeNumeric("cfg-debug_speed", "12345");
+    const clampSpeedHigh = typeNumeric("cfg-debug_speed", "999999");
+    const clampSpeedLow = typeNumeric("cfg-debug_speed", "5");
+    const portAuto = typeNumeric("cfg-debug_port", "0");
+    const portLow = typeNumeric("cfg-debug_port", "80");
+    const portHigh = typeNumeric("cfg-debug_port", "99999");
+    const gapDirect = typeNumeric("serial-tx-gap", "4321");
+    const gapHigh = typeNumeric("serial-tx-gap", "9999");
+    const idleLow = typeNumeric("serial-idle", "0");
+    const idleHigh = typeNumeric("serial-idle", "9999");
+    const baudCustom = typeNumeric("serial-baud", "250000");
+    const baudLow = typeNumeric("serial-baud", "100");
+    const baudHigh = typeNumeric("serial-baud", "9999999");
+    const fullWidthSpeed = typeNumeric("cfg-debug_speed", "１２３４５");
+    const baudSaved = lastSave();
+    const savedBaudHistory = Array.isArray(baudSaved?.config?.serial_baud_history) ? baudSaved.config.serial_baud_history : [];
+    check("Numeric inputs accept direct typing and clamp to min/max bounds",
+      directSpeed === "12345" && clampSpeedHigh === "50000" && clampSpeedLow === "100" &&
+      portAuto === "0" && portLow === "1024" && portHigh === "65535" &&
+      gapDirect === "4321" && gapHigh === "5000" && idleLow === "0" && idleHigh === "5000" &&
+      baudCustom === "250000" && baudLow === "300" && baudHigh === "4000000" &&
+      fullWidthSpeed === "12345" &&
+      savedBaudHistory.includes(250000) && savedBaudHistory.includes(300) && savedBaudHistory.includes(4000000),
+      JSON.stringify({ directSpeed, clampSpeedHigh, clampSpeedLow, portAuto, portLow, portHigh, gapDirect, gapHigh, idleLow, idleHigh, baudCustom, baudLow, baudHigh, fullWidthSpeed, savedBaudHistory }));
+    typeNumeric("cfg-debug_speed", "8000");
+    typeNumeric("cfg-debug_port", "0");
+    typeNumeric("serial-tx-gap", "60");
+    typeNumeric("serial-idle", "50");
+    typeNumeric("serial-baud", "115200");
+    push({ type: "config", config: { ...baseConfig, serial_baud: 115200, serial_baud_history: [115200, 1900, 250000, 4000000] } });
+    $("btn-baud-presets").click();
+    const baudMenuItems = [...document.querySelectorAll("#baud-menu button")].map((item) => item.textContent);
+    const baudMenuLabel = document.querySelector("#baud-menu .menu-label")?.textContent || "";
+    const baudMenuOpen = !$("baud-menu").classList.contains("hidden");
+    [...document.querySelectorAll("#baud-menu button")].find((item) => item.textContent === "230400").click();
+    check("Common baud rate menu offers standard and saved custom values and applies selection",
+      baudMenuOpen && baudMenuLabel === "Saved custom" &&
+      baudMenuItems.includes("9600") && baudMenuItems.includes("115200") && baudMenuItems.includes("2000000") &&
+      baudMenuItems.includes("1900") && baudMenuItems.includes("250000") && baudMenuItems.includes("4000000") &&
+      $("serial-baud").value === "230400" && $("baud-menu").classList.contains("hidden"),
+      JSON.stringify({ baudMenuOpen, baudMenuLabel, baudMenuItems, value: $("serial-baud").value }));
+    typeNumeric("serial-baud", "115200");
+    push({ type: "version", pluginVersion: "0.2.7.001", agentVersion: "0.2.7.001" });
+    check("Plugin and Agent build versions are visible",
+      $("version-info").textContent === "Plugin 0.2.7.001 · Agent 0.2.7.001" &&
+      $("version-detail").textContent === "Plugin 0.2.7.001 · Agent 0.2.7.001",
+      JSON.stringify({ status: $("version-info").textContent, detail: $("version-detail").textContent }));
+    push({ type: "version", pluginVersion: "0.2.7.001", agentVersion: null, agentVersionMissing: true });
+    check("Old Agent without version is called out in the version line",
+      $("version-detail").textContent === "Plugin 0.2.7.001 · Agent — (update Agent)",
+      $("version-detail").textContent);
+    push({ type: "version", pluginVersion: "0.2.7.001", agentVersion: "0.2.7.001", agentVersionMissing: false });
+    check("Embedded title is inline with the action toolbar", $("view-title").textContent === "Embedded" && $("topbar").contains($("view-title")), $("topbar").textContent);
+    const stylesOf = (id) => getComputedStyle($(id));
+    const iconColor = (id) => getComputedStyle($(id).querySelector(".ico")).color;
+    check("Build/Flash/Debug buttons are color-coded by icon only without wrapper groups",
+      !document.querySelector(".tool-group") &&
+      $("btn-configure").classList.contains("action-build") && $("btn-build").classList.contains("action-build") &&
+      $("btn-clean").classList.contains("action-build") &&
+      $("btn-flash").classList.contains("action-flash") && $("btn-build-flash").classList.contains("action-flash") &&
+      $("btn-debug").classList.contains("action-debug") && $("btn-debug-stop").classList.contains("action-debug") &&
+      !$("btn-cancel").classList.contains("action-build") && $("btn-cancel").classList.contains("action-cancel") &&
+      stylesOf("btn-build").backgroundColor === stylesOf("btn-flash").backgroundColor &&
+      stylesOf("btn-build").backgroundColor === stylesOf("btn-debug").backgroundColor &&
+      iconColor("btn-build") !== iconColor("btn-flash") &&
+      iconColor("btn-build") !== iconColor("btn-debug") &&
+      iconColor("btn-flash") !== iconColor("btn-debug") &&
+      !$("btn-build").classList.contains("primary") && !$("btn-debug").classList.contains("primary"),
+      JSON.stringify({ buildBg: stylesOf("btn-build").backgroundColor, flashBg: stylesOf("btn-flash").backgroundColor, debugBg: stylesOf("btn-debug").backgroundColor, buildIcon: iconColor("btn-build"), flashIcon: iconColor("btn-flash"), debugIcon: iconColor("btn-debug"), cancel: $("btn-cancel").className }));
+    push({ type: "log", text: "hello-output" });
+    push({ type: "log", text: "\nsrc/main.c:10:5: error: <b>x</b> undeclared\nninja: build stopped: subcommand failed.\nwarning: unused variable <w>\n[ 20%] Building C object CMakeFiles/app.dir/src/failed.c.obj\n[ 30%] Building C object CMakeFiles/app.dir/src/done.c.obj\n[ 40%] Building C object CMakeFiles/app.dir/src/exception.c.obj\n[ 50%] Building C object CMakeFiles/app.dir/src/error-handler.c.obj\n[ 60%] Building C object CMakeFiles/app.dir/src/done-task.c.obj\n[100%] Built target app\nScript processing completed.\n── Flash failed (exit code 1) ──\n── Build finished OK ──\n" });
+    const errorLines = [...document.querySelectorAll("#build-log .log-line.log-error")];
+    const okLines = [...document.querySelectorAll("#build-log .log-line.log-ok")];
+    const warnLines = [...document.querySelectorAll("#build-log .log-line.log-warn")];
+    const filenameLines = [...document.querySelectorAll("#build-log .log-line")].filter((el) => ["failed.c.obj", "done.c.obj", "exception.c.obj", "error-handler.c.obj", "done-task.c.obj"].some((name) => el.textContent.includes(name)));
+    const errorColor = errorLines.length ? getComputedStyle(errorLines[0]).color : "";
+    const okColor = okLines.length ? getComputedStyle(okLines[0]).color : "";
+    const errorMark = errorLines.length ? getComputedStyle(errorLines[0], "::before").content : "";
+    const okMark = okLines.length ? getComputedStyle(okLines[0], "::before").content : "";
+    check("Output log highlights error/warn/ok lines with colored icons and ignores filenames",
+      errorLines.length === 3 && okLines.length === 3 && warnLines.length === 1 &&
+      filenameLines.length === 5 && filenameLines.every((el) => el.className === "log-line") &&
+      errorColor !== okColor && /✖/.test(errorMark) && /✔/.test(okMark) &&
+      $("build-log").textContent.includes("<b>x</b>") &&
+      !$("build-log").querySelector("b,img,script"),
+      JSON.stringify({ errors: errorLines.length, ok: okLines.length, warns: warnLines.length, filenames: filenameLines.map((el) => el.className), errorColor, okColor, errorMark, okMark }));
+    const firstLogLineEl = $("build-log").querySelector(".log-line");
+    push({ type: "log", text: "second-chunk-line\n" });
+    check("Output log appends incrementally and reuses existing line nodes",
+      !!firstLogLineEl && firstLogLineEl.isConnected &&
+      firstLogLineEl === $("build-log").querySelector(".log-line") &&
+      $("build-log").textContent.includes("second-chunk-line"),
+      JSON.stringify({ connected: !!firstLogLineEl && firstLogLineEl.isConnected, same: firstLogLineEl === $("build-log").querySelector(".log-line"), text: $("build-log").textContent.slice(-80) }));
+    push({ type: "log", text: "partial erro" });
+    const lastLineOf = () => [...$("build-log").querySelectorAll(".log-line")].slice(-1)[0];
+    const trailingLogLineEl = lastLineOf();
+    push({ type: "log", text: "r: split line\n" });
+    check("Output log reclassifies a partial line across chunks in place",
+      !!trailingLogLineEl && trailingLogLineEl.isConnected &&
+      trailingLogLineEl === lastLineOf() &&
+      trailingLogLineEl.classList.contains("log-error") &&
+      trailingLogLineEl.textContent === "partial error: split line",
+      JSON.stringify({ connected: !!trailingLogLineEl && trailingLogLineEl.isConnected, same: trailingLogLineEl === lastLineOf(), cls: trailingLogLineEl && trailingLogLineEl.className, text: trailingLogLineEl && trailingLogLineEl.textContent }));
+    $("tab-output").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
+    check("Output context menu offers Clear output",
+      !$("output-context-menu").classList.contains("hidden") && $("ctx-clear-output").textContent.includes("Clear output"),
+      $("output-context-menu").className);
+    $("ctx-clear-output").click();
+    check("Clear output clears the log and closes the menu",
+      $("build-log").textContent === "" && $("output-context-menu").classList.contains("hidden"),
+      $("build-log").textContent + " / " + $("output-context-menu").className);
+    push({ type: "log", text: "x".repeat(300000) + "\n" + "y".repeat(150000) + "\n" });
+    const cappedLog = $("build-log").textContent;
+    check("Output log cap trims old lines and keeps the newest tail",
+      cappedLog.length <= 400000 && cappedLog.trimEnd().endsWith("y".repeat(32)) && !cappedLog.startsWith("hello-output"),
+      JSON.stringify({ length: cappedLog.length, head: cappedLog.slice(0, 24), tail: cappedLog.slice(-24) }));
+    $("tab-output").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 80 }));
+    $("ctx-clear-output").click();
     check("Re-detect button lives in Preset pane", document.querySelector('[data-cfg-pane="preset"]').contains($("btn-redetect")), "btn-redetect not in Preset pane");
     check("Toolchain controls stay in Build pane", document.querySelector('[data-cfg-pane="build"]').contains($("btn-toolchain")) && document.querySelector('[data-cfg-pane="build"]').contains($("toolchain-out")), "toolchain control not in Build pane");
     check("Maintenance controls moved to Tools pane", document.querySelector('[data-cfg-pane="tools"]').contains($("btn-perms")) && document.querySelector('[data-cfg-pane="tools"]').contains($("btn-diag")), "maintenance control not in Tools pane");
     check("Target refresh moved to Debug pane", document.querySelector('[data-cfg-pane="debug"]').contains($("btn-devices")), "btn-devices not in Debug pane");
+    const actionStyle = getComputedStyle($("btn-devices"));
+    const resetStyle = getComputedStyle($("btn-gdb-reset"));
+    check("Action buttons have visible button chrome",
+      actionStyle.borderTopWidth === "1px" && actionStyle.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+      resetStyle.borderTopWidth === "1px" && resetStyle.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+      resetStyle.fontWeight !== "400",
+      "refresh=" + actionStyle.borderTopWidth + "/" + actionStyle.backgroundColor + "/" + actionStyle.fontWeight +
+      " default=" + resetStyle.borderTopWidth + "/" + resetStyle.backgroundColor + "/" + resetStyle.fontWeight);
     check("Templates populate onboarding options", [...$("onb-template").options].length === 2 && $("onb-core").options.length === 5, [...$("onb-template").options].map((o) => o.value).join(","));
     $("onb-template").value = "generic-riscv32";
     $("onb-template").dispatchEvent(new Event("change", { bubbles: true }));
@@ -170,15 +315,40 @@ const testScript = String.raw`
     $("cfg-target-select").dispatchEvent(new Event("change", { bubbles: true }));
     saved = lastSave();
     // Target manual entry using synthetic pack data (no fixed chip names required).
-    check("manual target fills both device and chip",
-      saved && saved.config.target_profile === "my-rv-chip" && saved.config.jlink_device === "my-rv-chip" && saved.config.probe_rs_chip === "my-rv-chip",
+    check("manual target fills both device and chip and records recent history",
+      saved && saved.config.target_profile === "my-rv-chip" && saved.config.jlink_device === "my-rv-chip" &&
+      saved.config.probe_rs_chip === "my-rv-chip" && Array.isArray(saved.config.target_history) &&
+      saved.config.target_history[0] === "my-rv-chip",
       JSON.stringify(saved));
     check("device warnings show all entries", $("device-warnings").textContent.includes("warn-one") && $("device-warnings").textContent.includes("warn-two"), $("device-warnings").textContent);
     const targetOptions = [...$("onb-target").options].map((option) => option.textContent);
     check("multi-region summary visible", targetOptions.some((text) => text.includes("(+1 region)")), targetOptions.join(" | "));
     $("btn-target-clear").click();
     saved = lastSave();
-    check("clear target empties device/chip/profile", saved && saved.config.target_profile === "" && saved.config.jlink_device === "" && saved.config.probe_rs_chip === "", JSON.stringify(saved));
+    check("clear target empties device/chip/profile and keeps recent history",
+      saved && saved.config.target_profile === "" && saved.config.jlink_device === "" && saved.config.probe_rs_chip === "" &&
+      Array.isArray(saved.config.target_history) && saved.config.target_history[0] === "my-rv-chip",
+      JSON.stringify(saved));
+    push({ type: "config", config: { ...baseConfig, target_history: ["SECOND_MCU", "DEMO_MCU"] } });
+    push({
+      type: "devices",
+      devices: {
+        targets: [
+          { name: "DEMO_MCU", core: "cortex-m4", flashStart: "0x00000000", flashSize: 524288,
+            ramStart: "0x1FFF8000", ramSize: 192512, jlinkDevice: "DEMO_MCU", probeRsChip: "DEMO_MCU" },
+          { name: "SECOND_MCU", core: "cortex-m0", flashStart: "0x0", flashSize: 65536,
+            ramStart: "0x20000000", ramSize: 8192, jlinkDevice: "SECOND_MCU", probeRsChip: "SECOND_MCU" }
+        ],
+        probeRsChips: ["demo-chip"],
+        packs: [],
+        warnings: [],
+        jlinkDefaults: {}
+      }
+    });
+    const recentTargetOptions = [...$("target-profiles").options].map((option) => option.value);
+    check("Recently selected target profiles appear first",
+      recentTargetOptions[0] === "SECOND_MCU" && recentTargetOptions[1] === "DEMO_MCU",
+      recentTargetOptions.slice(0, 5).join(","));
 
     // Toolchain multi-family hint, datalist and effective summary.
     push({
@@ -198,6 +368,7 @@ const testScript = String.raw`
       }
     });
     check("toolchain multi-family hint shown", $("toolchain-out").textContent.includes("Multiple toolchains detected"), $("toolchain-out").textContent);
+    check("cJTAG protocol option is available", [...$("cfg-debug_protocol").options].some((option) => option.value === "cjtag" && option.textContent.includes("cJTAG")), [...$("cfg-debug_protocol").options].map((option) => option.value).join(","));
     const gccOptions = [...$("gcc-options").options].map((option) => option.value);
     check("gcc candidates populate datalist", gccOptions.includes("C:/Arm/bin/arm-none-eabi-gcc.exe") && gccOptions.includes("C:/Rv/bin/riscv-none-elf-gcc.exe"), gccOptions.join(","));
     const tcConfig = { ...baseConfig, toolchain_family: "riscv", toolchain_gcc: "C:/Rv/bin/riscv-none-elf-gcc.exe", gdb_path: "C:/Rv/bin/riscv-none-elf-gdb.exe", flash_backend: "probe-rs" };
@@ -225,6 +396,12 @@ const testScript = String.raw`
     check("Serial position selector lives in the serial bar",
       $("serial-bar").contains($("serial-position")) && !document.querySelector(".tabs").contains($("serial-position")),
       "serial-position not in serial bar");
+    push({ type: "config", config: { ...baseConfig, serial_position: "bottom" } });
+    check("Saved serial position is restored from config",
+      $("serial-position").value === "bottom" && $("serial-bottom-host").contains($("serial-pane")) &&
+      !$("split-h-serial").classList.contains("hidden"),
+      JSON.stringify({ value: $("serial-position").value, parent: $("serial-pane").parentElement?.id }));
+    push({ type: "config", config: baseConfig });
     check("Serial settings are inside the serial pane and start hidden",
       $("serial-pane").contains($("serial-settings")) && $("serial-settings").classList.contains("hidden"),
       "serial settings not in pane or not collapsed");
@@ -370,6 +547,13 @@ const testScript = String.raw`
       [...$("preset-quick").options].some((option) => option.value === "dttx") &&
       ![...$("preset-quick").options].some((option) => option.value === "default"),
       [...$("preset-quick").options].map((option) => option.value).join(","));
+    push({ type: "config", config: { ...baseConfig, preset: "all", preset_history: ["dttx", "all"] } });
+    const quickPresetValues = [...$("preset-quick").options].map((option) => option.value);
+    const configPresetValues = [...$("preset-options").options].map((option) => option.value);
+    check("Toolbar and Config preset lists match with recent selections first",
+      quickPresetValues[0] === "dttx" && configPresetValues[0] === "dttx" &&
+      JSON.stringify(quickPresetValues) === JSON.stringify(configPresetValues),
+      JSON.stringify({ quickPresetValues, configPresetValues }));
     check("Project toolchain hints are shown as unexecuted suggestions",
       $("project-toolchain-hints").textContent.includes("not executed automatically") &&
       $("project-toolchain-hints").textContent.includes("G:/project/toolchain/bin/arm-none-eabi-gcc.exe") &&
@@ -386,6 +570,40 @@ const testScript = String.raw`
       JSON.stringify(hintSaved));
     push({ type: "config", config: { ...baseConfig, configure_preset: "default", preset: "dtrx", default_preset: "dtrx" } });
     check("Configure preset round-trips to config", $("cfg-configure_preset").value === "default", $("cfg-configure_preset").value);
+
+    // Ctrl+A / Ctrl+C for the Output log and serial receive log (focused by pointer click).
+    push({ type: "log", text: "copy-output-one\ncopy-output-two\n" });
+    push({ type: "serialLog", text: "copy-serial-one\ncopy-serial-two\n" });
+    const originalExecCommand = document.execCommand.bind(document);
+    let copyAttempts = 0;
+    document.execCommand = (command) => {
+      if (command === "copy") {
+        copyAttempts += 1;
+        return true;
+      }
+      return originalExecCommand(command);
+    };
+    const selectLog = (target) => {
+      target.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", ctrlKey: true, bubbles: true, cancelable: true }));
+      return window.getSelection()?.toString() || "";
+    };
+    const outputSelection = selectLog($("build-log"));
+    const outputCopyBefore = copyAttempts;
+    $("build-log").dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", ctrlKey: true, bubbles: true, cancelable: true }));
+    const outputCopyCalls = copyAttempts - outputCopyBefore;
+    const serialSelection = selectLog($("serial-log"));
+    const serialCopyBefore = copyAttempts;
+    $("serial-log").dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", ctrlKey: true, bubbles: true, cancelable: true }));
+    const serialCopyCalls = copyAttempts - serialCopyBefore;
+    document.execCommand = originalExecCommand;
+    window.getSelection()?.removeAllRanges();
+    check("Output and serial receive logs support click + Ctrl+A select-all and Ctrl+C copy",
+      outputSelection.includes("copy-output-one") && outputSelection.includes("copy-output-two") &&
+      !outputSelection.includes("copy-serial-one") && outputCopyCalls === 1 &&
+      serialSelection.includes("copy-serial-one") && serialSelection.includes("copy-serial-two") &&
+      !serialSelection.includes("copy-output-one") && serialCopyCalls === 1,
+      JSON.stringify({ outputSelection: outputSelection.slice(0, 100), serialSelection: serialSelection.slice(0, 100), outputCopyCalls, serialCopyCalls }));
   } catch (error) {
     results.push({ name: "ui-smoke exception", ok: false, detail: String(error && error.stack || error) });
   }

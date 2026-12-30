@@ -164,6 +164,10 @@ impl JobManager {
                     .collect()
             })
             .unwrap_or_default();
+        let timeout = params
+            .get("timeoutMs")
+            .and_then(Value::as_u64)
+            .map(|ms| Duration::from_millis(ms.clamp(1_000, 3_600_000)));
 
         self.next_id += 1;
         let job_id = self.next_id;
@@ -184,7 +188,7 @@ impl JobManager {
                 remove_cleanup_files(&task_cleanup);
                 return;
             }
-            run_job(job_id, program, args, job_out, job_pid, job_exit_claimed).await;
+            run_job(job_id, program, args, job_out, job_pid, job_exit_claimed, timeout).await;
             jobs.lock().unwrap().remove(&job_id);
             remove_cleanup_files(&task_cleanup);
         });
@@ -245,6 +249,7 @@ async fn run_job(
     out: Out,
     pid: Arc<AtomicU32>,
     exit_claimed: Arc<AtomicBool>,
+    timeout: Option<Duration>,
 ) {
     let mut cmd = Command::new(&program);
     let (path_key, path_value) = crate::toolpath::path_env();
@@ -293,7 +298,14 @@ async fn run_job(
     drop(chunk_tx);
 
     let mut forwarding = true;
+    let deadline = timeout.map(|duration| Instant::now() + duration);
     loop {
+        let timeout_future = async {
+            match deadline {
+                Some(deadline) => tokio::time::sleep_until(deadline).await,
+                None => std::future::pending::<()>().await,
+            }
+        };
         tokio::select! {
             chunk = chunk_rx.recv(), if forwarding => {
                 match chunk {
@@ -303,8 +315,8 @@ async fn run_job(
             }
             status = child.wait() => {
                 // Give the reader tasks a moment to hand over the last bytes.
-                let deadline = Instant::now() + Duration::from_millis(200);
-                while let Ok(Some((is_err, text))) = timeout_at(deadline, chunk_rx.recv()).await {
+                let drain_deadline = Instant::now() + Duration::from_millis(200);
+                while let Ok(Some((is_err, text))) = timeout_at(drain_deadline, chunk_rx.recv()).await {
                     send_output(&out, job_id, is_err, &text);
                 }
                 let success = matches!(&status, Ok(s) if s.success());
@@ -313,6 +325,30 @@ async fn run_job(
                     let _ = out.send(notify_line(
                         "job.exit",
                         json!({ "jobId": job_id, "code": code, "success": success, "cancelled": false }),
+                    ));
+                }
+                break;
+            }
+            _ = timeout_future => {
+                kill_process_tree(pid.load(Ordering::SeqCst));
+                let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+                let seconds = timeout.map(|duration| duration.as_secs()).unwrap_or(0);
+                let message = format!("Job timed out after {seconds} s and was terminated.\n");
+                out.send_low(notify_line(
+                    "job.output",
+                    json!({ "jobId": job_id, "stream": "stderr", "text": message }),
+                ));
+                if claim_exit(&exit_claimed) {
+                    let _ = out.send(notify_line(
+                        "job.exit",
+                        json!({
+                            "jobId": job_id,
+                            "code": Value::Null,
+                            "success": false,
+                            "cancelled": false,
+                            "timedOut": true,
+                            "error": format!("timed out after {seconds} s"),
+                        }),
                     ));
                 }
                 break;

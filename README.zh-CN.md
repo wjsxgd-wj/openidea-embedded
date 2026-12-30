@@ -6,8 +6,9 @@
 把 **工程配置、CMake 构建、烧录、插件内 GDB/MI 调试、ELF 内存/静态分析工具、彩色串口终端** 收进一个 `Embedded` 工具窗口，
 自带工程自动探测，不依赖某个具体工程。
 
-- 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62 与 0.1.63 上运行验证）
-- 当前版本：**0.2.6**（市场 PR #1219 审查意见的安全修复版；GitHub Release `v0.2.6`；市场 PR 待审核）
+- 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62、0.1.63 与 0.1.64 上运行验证）
+- 当前本地版本：**0.2.7**（本地未发布：cJTAG 支持 + `mcu-tools.toml` 调试/烧录元数据 + 工作台/Output UI 改进；最新公开 GitHub Release 与市场上架版本为 `v0.2.6`，登记 PR #1219 已合并）
+- 构建版本号：四段式 `0.2.7.001`（第 4 段为 3 位构建号，`scripts/release.ps1` 每次构建根据仓库根目录 `BUILD_NUMBER` 自增）；状态栏与 Config → Tools 同时显示 Plugin 与 Agent 版本
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
 - 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -24,15 +25,15 @@
 ├ 状态条 ───────────────────────────────────────────────────────────────────────────┤
 │ ELF 路径·大小·时间 | Probe 摘要 检测探针 | debug 状态 | Agent 状态                     │
 ├ 标签页：Output | Debug | Config |（Serial，仅串口贴在标签页时）──────────────────────────┤
-│  · Output ：构建 / 烧录日志，自动跟随滚动                                            │
+│  · Output ：构建 / 烧录日志，错误红色✖/警告黄色⚠/成功绿色✔，自动跟随滚动             │
 │  · Debug  ：Watch / Memory / Disassembly / Breakpoints / Stack / Variables / Registers│
 │  · Config ：多列平衡布局的全部工程配置                                               │
 │  · Serial ：串口终端（可停靠右侧 / 下方 / 标签页，默认右侧占 50% 宽）                   │
 └───────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-- 顶部工具栏图标为内联 SVG，Debug 调试按钮组前后有分隔线；`⚙` 直接切到 Config 标签页。
-- 以下按钮固定可用：`Cancel`（取消当前任务）、`Flash`、`Build+Flash`（构建成功才烧录）、`menuconfig`（配置里有模板时才显示）。
+- 顶部工具栏图标为内联 SVG；Build/Flash/Debug 操作仅以图标颜色区分（按钮边框/背景/文字保持中性，不使用外框分组；`Cancel` 独立放在 Flash/`Build+Flash` 之后）；`⚙` 直接切到 Config 标签页。
+- 以下按钮固定可用：`Flash`、`Build+Flash`（构建成功才烧录）、`menuconfig`（配置里有模板时才显示）；`Cancel` 在 build/flash 任务运行时可点击。
 - 调试按钮随状态启用/禁用：`Debug`（开始会话）→ `Continue`（停止后继续）→ `Halt`（运行中暂停）→
   `Step Over / Step Into / Step Out`（暂停时单步）→ `Reset`（复位并暂停）→ `Stop`（结束调试会话）。
 - IDE **主工具栏**也注册了命令按钮（带彩色包内 SVG 图标）：
@@ -55,12 +56,12 @@
 | Debug | `debug_backend` | `jlink`（J-Link GDBServer）或 `probe-rs`（`probe-rs gdb`） |
 | Debug | `jlink_device`、`jlink_gdbserver` | J-Link 器件名（如 `HC32F460xE`）与 `JLinkGDBServerCL` 路径（留空自动查找） |
 | Debug | `probe_rs_chip`、`probe_rs_chip_yaml`、`probe_rs_program` | probe-rs 目标芯片、可选自定义芯片描述 YAML、probe-rs 程序路径 |
-| Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG、kHz、端口（0=自动选择可用回环端口，优先 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
+| Debug | `debug_protocol`、`debug_speed`、`debug_port`、`gdb_path` | SWD/JTAG/cJTAG（cJTAG 仅 J-Link 支持；probe-rs 仅 SWD/JTAG）、调试接口速度 kHz（Flash 与 Debug 共用：J-Link `-Speed` / probe-rs `--speed`）、端口（0=自动选择可用回环端口，优先 2331/1337）、GDB 程序（默认 `arm-none-eabi-gdb`） |
 | Debug | `debug_load`、`debug_reset_halt`、`debug_run_to_main`、`debug_build_before_start` | 连接后是否 `load` 下载 ELF、是否复位并暂停、是否在 `main` 停住（类似 IDE 原生调试）、Debug 前是否自动 Build（默认关） |
 | Flash | `flash_backend`、`flash_file`、`flash_address`、`flash_erase`、`flash_reset`、`flash_run` | `command`（旧工程命令回退）、`auto`、`jlink` 或 `probe-rs`；首选产物与 .bin 加载地址。新工程默认走 Agent 原生烧录；probe-rs 只有一个合并的 `--reset` 选项 |
-| Target | 目标配置选择器 / **刷新目标** | 所有目标均来自外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML；schema 1/2，schema 2 支持多 Flash/RAM 区域）；Agent 不含任何内置 MCU 表，`targets/base` 只是普通外置入门包；选择后填充内核、器件/芯片与主内存布局，仍可手动修改 |
+| Target | 目标配置选择器 / **刷新目标** | 所有目标均来自外置目标包（`targets/<id>/target.json` + 可选 probe-rs YAML；schema 1/2，schema 2 支持多 Flash/RAM 区域）；Agent 不含任何内置 MCU 表，`targets/base` 只是普通外置入门包；选择后填充内核、器件/芯片与主内存布局，仍可手动修改；最近选择的 profile/芯片（`target_history`）与 Preset（`preset_history`）按项目记住（最多 16 项，最新在前），排在工具栏与 Config 建议列表最前 |
 | 新建工程 | 外置模板包 / **刷新模板** | 文件与 Core 选项来自 `templates/<id>/template.json` + 文件（见 [`templates/README.md`](templates/README.md)）；仓库自带通用 Cortex-M、RISC-V RV32/RV64 模板；插件/Agent 不硬编码模板内容或 Core 列表，插件只做 `{{placeholder}}` 渲染、校验并在确认后写入 |
-| Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_data_bits`、`serial_parity`、`serial_stop_bits`、`serial_flow_control`、`serial_dtr`、`serial_rts`、`serial_auto_reconnect`、`serial_line_ending`、`serial_command_gap_ms`、`serial_idle_ms` | 串口面板位置 `right` / `bottom` / `tab`；默认端口/波特率/线路格式（数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS）、意外断线自动重连、行尾、发送间隔与 RX 静默等待——均在串口面板 **⚙ 参数** 中设置 |
+| Serial | `serial_position`、`serial_port`、`serial_baud`、`serial_baud_history`、`serial_data_bits`、`serial_parity`、`serial_stop_bits`、`serial_flow_control`、`serial_dtr`、`serial_rts`、`serial_auto_reconnect`、`serial_line_ending`、`serial_command_gap_ms`、`serial_idle_ms` | 串口面板位置 `right` / `bottom` / `tab`；默认端口/波特率/线路格式（数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS）、意外断线自动重连、行尾、发送间隔与 RX 静默等待——均在串口面板 **⚙ 参数** 中设置 |
 | Serial | `serial_quick_visible`、`serial_quick_commands` | 常用命令栏显隐与命令列表，每条含 `name` / `text` / `ending`（`CRLF` / `LF` / `NONE`）；栏头提供 JSON 导出/导入 |
 
 **自动探测（只读）**：首次打开工程时 Agent 的 `project.inspect` 读取 `CMakePresets.json`、
@@ -69,6 +70,12 @@
 填充规则只填空的/默认值字段，用户改过的值不会被后续探测覆盖；旧版本保存的配置会自动补齐新增字段。
 `检测工具链` 按钮调用 `toolchain.detect`（ARM 与常见 RISC-V GCC/GDB，枚举 PATH/Windows 注册表 PATH 中全部候选，以及 CMake、Ninja、probe-rs、J-Link）。Config 新增 **Toolchain** 分组：Toolchain family（`auto/arm/riscv/custom`）与可选 GCC 程序（可下拉选择检测候选或手填路径）；会自动匹配对应 GCC/GDB，但仅更新空值、ARM 默认值或此前自动填入的检测路径，保留显式自定义路径。自动检测只探测可信 PATH / Windows 注册表安装；`CMakePresets.json` 声明的工程内 `TOOLCHAIN*` 目录仅作为提示展示，不会自动执行，点击提示按钮才显式写入解析后的 GCC/GDB 路径。构建命令可用 `{cc}` 引用所选 GCC。
 `重新检测工程` 重新读取工程文件。
+
+`mcu-tools.toml` 可选工程元数据可为插件提供通用调试/烧录默认值（不在插件内硬编码芯片）：
+`[debug]` 支持 `backend`（`jlink`/`probe-rs`）、`device`（J-Link 器件名）、`protocol`
+（`swd`/`jtag`/`cjtag`）、`speed`（kHz）、`probe_rs_chip`；`[flash]` 支持 `backend`
+（`jlink`/`probe-rs`/`auto`/`command`）、`file`、`address` 以及 `erase`/`reset`/`run` 布尔值。
+探测只填充默认/空字段，拒绝不安全的工程产物路径并保留用户已修改的值。
 
 ### 1.3 构建 / 烧录任务
 
@@ -91,9 +98,9 @@
 
 走统一方案：**GDB Server（二选一）+ `arm-none-eabi-gdb -i=mi <elf>`**，Agent 解析 MI 记录并回传。
 
-- **J-Link 后端**：`JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG -speed <kHz> -port <port> -LocalhostOnly 1 -nogui`；
-  复位/暂停用分开的 `monitor reset` + `monitor halt`（J-Link 不接受 `monitor reset halt`）。
-- **probe-rs 后端**：`probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`；芯片不在 probe-rs 内置表时自动从外置目标包解析 YAML。
+- **J-Link 后端**：`JLinkGDBServerCL -select USB -device <device> -if SWD|JTAG|cJTAG -speed <kHz> -port <port> -LocalhostOnly 1 -nogui`（JTAG/cJTAG 追加 `-JTAGConf -1,-1`）；
+  复位/暂停用分开的 `monitor reset` + `monitor halt`（J-Link 不接受 `monitor reset halt`）。J-Link 烧录与 EIDE 流程一致：`-ExitOnError 1 -AutoConnect 1 -Device <device> -If SWD|JTAG|cJTAG -Speed <kHz> -CommandFile <script>`（JTAG/cJTAG 追加 `-JTAGConf -1,-1`）；脚本只执行 `r`、`halt`、可选 `erase`、`loadfile`（BIN 为 `loadfile "file",0x<address>`）、可选 `r`、可选 `go`、`exit`，不再在脚本里重复选择接口或执行第二次 `connect`。
+- **probe-rs 后端**：`probe-rs gdb --chip <chip> [--chip-description-path <yaml>] --protocol swd|jtag --speed <kHz> --gdb-connection-string 127.0.0.1:<port> [--reset-halt]`；probe-rs 不支持 cJTAG，选择 cJTAG 时会明确报错而不是退回 SWD；芯片不在 probe-rs 内置表时自动从外置目标包解析 YAML。
 - Agent 等服务器就绪（最长 20 秒；提前退出会附带 Server 日志尾部）后启动 GDB，
   `-target-select extended-remote`，可选 `load` 下载 ELF，可选暂停/继续，随后自动查询栈/变量/寄存器/断点。GDB 或 Server 崩溃时会清理另一进程并释放会话。
 - 支持操作：开始/继续/暂停/单步(over/into/out)/复位并暂停/**复位到 main（Main）**/结束、刷新、断点（`file:line` 或函数名，支持条件/日志/禁用）、**Run to Cursor**（临时断点，编辑器右键 / `Ctrl+Alt+F10`）、Watch、Memory、只读反汇编、栈帧切换、**Build before Debug**（可选）；运行态守卫阻止过期按钮点击发送非法 GDB 命令。
@@ -108,11 +115,12 @@
 ### 1.5 串口终端
 
 - 串口面板位置三选一：**右侧**（默认，占工作区 50% 宽，可拖分隔条）、**下方**、**主区域标签页**。
-- 连接：端口下拉 + `⟳` 刷新（USB 端口在 **⚙ 参数** 中显示 VID:PID/厂商/产品/序列号）、波特率下拉（9600…2000000，支持自定义值）、连接/断开、显示实际格式（如 `8N1`）的状态提示。串口面板的 **⚙ 参数** 折叠区可配置数据位（5–8）、校验（None/Even/Odd）、停止位（1/2）、流控（None / Software XON-XOFF / Hardware RTS-CTS）、DTR/RTS 开关（适配自动复位/下载电路；硬件流控时 RTS 由驱动接管）、**断线重连**（意外断线最多重试 5 次、1–5 s 退避；手动断开不重连）以及 TX 间隔 / RX 空闲等待；修改连接参数后重新连接生效。6 秒连接超时会同时复位页面与插件状态；异常断开时 Agent 会回收会话/线程并可立即或自动重连。空闲后的单条命令立即发送；连续排队命令才使用 TX 间隔 / RX 静默节流。
+- 连接：端口下拉 + `⟳` 刷新（USB 端口在 **⚙ 参数** 中显示 VID:PID/厂商/产品/序列号）、波特率可输入框 + `▾` 常用值菜单（9600…2000000，支持 300…4000000 自定义值）、连接/断开、显示实际格式（如 `8N1`）的状态提示。串口面板的 **⚙ 参数** 折叠区可配置数据位（5–8）、校验（None/Even/Odd）、停止位（1/2）、流控（None / Software XON-XOFF / Hardware RTS-CTS）、DTR/RTS 开关（适配自动复位/下载电路；硬件流控时 RTS 由驱动接管）、**断线重连**（意外断线最多重试 5 次、1–5 s 退避；手动断开不重连）以及 TX 间隔 / RX 空闲等待；修改连接参数后重新连接生效。6 秒连接超时会同时复位页面与插件状态；异常断开时 Agent 会回收会话/线程并可立即或自动重连。空闲后的单条命令立即发送；连续排队命令才使用 TX 间隔 / RX 静默节流。
 - 终端：**ANSI 颜色**（SGR 重置/粗体/暗淡/斜体/下划线/反显、30–37/90–97 前景、40–47/100–107 背景、
   `38;5;n` 256 色、`38;2;r;g;b` 真彩色，按 IDE 明/暗主题自动选色板）、时间戳开关、自动跟随、
   暂停渲染（后台继续缓冲）、关键字过滤、清空、保存日志（写入插件目录并在编辑器打开）、
   同步镜像到 IDE 原生 Output 面板 `embedded-serial` 频道（纯文本，剥离 ANSI 颜色码，跨块半个转义序列也正确处理）。
+  点击串口接收日志后支持 **Ctrl+A** 全选日志文本、**Ctrl+C** 复制（拖选部分文本时仅复制选区，无选区时复制整区；不会混入 Output 日志）。
 - 发送框：多行文本框，默认约 4 行，`⤢` 一键展开/收起，右下角可手动拖高；`Enter` 发送、`Shift+Enter` 换行；
   行尾选择 CRLF / LF / 无行尾；`↑`/`↓` 调出本次会话最近 50 条发送内容（保留当前草稿）。
 - **常用命令栏**（串口右侧，可关闭）：`＋` 新增（名称可选、命令内容、独立结束符 CRLF/LF/无）、`✎` 编辑、`✕` 删除；
@@ -230,7 +238,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 1. **获取 Agent 可执行文件、目标包与模板包**：从当前版本的 GitHub Release（<https://github.com/wjsxgd-wj/openidea-embedded/releases>）下载：
    - **推荐的一次性安装包**：`openidea-embedded-bundle-<version>-windows-x64.zip` 或
-     `openidea-embedded-bundle-<version>-linux-x64.zip`。直接解压到一个固定目录（例如 `D:\armtools\openideaEmbeded\`），
+     `openidea-embedded-bundle-<version>-linux-x64.zip`。直接解压到一个固定目录（例如 `C:\Tools\openidea-embedded\`），
      包内已包含 Agent 可执行文件、`wjsxgd.embedded-<version>.oiplugin`、`targets/`、`templates/` 与 `INSTALL.md`；
      在权限页选定该 Agent 后，目标包与模板包会自动加载；
    - 单独资产（只更新某一组件或自定义目录时）：`openidea-embedded-agent-windows-x86_64.exe`（Windows x86-64）或
@@ -387,18 +395,18 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，75 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
-  GDB 识别、inspect/glob/stat/read 与 `buildPresets` 探测、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
+- Agent（`cargo test --workspace`，80 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
+  GDB 识别、inspect/glob/stat/read 与 `buildPresets`/`mcu-tools.toml` 调试烧录元数据探测、cJTAG J-Link Flash/Debug 参数与 probe-rs 拒绝、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
   （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
   外置工程模板包扫描/校验/读取、原生烧录命令构造/清理、J-Link
   字段校验、工程根目录产物 containment（`..`/绝对路径/符号链接逃逸在 Debug/Flash 前拒绝）、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，69 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+- 插件（`cd plugin; cargo test --release`，77 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
   （含 `{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}`）、configure preset 与 CMake build presets 分离（`buildPresets` profile）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
   串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
   通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息、
-  不安全检测/配置 ELF/Flash 路径在请求 Agent 前拒绝；`toolchain.detect` 不转发工程工具链提示。
-- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 55 项真实 DOM 交互检查（Config 标签含 Tools、Preset、configure preset/buildPresets profile、Target、工程工具链提示仅显式点击应用、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息、常用命令导出/导入、全英文 UI 与串口栏位置选择器）。
+  Output 日志区点击后支持 **Ctrl+A** 全选日志文本、**Ctrl+C** 复制（仅复制 Output 日志内容）；串口接收日志同样支持点击后 Ctrl+A 全选 / Ctrl+C 复制；不安全检测/配置 ELF/Flash 路径在请求 Agent 前拒绝；`toolchain.detect` 不转发工程工具链提示；`mcu-tools.toml` 调试/烧录默认值填充；cJTAG 协议支持与 probe-rs cJTAG 拒绝；多个匹配产物时优先选择与当前 preset 匹配的产物。
+- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 74 项真实 DOM 交互检查（Config 标签含 Tools、Preset、configure preset/buildPresets profile、Target、最近选择的目标/Preset 排在前面、工具栏与 Config Preset 列表一致、已保存串口面板位置恢复、旧 Agent 未报告版本提示、工程工具链提示仅显式点击应用、cJTAG 协议选项、可直接输入且带边界的数值字段（调试速度 100–50000 kHz、GDB 端口 0 或 1024–65535、串口波特率 300–4000000、常用值菜单及已保存自定义值历史、串口 TX/RX 间隔 0–5000 ms）、Plugin/Agent 版本显示、操作按钮可见边框/背景高亮、Build/Flash/Debug 仅图标按功能着色（按钮边框/背景/文字保持中性，无外框分组，Cancel 独立）、Embedded 标题与工具栏同排、Output 日志错误/警告/成功行着色与 `✖`/`⚠`/`✔` 前缀、文件名安全匹配（含连字符文件名）、DOM 纯文本转义及增量追加/跨块重分类与 400k 上限裁剪、Output 右键 Clear output、Output 与串口接收日志点击后 Ctrl+A 全选/Ctrl+C 复制（仅限当前日志区）、可折叠说明行、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息/自定义波特率历史、常用命令导出/导入、全英文 UI 与串口栏位置选择器）。
 - 硬件无关模拟压测（`scripts/stress_agent.py`）：
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
   Server 与模拟 GDB/MI 走完 start/查询/断点/continue/halt/读内存/反汇编/stop；`job-cancel` 启动父子进程树并验证取消会杀掉
@@ -454,9 +462,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：默认 8N1、无流控、DTR/RTS 开启；在串口面板 **⚙ 参数** 中可配置数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS 与可选断线自动重连（serialport 驱动不支持 Mark/Space 校验）；发送历史为本次会话（50 条）；自动重连在意外断开后最多重试 5 次，手动断开不重试；USB 端口 VID/PID/产品信息来自 serialport 驱动（可得时）；常用命令导出到插件目录并在编辑器打开，导入通过宿主文件选择器 + Agent `file.read`（回退粘贴），按 text+ending 去重，最多 64 条；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）；2 MiB 接收环形缓冲，溢出会显式提示。
 - **Tools（ELF 内存/静态分析）**：`memory.analyze` 直接从 ELF 头/节头/符号表统计已分配 sections 与最大符号（不依赖外部 `size`/`nm`）；Flash/RAM 汇总按已分配非 NOBITS/可写节计算，不替代链接器 `.map` 做详细区域/栈分析。Analyze 命令只解析 GCC 风格 `file:line:col: error|warning|note` 诊断；Cppcheck/clang-tidy 需用户自行安装并配置。
-- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.6 不实现。
+- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.7 不实现。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；最多 64 个断点、32 个 Watch 表达式；串口终端显示最多 4000 行。
-- **平台**：插件 UI 是跨平台的；0.2.6 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
+- **平台**：插件 UI 是跨平台的；0.2.7 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
   真机调试和串口尚未在 Linux 上验证）；macOS 需要另行构建 Agent。
 - **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` / J-Link Commander 由用户自行安装，插件不自动下载。
   J-Link 工具会自动从环境变量、SEGGER 注册表/标准安装目录或已配置的 GDB Server 路径查找（见 1.3 节）；`probe-rs` 可在

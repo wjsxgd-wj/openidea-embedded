@@ -52,8 +52,13 @@ pub struct ProjectConfig {
     /// Manually entered preset names remembered for this project (detected
     /// CMake presets are supplied separately by project inspection).
     pub saved_presets: Vec<String>,
+    /// Recently selected presets (most recent first, shown first in suggestions).
+    pub preset_history: Vec<String>,
     /// Target profile name chosen in Config, or a manually typed target/chip name.
     pub target_profile: String,
+    /// Recently selected target profile/chip names (most recent first, shown
+    /// first in suggestions).
+    pub target_history: Vec<String>,
     /// Build toolchain family: "auto" | "arm" | "riscv" | "custom".
     pub toolchain_family: String,
     /// Optional explicit GCC executable path (selected from detection or typed).
@@ -92,6 +97,12 @@ pub struct ProjectConfig {
     pub probe_rs_program: String,
     pub serial_port: String,
     pub serial_baud: u32,
+    /// Recently committed serial baud rates (custom values offered in the ▾ menu).
+    pub serial_baud_history: Vec<u32>,
+    /// `mcu-tools.toml` project metadata defaults have been applied once. Once
+    /// true, later loads never overwrite saved user choices (including values
+    /// that happen to equal the built-in defaults).
+    pub mcu_tools_prefilled: bool,
     /// Serial data bits: 5 | 6 | 7 | 8 (default 8).
     pub serial_data_bits: u8,
     /// Serial parity: "none" | "even" | "odd".
@@ -158,7 +169,9 @@ impl Default for ProjectConfig {
             configure_preset: String::new(),
             default_preset: String::new(),
             saved_presets: Vec::new(),
+            preset_history: Vec::new(),
             target_profile: String::new(),
+            target_history: Vec::new(),
             toolchain_family: "auto".into(),
             toolchain_gcc: String::new(),
             build_dir: "build".into(),
@@ -180,6 +193,8 @@ impl Default for ProjectConfig {
             probe_rs_program: "probe-rs".into(),
             serial_port: String::new(),
             serial_baud: 115200,
+            serial_baud_history: Vec::new(),
+            mcu_tools_prefilled: false,
             serial_data_bits: 8,
             serial_parity: "none".into(),
             serial_stop_bits: "1".into(),
@@ -251,7 +266,33 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
             }
             acc
         });
+    let mut preset_history = Vec::new();
+    for value in std::mem::take(&mut config.preset_history) {
+        let name = clean(value, 128);
+        if !name.is_empty()
+            && preset_history.len() < 16
+            && !preset_history
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(&name))
+        {
+            preset_history.push(name);
+        }
+    }
+    config.preset_history = preset_history;
     config.target_profile = clean(config.target_profile, 200);
+    let mut target_history = Vec::new();
+    for value in std::mem::take(&mut config.target_history) {
+        let name = clean(value, 200);
+        if !name.is_empty()
+            && target_history.len() < 16
+            && !target_history
+                .iter()
+                .any(|existing: &String| existing.eq_ignore_ascii_case(&name))
+        {
+            target_history.push(name);
+        }
+    }
+    config.target_history = target_history;
     config.toolchain_family = match config.toolchain_family.trim().to_ascii_lowercase().as_str() {
         "arm" => "arm".into(),
         "riscv" | "risc-v" => "riscv".into(),
@@ -290,6 +331,16 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     }
     config.serial_port = clean(config.serial_port, 64);
     config.serial_baud = config.serial_baud.clamp(300, 4_000_000);
+    let mut baud_history = Vec::new();
+    for value in std::mem::take(&mut config.serial_baud_history) {
+        if (300..=4_000_000).contains(&value) && !baud_history.contains(&value) && baud_history.len() < 32 {
+            baud_history.push(value);
+        }
+    }
+    baud_history.retain(|value| *value != config.serial_baud);
+    baud_history.insert(0, config.serial_baud);
+    baud_history.truncate(32);
+    config.serial_baud_history = baud_history;
     config.serial_data_bits = match config.serial_data_bits {
         5..=8 => config.serial_data_bits,
         _ => 8,
@@ -345,10 +396,10 @@ pub fn sanitize(mut config: ProjectConfig) -> ProjectConfig {
     config.jlink_gdbserver = clean(config.jlink_gdbserver, 400);
     config.probe_rs_chip = clean(config.probe_rs_chip, 128);
     config.probe_rs_chip_yaml = clean(config.probe_rs_chip_yaml, 400);
-    config.debug_protocol = if config.debug_protocol.eq_ignore_ascii_case("jtag") {
-        "jtag".into()
-    } else {
-        "swd".into()
+    config.debug_protocol = match config.debug_protocol.trim().to_ascii_lowercase().as_str() {
+        "jtag" => "jtag".into(),
+        "cjtag" | "cjt" => "cjtag".into(),
+        _ => "swd".into(),
     };
     config.debug_speed = config.debug_speed.clamp(100, 50_000);
     config.debug_port = if (1024..=65_535).contains(&config.debug_port) { config.debug_port } else { 0 };
@@ -578,6 +629,79 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
         config.elf_pattern = pattern.to_owned();
     }
 
+    // Optional project-level debug/flash metadata in `mcu-tools.toml`. These
+    // are loops/generic defaults (no chip hardcoding); user-edited values that
+    // differ from the defaults are preserved.
+    let mcu = &detected["mcuTools"];
+    let mcu_defaults = ProjectConfig::default();
+    if config.debug_backend == "jlink"
+        && let Some(backend) = mcu["debugBackend"].as_str().map(|s| s.trim().to_ascii_lowercase())
+        && backend == "probe-rs"
+    {
+        config.debug_backend = "probe-rs".into();
+    }
+    if config.jlink_device.is_empty()
+        && let Some(device) = mcu["debugDevice"].as_str().map(str::trim).filter(|s| !s.is_empty())
+    {
+        config.jlink_device = device.to_owned();
+    }
+    if config.probe_rs_chip.is_empty()
+        && let Some(chip) = mcu["debugProbeRsChip"].as_str().map(str::trim).filter(|s| !s.is_empty())
+    {
+        config.probe_rs_chip = chip.to_owned();
+    }
+    if config.debug_protocol == mcu_defaults.debug_protocol
+        && let Some(protocol) = mcu["debugProtocol"].as_str().map(|s| s.trim().to_ascii_lowercase())
+    {
+        config.debug_protocol = match protocol.as_str() {
+            "jtag" => "jtag".into(),
+            "cjtag" | "cjt" => "cjtag".into(),
+            "swd" => "swd".into(),
+            _ => config.debug_protocol,
+        };
+    }
+    if config.debug_speed == mcu_defaults.debug_speed
+        && let Some(speed) = mcu["debugSpeed"].as_u64()
+    {
+        config.debug_speed = speed.clamp(100, 50_000) as u32;
+    }
+    if config.flash_backend == mcu_defaults.flash_backend
+        && let Some(backend) = mcu["flashBackend"].as_str().map(|s| s.trim().to_ascii_lowercase())
+    {
+        config.flash_backend = match backend.as_str() {
+            "auto" => "auto".into(),
+            "jlink" => "jlink".into(),
+            "probe-rs" | "probers" => "probe-rs".into(),
+            "command" | "cmake" => "command".into(),
+            _ => config.flash_backend,
+        };
+    }
+    if config.flash_file.is_empty()
+        && let Some(file) = mcu["flashFile"].as_str().map(str::trim).filter(|s| !s.is_empty() && is_safe_project_path(s))
+    {
+        config.flash_file = file.to_owned();
+    }
+    if config.flash_address.is_empty()
+        && let Some(address) = mcu["flashAddress"].as_str().map(str::trim).filter(|s| !s.is_empty())
+    {
+        config.flash_address = address.to_owned();
+    }
+    if config.flash_erase == mcu_defaults.flash_erase
+        && let Some(erase) = mcu["flashErase"].as_bool()
+    {
+        config.flash_erase = erase;
+    }
+    if config.flash_reset == mcu_defaults.flash_reset
+        && let Some(reset) = mcu["flashReset"].as_bool()
+    {
+        config.flash_reset = reset;
+    }
+    if config.flash_run == mcu_defaults.flash_run
+        && let Some(run) = mcu["flashRun"].as_bool()
+    {
+        config.flash_run = run;
+    }
+
     // A Kconfig file at the project root suggests a `menuconfig` build target.
     // Without presets the plain CMake form is used; the user can edit or clear it.
     if has_kconfig && config.menuconfig_cmd.is_empty() {
@@ -592,8 +716,11 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
     // project's own probe-rs chip description (all optional).
     let hints = &detected["debugHints"];
     let text = |key: &str| hints.get(key).and_then(Value::as_str).filter(|s| !s.trim().is_empty()).map(str::to_owned);
+    let backend_hint = text("launchBackend")
+        .or_else(|| text("mcuDebugBackend"))
+        .or_else(|| mcu["debugBackend"].as_str().map(str::to_owned));
     if config.debug_backend == "jlink"
-        && text("launchBackend").as_deref() == Some("probe-rs")
+        && backend_hint.as_deref() == Some("probe-rs")
     {
         config.debug_backend = "probe-rs".into();
     }
@@ -1041,6 +1168,26 @@ mod tests {
         assert_eq!(migrated.serial_flow_control, "none");
         assert!(migrated.serial_dtr);
         assert!(migrated.serial_rts);
+        assert!(migrated.serial_baud_history.is_empty());
+    }
+
+    #[test]
+    fn sanitize_remembers_valid_deduped_baud_history() {
+        let mut history = vec![250_000, 250_000, 99, 4_000_001, 921_600];
+        history.extend((0..40).map(|index| 1_000 + index));
+        let config = sanitize(ProjectConfig {
+            serial_baud: 5,
+            serial_baud_history: history,
+            ..Default::default()
+        });
+        assert_eq!(config.serial_baud, 300);
+        assert_eq!(config.serial_baud_history[0], 300);
+        assert!(config.serial_baud_history.contains(&250_000));
+        assert!(config.serial_baud_history.contains(&921_600));
+        assert!(!config.serial_baud_history.contains(&99));
+        assert!(!config.serial_baud_history.contains(&4_000_001));
+        assert_eq!(config.serial_baud_history.iter().filter(|v| **v == 250_000).count(), 1);
+        assert!(config.serial_baud_history.len() <= 32);
     }
 
     #[test]
@@ -1091,14 +1238,27 @@ mod tests {
                 "".into(),
                 "debug-rv".into(),
             ],
+            preset_history: vec![
+                "  all-release  ".into(),
+                "ALL-RELEASE".into(),
+                "".into(),
+                "all".into(),
+            ],
             target_profile: "  demo-rv32  ".into(),
+            target_history: vec![
+                "  GD32VW553HMQ6  ".into(),
+                "gd32vw553hmq6".into(),
+                "EFM32TG11B140F64GQ48".into(),
+            ],
             toolchain_family: "  RISC-V  ".into(),
             toolchain_gcc: "  C:/Tools/riscv/bin/riscv-none-elf-gcc.exe  ".into(),
             ..Default::default()
         });
         assert_eq!(config.preset, "riscv-custom");
         assert_eq!(config.saved_presets, vec!["custom-preset", "debug-rv"]);
+        assert_eq!(config.preset_history, vec!["all-release", "all"]);
         assert_eq!(config.target_profile, "demo-rv32");
+        assert_eq!(config.target_history, vec!["GD32VW553HMQ6", "EFM32TG11B140F64GQ48"]);
         assert_eq!(config.toolchain_family, "riscv");
         assert_eq!(config.toolchain_gcc, "C:/Tools/riscv/bin/riscv-none-elf-gcc.exe");
         let unknown = sanitize(ProjectConfig { toolchain_family: "mips".into(), ..Default::default() });
@@ -1122,6 +1282,55 @@ mod tests {
         assert_eq!(config.debug_port, 0);
         assert_eq!(config.serial_position, "right");
         assert_eq!(config.gdb_path, "arm-none-eabi-gdb");
+
+        let cjtag = sanitize(ProjectConfig { debug_protocol: " cJTAG ".into(), ..Default::default() });
+        assert_eq!(cjtag.debug_protocol, "cjtag");
+    }
+
+    #[test]
+    fn mcu_tools_metadata_prefills_cjtag_jlink_and_flash_settings() {
+        let detected = json!({
+            "presets": [{"name": "default"}],
+            "buildPresets": [
+                {"name": "all", "configurePreset": "default"},
+                {"name": "dtrx", "configurePreset": "default"},
+                {"name": "dttx", "configurePreset": "default"}
+            ],
+            "mcuTools": {
+                "buildDir": "build",
+                "elfPattern": "{build_dir}/*/AiReady_*.elf",
+                "debugBackend": "jlink",
+                "debugDevice": "GD32VW553HMQ6",
+                "debugProtocol": "cJTAG",
+                "debugSpeed": 6000,
+                "flashBackend": "jlink",
+                "flashFile": "build/DTRX/AiReady_DTRX.elf",
+                "flashAddress": "0x08000000",
+                "flashErase": true,
+                "flashReset": false,
+                "flashRun": true
+            }
+        });
+        let config = sanitize(apply_detected(ProjectConfig::default(), &detected, false));
+        assert_eq!(config.debug_backend, "jlink");
+        assert_eq!(config.jlink_device, "GD32VW553HMQ6");
+        assert_eq!(config.debug_protocol, "cjtag");
+        assert_eq!(config.debug_speed, 6000);
+        assert_eq!(config.flash_backend, "jlink");
+        assert_eq!(config.flash_file, "build/DTRX/AiReady_DTRX.elf");
+        assert_eq!(config.flash_address, "0x08000000");
+        assert!(config.flash_erase);
+        assert!(!config.flash_reset);
+        assert!(config.flash_run);
+        assert_eq!(native_flash_tool(&config), Some("jlink"));
+
+        // Unsafe project-relative artifact paths are ignored.
+        let unsafe_detected = json!({
+            "presets": [],
+            "mcuTools": {"flashFile": "../outside/fixture.elf"}
+        });
+        let ignored = apply_detected(ProjectConfig::default(), &unsafe_detected, false);
+        assert_eq!(ignored.flash_file, "");
     }
 
     #[test]

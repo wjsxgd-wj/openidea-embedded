@@ -194,6 +194,19 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($page -notmatch 'id="project-toolchain-hints"' -or $page -notmatch 'toolchainHints') {
         throw 'workbench missing project toolchain hint approval UI'
     }
+    $flash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
+    $debug = Get-Content (Join-Path $repo 'agent\src\debug.rs') -Raw
+    if ($flash -notmatch 'cJTAG' -or $flash -notmatch 'JTAGConf' -or $debug -notmatch 'cJTAG' -or $debug -notmatch 'JTAGConf') {
+        throw 'J-Link cJTAG/probe-rs rejection guards missing'
+    }
+    if ($flash -notmatch 'probe-rs does not support cJTAG' -or $debug -notmatch 'probe-rs does not support cJTAG') {
+        throw 'probe-rs cJTAG must fail explicitly instead of falling back to SWD'
+    }
+    if ($page -notmatch '<option value="cjtag">cJTAG') { throw 'workbench missing cJTAG protocol option' }
+    $inspect = Get-Content (Join-Path $repo 'agent\src\inspect.rs') -Raw
+    if ($inspect -notmatch 'debugProtocol' -or $inspect -notmatch 'flashBackend' -or $inspect -notmatch 'flashAddress') {
+        throw 'mcu-tools.toml debug/flash metadata parsing missing'
+    }
 }
 
 # 4) Pure-software compile checks (warnings are treated as failures).

@@ -22,7 +22,7 @@ Release 地址：<https://github.com/wjsxgd-wj/openidea-embedded/releases>
 
 ## 2. 构建与检查
 
-安装官方 CLI（与目标 OpenIDEA release 对齐；本机已验证 0.1.62 / API 1.25，组件仍按 v0.1.61 / API 1.24 构建）：
+安装官方 CLI（与目标 OpenIDEA release 对齐；本机已在 0.1.62–0.1.64 运行验证，组件仍按 v0.1.61 / API 1.24 构建）：
 
 ```sh
 cargo install --locked --git https://github.com/l0ng-ai/openidea --tag v0.1.62 ide-host --bin openidea-plugin
@@ -93,46 +93,46 @@ openidea-plugin keygen wjsxgd.key
 ```sh
 openidea-plugin build
 openidea-plugin pack . --key wjsxgd.key --publisher wjsxgd
-# 产出：wjsxgd.embedded-0.2.6.oiplugin
+# 产出：wjsxgd.embedded-0.2.7.oiplugin
 ```
 
 产物包内应包含：`plugin.toml`、`dist/plugin.wasm`、`web/*`、`icons/*`、`README.md`、`LICENSE`、
 `SIGNATURE.json`（`publisher` / `key` / `signature`）。
 
-本次 v0.2.6（市场 PR #1219 审查意见修复版，待审核）已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
+本次 v0.2.7（本地已构建，当前构建号 **0.2.7.008**，待发布：cJTAG 支持 + `mcu-tools.toml` 调试/烧录元数据 + 工作台/Output UI 改进 + Output/串口日志 Ctrl+A/Ctrl+C 复制 + 最近选择排序/串口位置恢复/共享速度说明 + Agent 失效句柄自动恢复 + 3 位构建版本段 + 自定义波特率历史；GD32VW553 cJTAG 已由用户实测通过）已用 `scripts/release.ps1` 构建并在 WSL 中通过 `check`（含打包后对 `.oiplugin` 的再次 `check`）：
 
-- `release-out/wjsxgd.embedded-0.2.6.oiplugin`（369,758 字节，已签名 by `wjsxgd`）
-- 插件包 SHA-256：`819f42805cc1fccc4030aee6bc090e734cc5665f6ac1e8ce50d285bfde7a95ec`
-- `release-out/openidea-embedded-targets-0.2.6.zip`（10,407 字节，包含 `targets/` 下 base 入门包、HC32F460/CIU32L0 及说明）
+- `release-out/wjsxgd.embedded-0.2.7.oiplugin`（385,001 字节，已签名 by `wjsxgd`）
+- 插件包 SHA-256：`5041a5fc0fdc2d8a2ba8f9a5b3ab913ab26fb55e8144f5a68513b63fb20a5b58`
+- `release-out/openidea-embedded-targets-0.2.7.zip`（10,407 字节，包含 `targets/` 下 base 入门包、HC32F460/CIU32L0 及说明）
 - 目标包 SHA-256：`3bcab50a04df1691e01b6f4425977b85f8ffac87f954c75056a632079ec40907`
-- `release-out/openidea-embedded-templates-0.2.6.zip`（12,833 字节，包含 `templates/` 下通用 Cortex-M/RV32/RV64 模板包及说明）
+- `release-out/openidea-embedded-templates-0.2.7.zip`（12,833 字节，包含 `templates/` 下通用 Cortex-M/RV32/RV64 模板包及说明）
 - 模板包 SHA-256：`250589cfcc1f190d5779eed22c9f2a90abc5d572767aa3ae40ad94c141723f95`
-- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,109,610 字节）
-- Windows Agent SHA-256：`a9cc0c6f5c513d8cfafa976350bb5f0a8f18d9ccf891869fce403a0c590c09ec`
-- `release-out/openidea-embedded-agent-linux-x86_64`（3,327,432 字节，在 WSL Debian 13 构建）
-- Linux Agent SHA-256：`4bfd59c19752b582a49ccda055be97193e229f3f21b864abcc7eb863104441ab`
-- `release-out/openidea-embedded-bundle-0.2.6-windows-x64.zip`（2,198,511 字节，含 Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
-- Windows 组合包 SHA-256：`5cbf0ebe70079d4550040a9c99ee23c9d5bf5729753ff9e442b03c12cb84872e`
-- `release-out/openidea-embedded-bundle-0.2.6-linux-x64.zip`（1,674,876 字节，含 Linux Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
-- Linux 组合包 SHA-256：`f868384ab4a998377b51955305ad09410eb9f1160b2dfc299ab71f16cbee756a`
+- `release-out/openidea-embedded-agent-windows-x86_64.exe`（5,133,628 字节，构建号 0.2.7.008）
+- Windows Agent SHA-256：`50e86cf375cd508e96f12b97fb0bd0d3912949cc565f6985ecea325cbd229efb`
+- `release-out/openidea-embedded-agent-linux-x86_64`（3,363,808 字节，在 WSL Debian 13 构建）
+- Linux Agent SHA-256：`c25b4947d580f03fb5f5085484519f90b2acdb6e982c407019aba378230d5b75`
+- `release-out/openidea-embedded-bundle-0.2.7-windows-x64.zip`（2,222,280 字节，含 Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
+- Windows 组合包 SHA-256：`0a5fa87bb287fb9ee42a640fc370656e05f01c1fdaa45ee151ca2460e759cb5b`
+- `release-out/openidea-embedded-bundle-0.2.7-linux-x64.zip`（1,698,734 字节，含 Linux Agent、`.oiplugin`、`targets/`、`templates/`、`INSTALL.md`）
+- Linux 组合包 SHA-256：`4711ab97b5fc48eca92917667f7c0f0f8547deaf3105685982beafd8287f79c6`
 - `release-out/SHA256SUMS.txt`（包含上述全部资产）
 
 `release-out/` 和 `.release-keys/` 均已 gitignore，不会进入仓库。
 
-> 范围说明（2026-12-29）：0.2.6 在 0.2.5 基础上修复市场审查 PR #1219 的安全阻塞项（U98）：自动工具链检测只探测可信 PATH / Windows 注册表 PATH，不再把工程 `CMakePresets.json` 的 `TOOLCHAIN*` 目录传给 Agent 执行；`project.inspect` 新增 `toolchainHints`（仅解析路径、不执行），工作台作为建议展示，用户点击提示按钮显式批准 resolved GCC/GDB 路径后才写入配置；Agent 增加 mock 进程运行器回归测试，插件/UI 同步增加不自动转发与显式应用测试。0.2.5 仍保留在 GitHub Release 历史中，但**不列入市场 registry**；市场条目保留 0.2.2 并追加 0.2.6。**Keil/IAR 导入、板卡/RTOS 示例模板库与在线模板市场、Live Watch、完整 .map/Callgraph/栈用量/单测运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等其它架构暂不实现**，保留在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md` 供后续 AI/贡献者实现。
+> 范围说明（2026-12-30）：0.2.7 在 0.2.6 基础上增加 J-Link cJTAG（Flash/Debug；probe-rs 明确拒绝 cJTAG；GD32VW553 cJTAG 已由用户实测通过）、`mcu-tools.toml` `[debug]`/`[flash]` 只读元数据自动填充（保留用户编辑并拒绝不安全 `flashFile`）、多产物时优先选择与当前 preset 匹配的 ELF，以及工作台按钮仅图标着色/Embedded 标题同排/Output 右键 Clear output/Output 日志按行着色（红 `✖`/黄 `⚠`/绿 `✔`，文件名安全匹配，DOM 纯文本增量渲染），并修复 OpenIDEA 主机关闭/回收进程句柄后插件继续复用失效 Agent 句柄导致 `Cannot write to Agent: ... no process N ...` 反复报错的问题（写失败清空会话，下一次操作自动重启 Agent），以及把 Debug Speed/Port、串口 Baud、TX gap/RX idle 数值字段改为可直接键入的文本框并施加显式整数边界（Speed 100–50000 kHz、Port 0 或 1024–65535、Baud 300–4000000 且保留 ▾ 常用波特率菜单与项目级 `serial_baud_history` 自定义历史、串口间隔 0–5000 ms）；新增 3 位构建号段（`BUILD_NUMBER`，`release.ps1` 每次构建自增，当前构建 `0.2.7.008`），Plugin 与 Agent 状态栏/Tools 显示版本并可通过 diagnostics 查看；`mcu-tools.toml` 元数据改为仅首次应用（`mcu_tools_prefilled`）避免覆盖用户显式保存的默认值配置，Flash 任务增加 120 秒默认超时并杀进程树回收，Agent 停止/版本 ping 失败时清空或标记版本缺失；Output 日志增量渲染补充 400k 上限裁剪与连字符文件名安全匹配；Output 日志与串口接收日志支持点击后 `Ctrl+A` 全选、`Ctrl+C` 复制（仅限当前日志区，拖选复制选区）；串口波特率输入框移除重复的原生 datalist，仅保留 `▾` 常用值/已保存自定义值菜单；配置项生效性复核补充：明确 Probe speed 由 Flash/Debug 共用并在 flash/debug 日志记录 protocol/speed，修复保存的串口面板位置重载后未恢复，最近选择的 Preset/Target profile 按项目记忆（`preset_history`/`target_history`，上限 16）并排在工具栏与 Config 列表最前，工具栏与 Config Preset 列表顺序一致，旧 Agent 未返回 `agentVersion` 时界面提示 `Agent — (update Agent)`。0.2.6 已通过市场 PR #1219 合入 registry（当前市场条目保留 0.2.2 与 0.2.6）；0.2.7 提交时应保留 0.2.2/0.2.6 并追加 0.2.7。**Keil/IAR 导入、板卡/RTOS 示例模板库与在线模板市场、Live Watch、完整 .map/Callgraph/栈用量/单测运行器、OpenOCD/ST-Link/PyOCD、多工程 workspace、MCP、8051/MIPS 等其它架构暂不实现**，保留在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md` 供后续 AI/贡献者实现。
 
 ## 4. 创建 GitHub Release
 
-在仓库 Releases 创建 tag（如 `v0.2.6`），上传同一版本的全部资产：
+在仓库 Releases 创建 tag（如 `v0.2.7`），上传同一版本的全部资产：
 
 ```
-wjsxgd.embedded-0.2.6.oiplugin
-openidea-embedded-targets-0.2.6.zip
-openidea-embedded-templates-0.2.6.zip
+wjsxgd.embedded-0.2.7.oiplugin
+openidea-embedded-targets-0.2.7.zip
+openidea-embedded-templates-0.2.7.zip
 openidea-embedded-agent-windows-x86_64.exe
 openidea-embedded-agent-linux-x86_64
-openidea-embedded-bundle-0.2.6-windows-x64.zip
-openidea-embedded-bundle-0.2.6-linux-x64.zip
+openidea-embedded-bundle-0.2.7-windows-x64.zip
+openidea-embedded-bundle-0.2.7-linux-x64.zip
 SHA256SUMS.txt
 ```
 
@@ -142,7 +142,7 @@ SHA256SUMS.txt
 生成校验和：
 
 ```sh
-shasum -a 256 wjsxgd.embedded-0.2.6.oiplugin openidea-embedded-targets-0.2.6.zip openidea-embedded-templates-0.2.6.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64 openidea-embedded-bundle-0.2.6-windows-x64.zip openidea-embedded-bundle-0.2.6-linux-x64.zip
+shasum -a 256 wjsxgd.embedded-0.2.7.oiplugin openidea-embedded-targets-0.2.7.zip openidea-embedded-templates-0.2.7.zip openidea-embedded-agent-windows-x86_64.exe openidea-embedded-agent-linux-x86_64 openidea-embedded-bundle-0.2.7-windows-x64.zip openidea-embedded-bundle-0.2.7-linux-x64.zip
 ```
 
 注意：
@@ -176,6 +176,11 @@ revoked-keys = []
 repository = "https://github.com/wjsxgd-wj/openidea-embedded"
 # 可选：在“为当前项目推荐”中出现，最多 8 项（项目相对路径/目录，不支持通配符）
 suggest = ["CMakePresets.json", "mcu-tools.toml", "Kconfig", "chips"]
+
+[[versions]]
+version = "0.2.7"
+package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v0.2.7/wjsxgd.embedded-0.2.7.oiplugin"
+sha256 = "5041a5fc0fdc2d8a2ba8f9a5b3ab913ab26fb55e8144f5a68513b63fb20a5b58"
 
 [[versions]]
 version = "0.2.6"

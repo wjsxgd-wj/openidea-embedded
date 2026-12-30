@@ -27,6 +27,11 @@ use tokio::{
     time::timeout,
 };
 
+/// Semver from Cargo plus the 3-digit build segment bumped by `scripts/release.ps1`.
+pub fn agent_version() -> String {
+    format!("{}.{}", env!("CARGO_PKG_VERSION"), include_str!("../../BUILD_NUMBER").trim())
+}
+
 #[tokio::main]
 async fn main() {
     // stdout is the machine protocol channel. Never print diagnostics there.
@@ -71,7 +76,7 @@ fn send_result(out: &Out, id: Value, result: Result<Value, (i32, String)>) {
 async fn serve() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     diag::log(format!(
         "agent start version={} platform={} arch={}",
-        env!("CARGO_PKG_VERSION"),
+        agent_version(),
         std::env::consts::OS,
         std::env::consts::ARCH
     ));
@@ -292,17 +297,20 @@ async fn dispatch(request: RpcRequest, app: &mut App, out: &Out) -> Option<RpcRe
         "system.ping" => Ok(json!({
             "ok": true,
             "protocolVersion": PROTOCOL_VERSION,
-            "agent": "openidea-embedded-agent"
+            "agent": "openidea-embedded-agent",
+            "agentVersion": agent_version()
         })),
         "system.info" => Ok(json!({
             "name": "OpenIDEA Embedded Agent",
             "version": env!("CARGO_PKG_VERSION"),
+            "build": include_str!("../../BUILD_NUMBER").trim(),
+            "fullVersion": agent_version(),
             "protocolVersion": PROTOCOL_VERSION,
             "platform": std::env::consts::OS,
             "architecture": std::env::consts::ARCH
         })),
         "diagnostics.snapshot" => Ok(json!({
-            "agentVersion": env!("CARGO_PKG_VERSION"),
+            "agentVersion": agent_version(),
             "protocolVersion": PROTOCOL_VERSION,
             "lines": diag::snapshot(),
         })),
@@ -710,7 +718,18 @@ mod tests {
         let mut app = test_app();
         let (out, _rx) = test_out();
         let response = dispatch(request, &mut app, &out).await.unwrap();
-        assert_eq!(response.result.unwrap()["protocolVersion"], PROTOCOL_VERSION);
+        let result = response.result.unwrap();
+        assert_eq!(result["protocolVersion"], PROTOCOL_VERSION);
+        assert_eq!(result["agentVersion"], agent_version());
+    }
+
+    #[test]
+    fn agent_version_has_three_digit_build_segment() {
+        let version = agent_version();
+        let parts: Vec<&str> = version.split('.').collect();
+        assert_eq!(parts.len(), 4, "{version}");
+        assert_eq!(parts[3].len(), 3, "{version}");
+        assert!(parts[3].chars().all(|c| c.is_ascii_digit()), "{version}");
     }
 
     #[test]
@@ -938,6 +957,55 @@ mod tests {
         let exit = exit.unwrap();
         assert_eq!(exit["cancelled"], true);
         assert_eq!(exit["success"], false);
+        assert_eq!(jobs.cancel(&json!({"jobId": job_id}), &out).unwrap()["cancelled"], false);
+    }
+
+    #[tokio::test]
+    async fn job_timeout_terminates_a_hung_process() {
+        let (out, mut rx) = test_out();
+        let mut jobs = JobManager::new();
+        #[cfg(windows)]
+        let (program, args) = ("cmd", json!(["/C", "ping", "-n", "30", "127.0.0.1"]));
+        #[cfg(not(windows))]
+        let (program, args) = ("sh", json!(["-c", "sleep 30"]));
+        jobs.start(
+            &json!({
+                "kind": "flash",
+                "program": program,
+                "args": args,
+                "timeoutMs": 1000,
+            }),
+            &out,
+            &json!(4),
+        )
+        .unwrap();
+        let response: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        let job_id = response["result"]["jobId"].as_u64().unwrap();
+        let mut output = String::new();
+        let exit = timeout(Duration::from_secs(8), async {
+            let mut exit = None;
+            while let Some(line) = rx.recv().await {
+                let value: Value = serde_json::from_str(&line).unwrap();
+                match value["method"].as_str() {
+                    Some("job.output") => output.push_str(value["params"]["text"].as_str().unwrap_or("")),
+                    Some("job.exit") => {
+                        exit = Some(value["params"].clone());
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            exit
+        })
+        .await
+        .expect("timed-out job should exit promptly");
+        let exit = exit.expect("job.exit notification");
+        assert_eq!(exit["jobId"], job_id);
+        assert_eq!(exit["timedOut"], true);
+        assert_eq!(exit["success"], false);
+        assert_eq!(exit["cancelled"], false);
+        assert!(exit["error"].as_str().unwrap_or("").contains("timed out"), "{exit}");
+        assert!(output.contains("timed out"), "{output}");
         assert_eq!(jobs.cancel(&json!({"jobId": job_id}), &out).unwrap()["cancelled"], false);
     }
 

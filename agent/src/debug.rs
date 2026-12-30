@@ -284,6 +284,7 @@ enum ServerReadiness {
 }
 
 /// Backend-specific GDB server launch data.
+#[derive(Debug)]
 struct DebugServerSpec {
     program: String,
     args: Vec<String>,
@@ -381,7 +382,7 @@ impl DebugBackend for JLinkDebugBackend {
             probe_rs_program: None,
             chip: None,
             chip_yaml: None,
-            protocol: protocol.to_string(),
+            protocol: protocol.to_ascii_lowercase(),
         })
     }
 
@@ -426,6 +427,12 @@ impl DebugBackend for ProbeRsDebugBackend {
         port: u16,
         reset_halt: bool,
     ) -> Result<DebugServerSpec, (i32, String)> {
+        if protocol.eq_ignore_ascii_case("cjtag") || protocol.eq_ignore_ascii_case("cjt") {
+            return Err((
+                -32602,
+                "probe-rs does not support cJTAG; select the J-Link debug backend for cJTAG".into(),
+            ));
+        }
         let program = non_empty(param_str(params, "probe_rs"), "probe-rs");
         let requested_chip = param_str(params, "chip");
         let fallback_device = param_str(params, "device");
@@ -449,7 +456,10 @@ impl DebugBackend for ProbeRsDebugBackend {
             args.push("--chip-description-path".into());
             args.push(chip_yaml.clone());
         }
-        let proto = if protocol.eq_ignore_ascii_case("JTAG") { "jtag" } else { "swd" };
+        let proto = match protocol.to_ascii_lowercase().as_str() {
+            "jtag" => "jtag",
+            _ => "swd",
+        };
         args.push("--non-interactive".into());
         args.extend(["--protocol".into(), proto.into(), "--speed".into(), speed.to_string()]);
         args.push("--gdb-connection-string".into());
@@ -519,9 +529,10 @@ impl DebugManager {
         let elf_path = crate::artifact::resolve_project_artifact(root, &raw_elf, "debug: ELF file")?;
         let elf = elf_path.to_string_lossy().into_owned();
         diag::log(format!("debug.start backend={backend_key} elf={elf} port_requested={}", params.get("port").and_then(Value::as_u64).unwrap_or(0)));
-        let protocol = {
-            let value = param_str(params, "protocol").to_lowercase();
-            if value == "jtag" { "JTAG".to_string() } else { "SWD".to_string() }
+        let protocol = match param_str(params, "protocol").to_lowercase().as_str() {
+            "jtag" => "jtag".to_string(),
+            "cjtag" | "cjt" => "cjtag".to_string(),
+            _ => "swd".to_string(),
         };
         let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).max(100);
         let default_port = backend.default_port();
@@ -1373,13 +1384,18 @@ fn pick_free_port(preferred: u16) -> Option<u16> {
 /// loopback only (SEGGER otherwise listens on all interfaces on Linux/macOS),
 /// matching the Agent's own GDB client which connects to `127.0.0.1`.
 fn jlink_gdbserver_args(device: &str, protocol: &str, speed: u64, port: u16) -> Vec<String> {
-    vec![
+    let interface = match protocol.to_ascii_lowercase().as_str() {
+        "jtag" => "JTAG",
+        "cjtag" | "cjt" => "cJTAG",
+        _ => "SWD",
+    };
+    let mut args: Vec<String> = vec![
         "-select".into(),
         "USB".into(),
         "-device".into(),
         device.into(),
         "-if".into(),
-        protocol.into(),
+        interface.into(),
         "-speed".into(),
         speed.to_string(),
         "-port".into(),
@@ -1387,7 +1403,11 @@ fn jlink_gdbserver_args(device: &str, protocol: &str, speed: u64, port: u16) -> 
         "-LocalhostOnly".into(),
         "1".into(),
         "-nogui".into(),
-    ]
+    ];
+    if matches!(interface, "JTAG" | "cJTAG") {
+        args.extend(["-JTAGConf".into(), "-1,-1".into()]);
+    }
+    args
 }
 
 pub fn find_jlink_install_dir() -> Option<std::path::PathBuf> {
@@ -2227,6 +2247,24 @@ mod tests {
         assert!(args.windows(2).any(|pair| pair[0] == "-device" && pair[1] == "HC32F460xE"));
         assert!(args.windows(2).any(|pair| pair[0] == "-port" && pair[1] == "2331"));
         assert!(args.iter().any(|arg| arg == "-nogui"));
+        assert!(!args.iter().any(|arg| arg == "-JTAGConf"), "SWD should not add JTAGConf");
+    }
+
+    #[test]
+    fn jlink_gdbserver_cjtag_uses_jtagconf_and_probe_rs_rejects_cjtag() {
+        let args = jlink_gdbserver_args("GD32VW553HMQ6", "cjtag", 8000, 2331);
+        let if_pos = args.iter().position(|arg| arg == "-if").unwrap();
+        assert_eq!(args[if_pos + 1], "cJTAG");
+        assert!(args.windows(2).any(|pair| pair[0] == "-JTAGConf" && pair[1] == "-1,-1"), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair[0] == "-device" && pair[1] == "GD32VW553HMQ6"));
+
+        let params = json!({"chip": "X"});
+        let error = debug_backend("probe-rs")
+            .unwrap()
+            .server_spec(&params, "cjtag", 4000, 1337, true)
+            .unwrap_err();
+        assert_eq!(error.0, -32602);
+        assert!(error.1.contains("cJTAG") && error.1.contains("J-Link"), "{}", error.1);
     }
 
     #[test]

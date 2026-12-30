@@ -89,31 +89,24 @@ fn jlink_script(
     file: &Path,
     format: &str,
     address: Option<u64>,
-    protocol: &str,
-    speed: u64,
-    device: &str,
     reset: bool,
     run: bool,
     erase: bool,
 ) -> Result<String, (i32, String)> {
-    validate_jlink_token(device, "device")?;
     let path = file.to_string_lossy();
     validate_jlink_token(&path, "artifact path")?;
     let path = path.replace('\\', "/");
-    let mut lines = vec![
-        format!("si {protocol}"),
-        format!("speed {speed}"),
-        format!("device {device}"),
-        "connect".to_string(),
-        "r".to_string(),
-        "h".to_string(),
-    ];
+    // Mirror the known-good EIDE J-Link Commander flow: interface/device/speed
+    // are supplied on the command line and AutoConnect handles attaching, so
+    // the script must not re-select the interface or issue an extra connect
+    // (which can drop cJTAG/JTAGConf state on the real target).
+    let mut lines = vec!["r".to_string(), "halt".to_string()];
     if erase {
         lines.push("erase".to_string());
     }
     if format == "bin" {
         let addr = address.unwrap_or(0x0800_0000);
-        lines.push(format!("loadbin \"{path}\" 0x{addr:X}"));
+        lines.push(format!("loadfile \"{path}\",0x{addr:X}"));
     } else {
         lines.push(format!("loadfile \"{path}\""));
     }
@@ -121,7 +114,7 @@ fn jlink_script(
         lines.push("r".to_string());
     }
     if run {
-        lines.push("g".to_string());
+        lines.push("go".to_string());
     }
     lines.push("exit".to_string());
     Ok(lines.join("\n") + "\n")
@@ -165,6 +158,12 @@ impl FlashBackend for ProbeRsFlashBackend {
     }
 
     fn build(&self, request: &FlashRequest<'_>) -> Result<Value, (i32, String)> {
+        if request.protocol == "cjtag" {
+            return Err((
+                -32602,
+                "probe-rs does not support cJTAG; select the J-Link flash backend for cJTAG".into(),
+            ));
+        }
         let params = request.params;
         let program = {
             let value = string(params, "probe_rs");
@@ -239,7 +238,11 @@ impl FlashBackend for JLinkFlashBackend {
         if device.is_empty() {
             return Err((-32602, "J-Link flash needs 'device' (from the target pack or manual)".into()));
         }
-        let protocol_upper = if request.protocol == "jtag" { "JTAG" } else { "SWD" };
+        let protocol_arg = match request.protocol {
+            "jtag" => "JTAG",
+            "cjtag" => "cJTAG",
+            _ => "SWD",
+        };
         let program = jlink_commander(params, &string(params, "jlink_gdbserver"));
         if (program.contains('/') || program.contains('\\')) && !Path::new(&program).is_file() {
             return Err((
@@ -249,13 +252,11 @@ impl FlashBackend for JLinkFlashBackend {
                 ),
             ));
         }
+        validate_jlink_token(&device, "device")?;
         let script = jlink_script(
             request.file,
             request.format,
             request.address,
-            protocol_upper,
-            request.speed,
-            &device,
             request.reset,
             request.run,
             request.erase,
@@ -266,20 +267,23 @@ impl FlashBackend for JLinkFlashBackend {
         std::fs::write(&script_path, script)
             .map_err(|error| (-32000, format!("cannot write J-Link flash script: {error}")))?;
         let script_text = script_path.to_string_lossy().into_owned();
-        let args = vec![
-            "-device".to_string(),
-            device,
-            "-if".to_string(),
-            protocol_upper.to_string(),
-            "-speed".to_string(),
-            request.speed.to_string(),
-            "-autoconnect".to_string(),
-            "1".to_string(),
+        let mut args = vec![
             "-ExitOnError".to_string(),
             "1".to_string(),
-            "-CommanderScript".to_string(),
+            "-AutoConnect".to_string(),
+            "1".to_string(),
+            "-Device".to_string(),
+            device,
+            "-If".to_string(),
+            protocol_arg.to_string(),
+            "-Speed".to_string(),
+            request.speed.to_string(),
+            "-CommandFile".to_string(),
             script_text.clone(),
         ];
+        if matches!(protocol_arg, "JTAG" | "cJTAG") {
+            args.extend(["-JTAGConf".to_string(), "-1,-1".to_string()]);
+        }
         Ok(json!({
             "kind": "flash",
             "label": format!("Flash ({})", self.key()),
@@ -319,7 +323,11 @@ pub fn build_command_for_root(root: &Path, params: &Value) -> Result<Value, (i32
         return Err((-32602, "Flashing a .bin needs an address (e.g. 0x08000000)".into()));
     }
     let protocol_raw = string(params, "protocol").to_ascii_lowercase();
-    let protocol = if protocol_raw == "jtag" { "jtag" } else { "swd" };
+    let protocol = match protocol_raw.as_str() {
+        "jtag" => "jtag",
+        "cjtag" | "cjt" => "cjtag",
+        _ => "swd",
+    };
     let speed = params.get("speed").and_then(Value::as_u64).unwrap_or(4000).clamp(100, 50_000);
     // `reset_run` is kept for compatibility with older callers; the plugin now
     // sends independent reset and run options.
@@ -339,7 +347,16 @@ pub fn build_command_for_root(root: &Path, params: &Value) -> Result<Value, (i32
         run,
         erase,
     };
-    backend.build(&request)
+    let mut built = backend.build(&request)?;
+    // Flash tools (J-Link Commander, probe-rs download) can block on USB/probe
+    // or target attach; bound the job so a hung tool is killed and reported.
+    let timeout_ms = params
+        .get("timeoutMs")
+        .and_then(Value::as_u64)
+        .unwrap_or(120_000)
+        .clamp(1_000, 3_600_000);
+    built["timeoutMs"] = json!(timeout_ms);
+    Ok(built)
 }
 
 /// Removes temporary files listed in a built flash command (used when
@@ -403,6 +420,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(built["program"], "probe-rs");
+        assert_eq!(built["timeoutMs"], 120_000);
         let args = args_of(&built);
         assert_eq!(args[0], "download");
         assert!(args.contains(&"--chip".to_string()));
@@ -607,10 +625,16 @@ mod tests {
         assert_eq!(cleanup.len(), 1);
         let script_path = PathBuf::from(cleanup[0].as_str().unwrap());
         let script = std::fs::read_to_string(&script_path).unwrap();
-        assert!(script.contains("connect"));
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(lines[0], "r");
+        assert_eq!(lines[1], "halt");
         assert!(script.contains("loadfile"));
-        assert!(script.contains("g\n"));
-        assert!(script.contains("exit"));
+        assert!(lines.contains(&"go"), "{script}");
+        assert!(lines.contains(&"exit"), "{script}");
+        assert!(!script.contains("connect"), "script must not add a second connect: {script}");
+        assert!(!script.contains("si "), "script must not re-select the interface: {script}");
+        assert!(args.windows(2).any(|pair| pair[0] == "-CommandFile" && pair[1] == script_path.to_string_lossy()));
+        assert!(args.windows(2).any(|pair| pair[0] == "-Device" && pair[1] == "HC32F460xE"));
         let _ = std::fs::remove_file(script_path);
     }
 
@@ -636,7 +660,50 @@ mod tests {
     }
 
     #[test]
-    fn jlink_bin_script_uses_loadbin_and_address_and_can_skip_reset_run() {
+    fn jlink_cjtag_flash_uses_jtagconf_and_cjtag_script() {
+        let file = temp_file("app_jlink_cjtag.elf", b"ELF");
+        let built = build_for_test(&json!({
+            "tool": "jlink",
+            "file": file.to_string_lossy(),
+            "device": "GD32VW553HMQ6",
+            "jlink_commander": "JLink.exe",
+            "protocol": "cJTAG",
+            "speed": 8000,
+            "reset": true,
+            "run": true
+        }))
+        .unwrap();
+        let args = args_of(&built);
+        let if_pos = args.iter().position(|arg| arg == "-If").unwrap();
+        assert_eq!(args[if_pos + 1], "cJTAG");
+        assert!(args.windows(2).any(|pair| pair[0] == "-JTAGConf" && pair[1] == "-1,-1"), "{args:?}");
+        assert!(args.windows(2).any(|pair| pair[0] == "-CommandFile" && pair[1] == built["cleanup"][0].as_str().unwrap()));
+        let cleanup = built["cleanup"][0].as_str().unwrap();
+        let script = std::fs::read_to_string(cleanup).unwrap();
+        assert!(!script.contains("si "), "interface is set by -If CLI: {script}");
+        assert!(!script.contains("connect"), "AutoConnect handles attach: {script}");
+        assert!(script.lines().any(|line| line == "halt"), "{script}");
+        assert!(script.lines().any(|line| line == "go"), "{script}");
+        assert!(script.contains("loadfile"));
+        let _ = std::fs::remove_file(cleanup);
+    }
+
+    #[test]
+    fn probe_rs_rejects_cjtag_flash_instead_of_falling_back_to_swd() {
+        let file = temp_file("app_probe_cjtag.elf", b"ELF");
+        let error = build_for_test(&json!({
+            "tool": "probe-rs",
+            "file": file.to_string_lossy(),
+            "chip": "X",
+            "protocol": "cjtag"
+        }))
+        .unwrap_err();
+        assert_eq!(error.0, -32602);
+        assert!(error.1.contains("cJTAG") && error.1.contains("J-Link"), "{}", error.1);
+    }
+
+    #[test]
+    fn jlink_bin_script_uses_loadfile_with_address_and_can_skip_reset_run() {
         let file = temp_file("app_jlink.bin", b"BIN");
         let built = build_for_test(&json!({
             "tool": "jlink",
@@ -651,12 +718,12 @@ mod tests {
         .unwrap();
         let cleanup = built["cleanup"][0].as_str().unwrap();
         let script = std::fs::read_to_string(cleanup).unwrap();
-        assert!(script.contains("loadbin"));
-        assert!(script.contains("0x8000000"));
+        assert!(script.contains("loadfile"));
+        assert!(script.contains(",0x8000000"));
         assert!(script.contains("erase"));
-        assert!(!script.lines().any(|line| line == "g"));
+        assert!(!script.lines().any(|line| line == "go"));
         let lines: Vec<&str> = script.lines().collect();
-        let load_index = lines.iter().position(|line| line.starts_with("loadbin")).unwrap();
+        let load_index = lines.iter().position(|line| line.starts_with("loadfile")).unwrap();
         assert!(!lines[load_index + 1..].iter().any(|line| *line == "r"));
         let _ = std::fs::remove_file(cleanup);
     }

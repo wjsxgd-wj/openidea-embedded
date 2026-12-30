@@ -593,6 +593,25 @@ fn read_ide_settings(root: &Path) -> (Option<String>, Value) {
     (active, enabled)
 }
 
+fn toml_string_or_hex(value: Option<&toml::Value>) -> Option<String> {
+    match value? {
+        toml::Value::String(text) => {
+            let trimmed = text.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_string())
+        }
+        toml::Value::Integer(number) if *number >= 0 => Some(format!("0x{number:X}")),
+        _ => None,
+    }
+}
+
+fn toml_u64(value: Option<&toml::Value>) -> Option<u64> {
+    match value? {
+        toml::Value::Integer(number) if *number >= 0 => Some(*number as u64),
+        toml::Value::String(text) => text.trim().parse::<u64>().ok(),
+        _ => None,
+    }
+}
+
 fn read_mcu_tools(root: &Path) -> Value {
     let file = root.join("mcu-tools.toml");
     let Ok(text) = std::fs::read_to_string(&file) else { return Value::Null };
@@ -600,13 +619,27 @@ fn read_mcu_tools(root: &Path) -> Value {
     let section = |name: &str, key: &str| {
         parsed.get(name).and_then(|t| t.get(key)).and_then(toml::Value::as_str).map(str::to_owned)
     };
+    let flash = parsed.get("flash");
+    let debug = parsed.get("debug");
+    let flag = |section: Option<&toml::Value>, key: &str| {
+        section.and_then(|t| t.get(key)).and_then(toml::Value::as_bool)
+    };
     json!({
         "present": true,
         "buildDir": section("project", "build_dir"),
         "elfPattern": section("project", "elf_pattern"),
         "presetFile": section("project", "preset_file"),
         "flashBackend": section("flash", "backend"),
+        "flashFile": section("flash", "file"),
+        "flashAddress": toml_string_or_hex(flash.and_then(|t| t.get("address"))),
+        "flashErase": flag(flash, "erase"),
+        "flashReset": flag(flash, "reset"),
+        "flashRun": flag(flash, "run"),
         "debugBackend": section("debug", "backend"),
+        "debugDevice": section("debug", "device"),
+        "debugProbeRsChip": section("debug", "probe_rs_chip"),
+        "debugProtocol": section("debug", "protocol"),
+        "debugSpeed": toml_u64(debug.and_then(|t| t.get("speed"))),
         "buildRunner": section("build", "runner"),
     })
 }
@@ -658,7 +691,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.join("mcu-tools.toml"),
-            "[project]\nbuild_dir = \"build\"\nelf_pattern = \"{build_dir}/{preset}/smartx.elf\"\n[flash]\nbackend = \"cmake\"\n",
+            "[project]\nbuild_dir = \"build\"\nelf_pattern = \"{build_dir}/{preset}/smartx.elf\"\n[debug]\nbackend = \"jlink\"\ndevice = \"GD32VW553HMQ6\"\nprotocol = \"cjtag\"\nspeed = 8000\nprobe_rs_chip = \"GD32VW553\"\n[flash]\nbackend = \"cmake\"\nfile = \"build/DTRX/AiReady_DTRX.elf\"\naddress = \"0x08000000\"\nerase = true\nreset = false\nrun = true\n",
         )
         .unwrap();
 
@@ -666,8 +699,19 @@ mod tests {
         assert_eq!(value["presets"][0]["name"], "SS10");
         assert!(value["presets"][0]["binaryDir"].as_str().unwrap().ends_with("/build/SS10"));
         assert_eq!(value["activeProfile"], "SS10");
-        assert_eq!(value["mcuTools"]["elfPattern"], "{build_dir}/{preset}/smartx.elf");
-        assert_eq!(value["mcuTools"]["flashBackend"], "cmake");
+        let mcu = &value["mcuTools"];
+        assert_eq!(mcu["elfPattern"], "{build_dir}/{preset}/smartx.elf");
+        assert_eq!(mcu["flashBackend"], "cmake");
+        assert_eq!(mcu["debugBackend"], "jlink");
+        assert_eq!(mcu["debugDevice"], "GD32VW553HMQ6");
+        assert_eq!(mcu["debugProtocol"], "cjtag");
+        assert_eq!(mcu["debugSpeed"], 8000);
+        assert_eq!(mcu["debugProbeRsChip"], "GD32VW553");
+        assert_eq!(mcu["flashFile"], "build/DTRX/AiReady_DTRX.elf");
+        assert_eq!(mcu["flashAddress"], "0x08000000");
+        assert_eq!(mcu["flashErase"], true);
+        assert_eq!(mcu["flashReset"], false);
+        assert_eq!(mcu["flashRun"], true);
 
         std::fs::write(dir.join("a.elf"), b"hello").unwrap();
         let stat = file_stat(&dir, &json!({"path": "a.elf"})).unwrap();

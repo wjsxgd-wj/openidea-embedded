@@ -153,6 +153,21 @@ if ($isDefaultReleaseDir) {
     New-Item -ItemType Directory -Force -Path (Join-Path $ReleaseDir 'registry\plugins'), (Join-Path $ReleaseDir 'registry\publishers') | Out-Null
 }
 
+# 1b) 3-digit build number: every release build increments the fourth version segment.
+Write-Step "Build number"
+$buildNumberPath = Join-Path $repo 'BUILD_NUMBER'
+if (-not (Test-Path -LiteralPath $buildNumberPath)) {
+    Write-Utf8 $buildNumberPath "000`n"
+}
+$currentBuildText = (Read-Utf8 $buildNumberPath).Trim()
+if ($currentBuildText -notmatch '^\d{1,3}$') {
+    throw "BUILD_NUMBER must be 1-3 digits, got: $currentBuildText"
+}
+$nextBuild = (([int]$currentBuildText + 1) % 1000)
+$buildLabel = '{0:D3}' -f $nextBuild
+Write-Utf8 $buildNumberPath ($buildLabel + "`n")
+Write-Host "Build version: $Version.$buildLabel (BUILD_NUMBER=$buildLabel)"
+
 # 2) Agent: tests + Windows release build.
 Write-Step "Agent tests + Windows release build"
 Invoke-Checked 'cargo' @('test', '--workspace', '--locked') $repo
@@ -334,6 +349,22 @@ keys = ["8ZpTbSmZ5BxR/que/aofT79jZfgOySc7UjqYWJZ5iVQ="]
 revoked-keys = []
 '@
     }
+    $registryPluginPath = Join-Path $registryDir 'plugins\wjsxgd.embedded.toml'
+    # Keep previously published versions when regenerating the draft; the
+    # registry entry is cumulative and older IDE clients still need them.
+    $preservedVersions = @()
+    if (Test-Path -LiteralPath $registryPluginPath) {
+        $existingRegistry = Read-Utf8 $registryPluginPath
+        $parts = $existingRegistry -split '\[\[versions\]\]'
+        if ($parts.Count -gt 1) {
+            foreach ($part in $parts[1..($parts.Count - 1)]) {
+                $block = $part.Trim()
+                if (-not $block) { continue }
+                if ($block -match ('(?m)^version\s*=\s*"' + [regex]::Escape($Version) + '"\s*$')) { continue }
+                $preservedVersions += "[[versions]]`n$block"
+            }
+        }
+    }
     $pluginToml = @"
 repository = "https://github.com/wjsxgd-wj/openidea-embedded"
 suggest = ["CMakePresets.json", "mcu-tools.toml", "Kconfig", "chips"]
@@ -343,7 +374,10 @@ version = "$Version"
 package = "https://github.com/wjsxgd-wj/openidea-embedded/releases/download/v$Version/$pluginPackageName"
 sha256 = "$($assets[$pluginPackageName].Hash)"
 "@
-    Write-Utf8 (Join-Path $registryDir 'plugins\wjsxgd.embedded.toml') $pluginToml
+    if ($preservedVersions.Count -gt 0) {
+        $pluginToml = $pluginToml.TrimEnd() + "`n`n" + ($preservedVersions -join "`n`n") + "`n"
+    }
+    Write-Utf8 $registryPluginPath $pluginToml
 }
 
 # 7) Local verification gate (only for the real release-out directory).

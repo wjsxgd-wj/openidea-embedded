@@ -21,6 +21,10 @@ const AGENT_PROGRAM: &str = "openidea-embedded-agent";
 /// Where users download the companion Agent executable.
 const AGENT_DOWNLOAD_URL: &str = "https://github.com/wjsxgd-wj/openidea-embedded/releases";
 const AGENT_HELP: &str = "Download the companion OpenIDEA Embedded Agent from https://github.com/wjsxgd-wj/openidea-embedded/releases, then grant process:openidea-embedded-agent and select the executable in Settings > Plugins.";
+/// Semver from Cargo plus the 3-digit build segment bumped by `scripts/release.ps1`.
+fn plugin_version() -> String {
+    format!("{}.{}", env!("CARGO_PKG_VERSION"), include_str!("../../BUILD_NUMBER").trim())
+}
 /// The single Embedded tool window: toolbar, status strip, configuration column,
 /// output/debug panes and the serial pane all live in this one web view.
 const WORKBENCH_VIEW: &str = "embedded.workbench";
@@ -375,6 +379,7 @@ fn strip_ansi(text: &str) -> String {
 
 /// What a pending JSON-RPC response from the persistent Agent is for.
 enum Pending {
+    Version,
     Inspect,
     ProbeList,
     DeviceList,
@@ -453,6 +458,10 @@ struct SessionState {
     project_root: String,
     has_kconfig: bool,
     agent: Option<AgentSession>,
+    agent_version: Option<String>,
+    /// The running Agent answered system.ping without agentVersion (usually an
+    /// older Agent executable selected in Permissions).
+    agent_version_missing: bool,
     config: Option<ProjectConfig>,
     config_loaded: bool,
     detected: Option<Value>,
@@ -596,6 +605,15 @@ impl SessionState {
         }
     }
 
+    fn post_version(&self) {
+        post(&json!({
+            "type": "version",
+            "pluginVersion": plugin_version(),
+            "agentVersion": self.agent_version,
+            "agentVersionMissing": self.agent_version_missing,
+        }));
+    }
+
     fn agent_request(&mut self, method: &str, params: Value, pending: Pending) -> Result<(), String> {
         self.agent_request_with_arm(method, params, pending, true)
     }
@@ -607,21 +625,39 @@ impl SessionState {
         pending: Pending,
         arm: bool,
     ) -> Result<(), String> {
-        let Some(agent) = self.agent.as_mut() else {
-            return Err("Agent is not running".to_string());
+        let result = {
+            let Some(agent) = self.agent.as_mut() else {
+                return Err("Agent is not running".to_string());
+            };
+            agent.next_id += 1;
+            let id = agent.next_id;
+            let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
+            match agent.child.write(&format!("{line}\n")) {
+                Ok(()) => {
+                    agent.pending.insert(id, pending);
+                    Ok(())
+                }
+                Err(error) => Err(error),
+            }
         };
-        agent.next_id += 1;
-        let id = agent.next_id;
-        let line = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }).to_string();
-        agent
-            .child
-            .write(&format!("{line}\n"))
-            .map_err(|error| format!("Cannot write to Agent: {error}"))?;
-        agent.pending.insert(id, pending);
-        if arm {
-            self.arm_poll();
+        match result {
+            Ok(()) => {
+                if arm {
+                    self.arm_poll();
+                }
+                Ok(())
+            }
+            Err(error) => {
+                // The host drops process handles when the owning window closes,
+                // the plugin is reloaded/reclaimed, or the Agent exits. Never
+                // keep reusing a stale handle: clear the session so the next
+                // interaction starts a fresh Agent (and the UI gets a failure
+                // state instead of a loop of "no process N" errors).
+                let message = format!("Cannot write to Agent: {error}");
+                self.on_agent_stopped(format!("Agent connection lost: {error}"));
+                Err(message)
+            }
         }
-        Ok(())
     }
 
     // ----- storage / config -------------------------------------------------
@@ -753,6 +789,35 @@ impl SessionState {
         post_error("serial.connect", "Serial connection timed out after 6 seconds. Check the port and try again.");
     }
 
+    /// Clears all per-Agent runtime state when its process/handle disappears.
+    fn on_agent_stopped(&mut self, reason: String) {
+        self.agent = None;
+        self.agent_version = None;
+        self.agent_version_missing = false;
+        self.active_job = None;
+        self.serial_session = None;
+        self.serial_connecting = false;
+        self.serial_connect_started = None;
+        self.serial_connect_timed_out = false;
+        self.serial_send_started = None;
+        self.serial_read_pending = false;
+        self.chain_flash_after_build = false;
+        self.debug_after_build = false;
+        self.debug_after_glob = false;
+        self.debug_startup_stop = false;
+        self.inspect_pending = false;
+        self.target_attach_warned = false;
+        self.build_diag_pending.clear();
+        self.debug_state = "exited".into();
+        self.update_debug_context();
+        for job in self.jobs.values_mut() {
+            job.running = false;
+        }
+        post(&json!({ "type": "agent", "running": false, "message": reason }));
+        post(&json!({ "type": "debugState", "state": "exited" }));
+        self.post_version();
+    }
+
     /// `arm` is false for page-driven `serial.tick` calls: they poll directly at
     /// ~20-80 ms, so re-arming the 250 ms host timer on every tick would only add
     /// host scheduling churn that delayed button clicks.
@@ -786,19 +851,7 @@ impl SessionState {
             self.handle_agent_line(&line);
         }
         if let Some(reason) = ended {
-            self.agent = None;
-            self.active_job = None;
-            self.serial_session = None;
-            self.chain_flash_after_build = false;
-            self.debug_after_build = false;
-            self.debug_after_glob = false;
-            self.debug_state = "exited".into();
-            self.update_debug_context();
-            for job in self.jobs.values_mut() {
-                job.running = false;
-            }
-            post(&json!({ "type": "agent", "running": false, "message": reason }));
-            post(&json!({ "type": "debugState", "state": "exited" }));
+            self.on_agent_stopped(reason);
         }
         if arm {
             self.arm_poll();
@@ -1016,6 +1069,21 @@ impl SessionState {
         }
         let result = value.get("result").cloned().unwrap_or(Value::Null);
         match pending {
+            Pending::Version => {
+                let version = result
+                    .get("agentVersion")
+                    .and_then(Value::as_str)
+                    .filter(|version| !version.is_empty())
+                    .map(str::to_owned);
+                if let Some(version) = version {
+                    self.agent_version = Some(version);
+                    self.agent_version_missing = false;
+                } else {
+                    self.agent_version = None;
+                    self.agent_version_missing = true;
+                }
+                self.post_version();
+            }
             Pending::Inspect => {
                 self.inspect_pending = false;
                 self.on_inspect(result);
@@ -1171,6 +1239,15 @@ impl SessionState {
 
     fn on_agent_failure(&mut self, pending: Pending, message: &str) {
         match pending {
+            Pending::Version => {
+                self.agent_version = None;
+                self.agent_version_missing = true;
+                host::log(
+                    LogLevel::Warn,
+                    &format!("openidea-embedded: Agent version ping failed: {message}"),
+                );
+                self.post_version();
+            }
             Pending::Inspect => {
                 self.inspect_pending = false;
                 post(&json!({ "type": "loading", "active": false }));
@@ -1268,10 +1345,23 @@ impl SessionState {
             // `apply_detected` fills only empty/untouched fields, so stored user edits
             // survive while newly added settings (debug backend/device, serial pane
             // position, menuconfig...) get their detected defaults once.
-            let config = match stored {
-                Some(config) => sanitize(apply_detected(sanitize(config), &result, self.has_kconfig)),
-                None => sanitize(apply_detected(ProjectConfig::default(), &result, self.has_kconfig)),
+            // Project `mcu-tools.toml` metadata is applied only once: after that,
+            // saved choices -- even values equal to built-in defaults such as SWD
+            // or the legacy flash command -- must never be overwritten by project
+            // metadata on a later open.
+            let base = match stored {
+                Some(config) => sanitize(config),
+                None => ProjectConfig::default(),
             };
+            let apply_mcu_metadata = !base.mcu_tools_prefilled;
+            let mut detected_for_config = result.clone();
+            if !apply_mcu_metadata {
+                detected_for_config["mcuTools"] = Value::Null;
+            }
+            let mut config = sanitize(apply_detected(base, &detected_for_config, self.has_kconfig));
+            if apply_mcu_metadata {
+                config.mcu_tools_prefilled = true;
+            }
             let changed = stored_value
                 .as_ref()
                 .map(|old| serde_json::to_value(&config).ok().as_ref() != Some(old))
@@ -1315,7 +1405,11 @@ impl SessionState {
         if let Some(config) = self.config.clone()
             && (config.preset.is_empty() || config.default_preset.is_empty())
         {
-            let filled = sanitize(apply_detected(config, &result, self.has_kconfig));
+            let mut detected_for_config = result.clone();
+            if config.mcu_tools_prefilled {
+                detected_for_config["mcuTools"] = Value::Null;
+            }
+            let filled = sanitize(apply_detected(config, &detected_for_config, self.has_kconfig));
             self.config = Some(filled.clone());
             changed = true;
             post(&json!({ "type": "config", "config": filled }));
@@ -1419,6 +1513,9 @@ impl SessionState {
             }
         };
         let op = message.get("op").and_then(Value::as_str).unwrap_or("").to_owned();
+        if op != "serial.tick" {
+            self.post_version();
+        }
         // A web page can outlive a plugin reload and then never sends `init`
         // again; any interaction must be able to load the configuration lazily.
         let needs_config = matches!(
@@ -2098,6 +2195,9 @@ impl SessionState {
     }
 
     fn native_flash_params(&self, config: &ProjectConfig, tool: &str, file: &str) -> Result<Value, String> {
+        if tool == "probe-rs" && config.debug_protocol == "cjtag" {
+            return Err("probe-rs does not support cJTAG; select the J-Link flash backend for cJTAG".into());
+        }
         if file.to_ascii_lowercase().ends_with(".bin") && config.flash_address.trim().is_empty() {
             return Err("Flashing a .bin artifact needs a load address; set Flash address in Config.".into());
         }
@@ -2159,7 +2259,10 @@ impl SessionState {
         }
         host::log(
             LogLevel::Info,
-            &format!("openidea-embedded: flash.start tool={tool} file={file} erase={} reset={} run={}", config.flash_erase, config.flash_reset, config.flash_run),
+            &format!(
+                "openidea-embedded: flash.start tool={tool} protocol={} speed={} file={file} erase={} reset={} run={}",
+                config.debug_protocol, config.debug_speed, config.flash_erase, config.flash_reset, config.flash_run
+            ),
         );
         post(&json!({ "type": "activateTab", "tab": "output" }));
         let pending = Pending::StartJob { kind: "flash".into(), label: label.clone(), chain_flash: false };
@@ -2195,18 +2298,38 @@ impl SessionState {
             }
             return Ok(explicit.to_string());
         }
-        if let Some(path) = self
-            .elf
-            .as_ref()
-            .and_then(|elf| elf["matches"].as_array())
-            .and_then(|matches| matches.first())
-            .and_then(|first| first["path"].as_str())
-            .filter(|path| !path.is_empty())
-        {
-            if !is_safe_project_path(path) {
-                return Err("ELF path must stay inside the project root".into());
+        if let Some(matches) = self.elf.as_ref().and_then(|elf| elf["matches"].as_array()) {
+            let paths: Vec<&str> = matches
+                .iter()
+                .filter_map(|item| item["path"].as_str())
+                .filter(|path| !path.is_empty())
+                .collect();
+            // The ELF glob may match several build presets (e.g. `build/*/AiReady_*.elf`).
+            // Prefer the artifact whose path contains the selected preset so that
+            // selecting `dtrx` never silently flashes `DTTX` (or vice versa).
+            let selected_preset = config.preset.trim().to_ascii_lowercase();
+            let chosen = paths
+                .iter()
+                .copied()
+                .find(|path| {
+                    if selected_preset.is_empty() {
+                        return false;
+                    }
+                    path.split(['/', '\\']).any(|part| {
+                        let part = part.to_ascii_lowercase();
+                        part == selected_preset
+                            || selected_preset
+                                .strip_prefix(&part)
+                                .is_some_and(|rest| rest.starts_with('-'))
+                    })
+                })
+                .or_else(|| paths.first().copied());
+            if let Some(path) = chosen {
+                if !is_safe_project_path(path) {
+                    return Err("ELF path must stay inside the project root".into());
+                }
+                return Ok(path.to_owned());
             }
-            return Ok(path.to_owned());
         }
         let pattern = elf_pattern_of(config);
         if pattern.contains('*') || pattern.contains('?') {
@@ -2250,6 +2373,10 @@ impl SessionState {
             post_error("debug.start", "Configuration is not loaded yet");
             return;
         };
+        if config.debug_backend == "probe-rs" && config.debug_protocol == "cjtag" {
+            post_error("debug.start", "probe-rs does not support cJTAG; select the J-Link debug backend for cJTAG");
+            return;
+        }
         if config.debug_backend == "probe-rs" {
             self.ensure_probe_rs_chip(&mut config);
         }
@@ -2308,8 +2435,8 @@ impl SessionState {
         host::log(
             LogLevel::Info,
             &format!(
-                "openidea-embedded: debug.start backend={} elf={} load={} reset_halt={} run_to_main={}",
-                config.debug_backend, elf, config.debug_load, config.debug_reset_halt, config.debug_run_to_main
+                "openidea-embedded: debug.start backend={} protocol={} speed={} elf={} load={} reset_halt={} run_to_main={}",
+                config.debug_backend, config.debug_protocol, config.debug_speed, elf, config.debug_load, config.debug_reset_halt, config.debug_run_to_main
             ),
         );
         post(&json!({ "type": "activateTab", "tab": "debug" }));
@@ -3272,6 +3399,7 @@ impl SessionState {
         let path = format!("{}/embedded-diagnostics-{stamp}.txt", dir.trim_end_matches(['/', '\\']));
         let report = json!({
             "projectRoot": self.project_root,
+            "pluginVersion": plugin_version(),
             "agent": agent,
             "config": self.config,
             "detected": self.detected,
@@ -3546,6 +3674,15 @@ impl EmbeddedPlugin {
             self.sessions
                 .insert(root.clone(), SessionState { project_root: root.clone(), has_kconfig, ..Default::default() });
         }
+        // Drain/detect a dead or host-invalidated Agent before reusing the
+        // session. The host can close process handles when its window closes or
+        // the plugin is reclaimed/reloaded; without this poll the stale handle
+        // would keep failing every write until the user manually reloads.
+        if let Some(session) = self.sessions.get_mut(&root) {
+            if session.agent.is_some() {
+                session.poll_agent_impl(false);
+            }
+        }
         let needs_agent = self.sessions.get(&root).map(|s| s.agent.is_none()).unwrap_or(true);
         if needs_agent {
             let command = Command::new(AGENT_PROGRAM);
@@ -3555,8 +3692,21 @@ impl EmbeddedPlugin {
             if let Some(session) = self.sessions.get_mut(&root) {
                 session.agent =
                     Some(AgentSession { child, buf: String::new(), next_id: 0, pending: HashMap::new() });
+                session.agent_version = None;
+                session.agent_version_missing = false;
             }
-            post(&json!({ "type": "agent", "running": true }));
+            post(&json!({ "type": "agent", "running": true, "pluginVersion": plugin_version() }));
+            if let Some(session) = self.sessions.get_mut(&root) {
+                if let Err(error) = session.agent_request("system.ping", json!({}), Pending::Version) {
+                    host::log(LogLevel::Warn, &format!("openidea-embedded: Agent version ping failed: {error}"));
+                }
+            }
+            post(&json!({
+                "type": "version",
+                "pluginVersion": plugin_version(),
+                "agentVersion": Value::Null,
+                "agentVersionMissing": false,
+            }));
         }
         Ok(root)
     }
@@ -3587,7 +3737,12 @@ impl Plugin for EmbeddedPlugin {
                     let protocol =
                         result.get("protocolVersion").and_then(Value::as_str).unwrap_or("?").to_owned();
                     let agent = result.get("agent").and_then(Value::as_str).unwrap_or(AGENT_PROGRAM).to_owned();
-                    let message = format!("Agent OK: {agent} (protocol {protocol})");
+                    let version = result.get("agentVersion").and_then(Value::as_str).unwrap_or("");
+                    let message = if version.is_empty() {
+                        format!("Agent OK: {agent} (protocol {protocol})")
+                    } else {
+                        format!("Agent OK: {agent} {version} (protocol {protocol})")
+                    };
                     self.last_action = message.clone();
                     Ok(Some(message))
                 }
@@ -3935,6 +4090,67 @@ mod tests {
     }
 
     #[test]
+    fn selected_preset_prefers_matching_artifact_among_multiple_matches() {
+        let mut dtrx = session_with_config(ProjectConfig {
+            preset: "dtrx".into(),
+            elf_pattern: "{build_dir}/*/AiReady_*.elf".into(),
+            ..Default::default()
+        });
+        dtrx.elf = Some(json!({
+            "matches": [
+                {"path": "build/DTTX/AiReady_DTTX.elf"},
+                {"path": "build/DTRX/AiReady_DTRX.elf"}
+            ]
+        }));
+        assert_eq!(dtrx.debug_elf(dtrx.config.as_ref().unwrap()).unwrap(), "build/DTRX/AiReady_DTRX.elf");
+        assert_eq!(dtrx.flash_artifact(dtrx.config.as_ref().unwrap()).unwrap(), "build/DTRX/AiReady_DTRX.elf");
+
+        let mut dttx = session_with_config(ProjectConfig {
+            preset: "dttx".into(),
+            elf_pattern: "{build_dir}/*/AiReady_*.elf".into(),
+            ..Default::default()
+        });
+        dttx.elf = dtrx.elf.clone();
+        assert_eq!(dttx.debug_elf(dttx.config.as_ref().unwrap()).unwrap(), "build/DTTX/AiReady_DTTX.elf");
+
+        let mut release = session_with_config(ProjectConfig {
+            preset: "dtrx-release".into(),
+            ..Default::default()
+        });
+        release.elf = dtrx.elf.clone();
+        assert_eq!(release.debug_elf(release.config.as_ref().unwrap()).unwrap(), "build/DTRX/AiReady_DTRX.elf");
+
+        let mut explicit = session_with_config(ProjectConfig {
+            preset: "dtrx".into(),
+            flash_file: "build/DTTX/AiReady_DTTX.bin".into(),
+            ..Default::default()
+        });
+        explicit.elf = dtrx.elf.clone();
+        assert_eq!(explicit.flash_artifact(explicit.config.as_ref().unwrap()).unwrap(), "build/DTTX/AiReady_DTTX.bin");
+    }
+
+    #[test]
+    fn probe_rs_rejects_cjtag_in_flash_and_debug() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            debug_backend: "probe-rs".into(),
+            debug_protocol: "cjtag".into(),
+            ..Default::default()
+        });
+        let config = session.config.clone().unwrap();
+        let error = session.native_flash_params(&config, "probe-rs", "build/app.elf").unwrap_err();
+        assert!(error.contains("cJTAG") && error.contains("J-Link"), "{error}");
+        session.start_debug_session();
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "error"
+                && m["op"] == "debug.start"
+                && m["message"].as_str().unwrap_or("").contains("cJTAG")),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
     fn toolchain_detect_does_not_forward_project_toolchain_hints() {
         let detected = json!({
             "toolchainDirs": ["/project/toolchain"],
@@ -3962,6 +4178,158 @@ mod tests {
         let session = plugin.sessions.values().next().expect("session");
         let pending = &session.agent.as_ref().expect("agent").pending;
         assert!(pending.values().any(|item| matches!(item, Pending::ToolchainDetect)));
+    }
+
+    #[test]
+    fn mcu_tools_metadata_prefills_only_once_and_preserves_user_choices() {
+        let _host = MockHost::install().with_capabilities(CAPS);
+        let metadata = json!({
+            "presets": [],
+            "mcuTools": {
+                "debugBackend": "probe-rs",
+                "debugProtocol": "cjtag",
+                "debugSpeed": 6000,
+                "flashBackend": "jlink",
+                "flashErase": true,
+                "flashReset": false,
+                "flashRun": false
+            }
+        });
+
+        // A legacy stored config without the prefilled marker receives the
+        // project metadata once and records that it was applied.
+        let mut legacy = serde_json::to_value(ProjectConfig::default()).unwrap();
+        legacy.as_object_mut().unwrap().remove("mcu_tools_prefilled");
+        host::storage::set(&config_key("/legacy"), &legacy.to_string()).unwrap();
+        let mut legacy_session = SessionState { project_root: "/legacy".into(), ..Default::default() };
+        legacy_session.on_inspect(metadata.clone());
+        let legacy_config = legacy_session.config.expect("legacy config");
+        assert_eq!(legacy_config.debug_protocol, "cjtag");
+        assert_eq!(legacy_config.debug_speed, 6000);
+        assert_eq!(legacy_config.flash_backend, "jlink");
+        assert!(legacy_config.mcu_tools_prefilled);
+
+        // Once the marker is set, explicitly saved values equal to built-in
+        // defaults (SWD, legacy command flash, default erase/reset/run flags)
+        // survive later loads even when mcu-tools.toml says otherwise.
+        let saved = ProjectConfig {
+            debug_backend: "jlink".into(),
+            debug_protocol: "swd".into(),
+            debug_speed: 8000,
+            flash_backend: "command".into(),
+            flash_erase: false,
+            flash_reset: true,
+            flash_run: true,
+            mcu_tools_prefilled: true,
+            ..Default::default()
+        };
+        host::storage::set(&config_key("/saved"), &serde_json::to_string(&saved).unwrap()).unwrap();
+        let mut saved_session = SessionState { project_root: "/saved".into(), ..Default::default() };
+        saved_session.on_inspect(metadata.clone());
+        let saved_config = saved_session.config.clone().expect("saved config");
+        assert_eq!(saved_config.debug_backend, "jlink");
+        assert_eq!(saved_config.debug_protocol, "swd");
+        assert_eq!(saved_config.debug_speed, 8000);
+        assert_eq!(saved_config.flash_backend, "command");
+        assert!(!saved_config.flash_erase);
+        assert!(saved_config.flash_reset);
+        assert!(saved_config.flash_run);
+        assert!(saved_config.mcu_tools_prefilled);
+
+        // Re-detect/refresh (stored config with empty preset) must also keep
+        // explicitly saved choices instead of reapplying project metadata.
+        saved_session.on_inspect(metadata);
+        let refreshed = saved_session.config.expect("refreshed config");
+        assert_eq!(refreshed.debug_protocol, "swd");
+        assert_eq!(refreshed.debug_speed, 8000);
+        assert_eq!(refreshed.flash_backend, "command");
+        assert!(refreshed.mcu_tools_prefilled);
+    }
+
+    #[test]
+    fn version_state_clears_on_agent_stop_and_ping_failure() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = SessionState { project_root: "/project".into(), ..Default::default() };
+        session.agent_version = Some("0.2.7.001".into());
+        session.on_agent_stopped("Agent exited".into());
+        assert!(session.agent_version.is_none());
+        assert!(!session.agent_version_missing);
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "version"
+                && m["agentVersion"].is_null()
+                && m["agentVersionMissing"] == false),
+            "{messages:?}"
+        );
+
+        session.on_agent_failure(Pending::Version, "ping failed");
+        assert!(session.agent_version.is_none());
+        assert!(session.agent_version_missing);
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "version"
+                && m["agentVersion"].is_null()
+                && m["agentVersionMissing"] == true),
+            "{messages:?}"
+        );
+    }
+
+    #[test]
+    fn stale_agent_handle_is_replaced_on_next_event() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut plugin = EmbeddedPlugin::default();
+        let op = || ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into());
+        plugin.handle(WORKBENCH_VIEW, op(), &host.invocation()).unwrap();
+        let root = plugin.sessions.keys().next().expect("session").clone();
+        // Simulate the host invalidating/ending process 28 while the plugin
+        // still holds its handle (window close, reload, reclaim, etc.).
+        plugin.sessions[&root].agent.as_ref().unwrap().child.kill().unwrap();
+        let before = view_messages(&host).len();
+        plugin.handle(WORKBENCH_VIEW, op(), &host.invocation()).unwrap();
+        let session = &plugin.sessions[&root];
+        assert!(session.agent.is_some(), "next event must start a fresh Agent");
+        assert!(
+            session.agent.as_ref().unwrap().pending.values().any(|item| matches!(item, Pending::ToolchainDetect)),
+            "the new Agent must receive the new request"
+        );
+        let new_messages = &view_messages(&host)[before..];
+        assert!(
+            !new_messages.iter().any(|m| m["type"] == "error"
+                && m["message"].as_str().unwrap_or("").contains("Cannot write to Agent")),
+            "stale handle must be detected before any write: {new_messages:?}"
+        );
+    }
+
+    #[test]
+    fn agent_write_failure_clears_session_and_next_event_restarts_agent() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut plugin = EmbeddedPlugin::default();
+        let op = || ViewEvent::Message(r#"{"op":"toolchain.detect"}"#.into());
+        plugin.handle(WORKBENCH_VIEW, op(), &host.invocation()).unwrap();
+        let root = plugin.sessions.keys().next().expect("session").clone();
+        // A live-looking process whose stdin is closed makes the next write fail.
+        plugin.sessions[&root].agent.as_ref().unwrap().child.close_stdin().unwrap();
+        plugin
+            .handle(
+                WORKBENCH_VIEW,
+                ViewEvent::Message(r#"{"op":"ui.exportDiagnostics"}"#.into()),
+                &host.invocation(),
+            )
+            .unwrap();
+        assert!(plugin.sessions[&root].agent.is_none(), "write failure must drop the stale Agent handle");
+        assert!(!plugin.sessions[&root].inspect_pending, "lost in-flight inspect must be reset for restart");
+        let write_errors = |host: &MockHost| {
+            view_messages(host)
+                .iter()
+                .filter(|m| m["type"] == "error" && m["message"].as_str().unwrap_or("").contains("Cannot write to Agent"))
+                .count()
+        };
+        assert_eq!(write_errors(&host), 1);
+        plugin.handle(WORKBENCH_VIEW, op(), &host.invocation()).unwrap();
+        let session = &plugin.sessions[&root];
+        assert!(session.agent.is_some(), "next event must start a fresh Agent");
+        assert!(session.agent.as_ref().unwrap().pending.values().any(|item| matches!(item, Pending::ToolchainDetect)));
+        assert_eq!(write_errors(&host), 1, "restart must not repeat the stale-handle error");
     }
 
     #[test]

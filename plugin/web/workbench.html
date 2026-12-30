@@ -14,32 +14,47 @@
   .vsep { width: 1px; height: 18px; background: var(--openidea-border, #8888); margin: 0 3px; flex: none; opacity: .85; }
   /* stronger separator around the debugger group (reads like a visible "|") */
   .vsep.group { height: 20px; margin: 0 7px; opacity: .55; background: var(--openidea-fg, #888); }
+  button.action-build .ico { color: #2f81f7; }
+  button.action-flash .ico { color: #f59e0b; }
+  button.action-debug .ico { color: #22c55e; }
+  button.action-cancel .ico, button.action-stop .ico { color: #c75a5a; }
   .hidden { display: none !important; }
 
   /* ---------- top toolbar + status strip ---------- */
   #topbar { flex: none; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
-            padding: 5px 8px; border-bottom: 1px solid var(--openidea-border, #8885);
+            min-height: 34px; box-sizing: border-box;
+            padding: 5px calc(8px + var(--openidea-corner-inset-width, 0px)) 5px 8px;
+            border-bottom: 1px solid var(--openidea-border, #8885);
             background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
+  #view-title { font-size: 13px; font-weight: 600; white-space: nowrap; padding: 0 4px 0 2px; }
   #statusbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 3px 10px;
                border-bottom: 1px solid var(--openidea-border, #8885); font-size: 12px;
                background: var(--openidea-bg, transparent); white-space: nowrap; overflow: hidden; }
   #statusbar .lbl { opacity: .6; flex: none; }
-  #elf-info, #probe-summary, #debug-status { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #elf-info, #probe-summary, #debug-status, #version-info { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   #probe-summary { max-width: 30%; }
   #debug-status { max-width: 34%; }
+  #version-info { max-width: 38%; }
   #agent-banner { flex: none; display: flex; align-items: center; gap: 8px; padding: 5px 10px;
                   border-bottom: 1px solid #c44; background: rgba(204, 68, 68, .12); font-size: 12px; }
   #agent-banner[hidden] { display: none !important; }
   #agent-banner-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-  button { font-size: 12px; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
-           background: var(--openidea-bg-elevated, transparent); color: inherit; cursor: pointer; white-space: nowrap; }
-  button:hover:not(:disabled) { border-color: var(--openidea-accent, #4c8dff); }
-  button:disabled { opacity: .4; cursor: default; }
-  button.primary { border-color: var(--openidea-accent, #4c8dff); }
-  button.danger { border-color: #c44; color: #d55; }
-  button.small { padding: 1px 6px; font-size: 11px; }
+  button { font-size: 12px; padding: 3px 10px; border-radius: 5px; border: 1px solid rgba(128, 128, 128, .55);
+           background: rgba(128, 128, 128, .12); color: inherit; cursor: pointer; white-space: nowrap; font-weight: 500;
+           box-shadow: 0 1px 0 rgba(0, 0, 0, .08); transition: border-color .12s, background-color .12s, box-shadow .12s; }
+  button:hover:not(:disabled) { border-color: var(--openidea-accent, #4c8dff); background: rgba(76, 141, 255, .16); }
+  button:active:not(:disabled) { box-shadow: none; }
+  button:focus-visible { outline: 2px solid var(--openidea-accent, #4c8dff); outline-offset: 1px; }
+  button:disabled { opacity: .4; cursor: default; box-shadow: none; }
+  button.primary { border-color: var(--openidea-accent, #4c8dff); background: rgba(76, 141, 255, .18); font-weight: 600; }
+  button.danger { border-color: #c44; color: #d55; background: rgba(204, 68, 68, .12); }
+  button.small { padding: 2px 8px; font-size: 11.5px; font-weight: 500; border-color: rgba(128, 128, 128, .6);
+                 background: rgba(128, 128, 128, .14); }
+  button.small:hover:not(:disabled) { background: rgba(76, 141, 255, .18); }
   button.icon { padding: 1px 7px; font-size: 14px; line-height: 1.35; }
+  .project-toolchain-hint { border-color: var(--openidea-accent, #4c8dff); background: rgba(76, 141, 255, .12);
+                            white-space: normal; text-align: left; margin: 2px 4px 2px 0; }
   .dbg-btn { padding: 3px 7px; }
   #topbar .dbg-btn[hidden] { display: none !important; }
   /* Keep the toolbar quiet until debugging is actually active; only Debug is always shown. */
@@ -62,7 +77,7 @@
   select, input[type=text], input[type=number], textarea {
     font-size: 12px; padding: 2px 6px; border-radius: 5px; border: 1px solid var(--openidea-border, #8886);
     background: var(--openidea-bg-input, var(--openidea-bg-sunken, #8881)); color: inherit; }
-  input[type=number] { width: 84px; }
+  input.num-input { width: 84px; font-variant-numeric: tabular-nums; }
   input.wide, textarea.wide { width: 100%; box-sizing: border-box; }
   textarea.cmd { font: 11px/1.4 ui-monospace, Consolas, monospace; resize: vertical; min-height: 30px; }
   .status { font-size: 12px; }
@@ -92,15 +107,25 @@
   /* ---------- tabs ---------- */
   .tabs { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 8px 0 8px;
           border-bottom: 1px solid var(--openidea-border, #8885); }
-  .tab { font-size: 12px; padding: 3px 10px; border-radius: 5px 5px 0 0; border: 1px solid transparent;
-         background: transparent; color: inherit; cursor: pointer; opacity: .7; }
-  .tab.active { border-color: var(--openidea-border, #8886); border-bottom-color: transparent;
-                background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); opacity: 1; font-weight: 600; }
+  .tab { font-size: 12px; padding: 3px 10px; border-radius: 5px 5px 0 0; border: 1px solid rgba(128, 128, 128, .35);
+         background: rgba(128, 128, 128, .08); color: inherit; cursor: pointer; opacity: .85; }
+  .tab:hover { border-color: var(--openidea-accent, #4c8dff); background: rgba(76, 141, 255, .12); opacity: 1; }
+  .tab.active { border-color: var(--openidea-accent, #4c8dff); border-bottom-color: transparent;
+                background: rgba(76, 141, 255, .14); opacity: 1; font-weight: 600; }
   #serial-bar #serial-position { margin: 0; }
   #main-body { flex: 1; min-height: 0; position: relative; }
   .tabpane { position: absolute; inset: 0; display: none; min-height: 0; min-width: 0; }
   .tabpane.active { display: flex; flex-direction: column; }
   #tab-output { overflow: auto; padding: 8px 10px; }
+  #tab-output:focus, #serial-log-wrap:focus { outline: none; }
+  #tab-output:focus-visible, #serial-log-wrap:focus-visible { outline: 1px solid var(--openidea-accent, #4c8dff); outline-offset: -1px; }
+  .context-menu { position: fixed; z-index: 1000; min-width: 150px; max-height: calc(100vh - 16px); overflow-y: auto;
+                  padding: 4px; display: flex; flex-direction: column; gap: 2px;
+                  border: 1px solid rgba(128, 128, 128, .55); border-radius: 6px;
+                  background: var(--openidea-bg-elevated, #2a2a2a); box-shadow: 0 4px 16px rgba(0, 0, 0, .28); }
+  .context-menu button { border: 0; background: transparent; box-shadow: none; text-align: left; width: 100%; padding: 4px 8px; }
+  .context-menu button:hover:not(:disabled) { background: rgba(76, 141, 255, .16); }
+  .context-menu .menu-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; opacity: .65; padding: 3px 8px 1px 8px; }
 #build-problems { margin-bottom: 6px; border: 1px solid var(--openidea-border, #8885); border-radius: 4px; overflow: hidden; }
 #build-problems.hidden { display: none; }
 .build-problem { padding: 2px 7px; cursor: pointer; font: 12px/1.45 ui-monospace, Consolas, monospace; border-bottom: 1px solid var(--openidea-border, #8883); }
@@ -154,6 +179,12 @@
 
   pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere;
             font: 12px/1.45 ui-monospace, Consolas, "Cascadia Mono", monospace; }
+  .log-line.log-error { color: #e5534b; }
+  .log-line.log-error::before { content: "✖ "; font-weight: 700; }
+  .log-line.log-warn { color: #d29922; }
+  .log-line.log-warn::before { content: "⚠ "; font-weight: 700; }
+  .log-line.log-ok { color: #2ea043; }
+  .log-line.log-ok::before { content: "✔ "; font-weight: 700; }
 
   /* ---------- config pane ---------- */
   .cfg-group .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
@@ -177,11 +208,19 @@
   .cfg-group select option { text-align: left; }
   .cfg-group .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 #preset-saved-list { display: inline-flex; flex-wrap: wrap; gap: 4px; }
-.preset-chip { display: inline-flex; align-items: center; border: 1px solid var(--openidea-border, rgba(128,128,128,.45)); border-radius: 10px; overflow: hidden; }
+.preset-chip { display: inline-flex; align-items: center; border: 1px solid rgba(128, 128, 128, .5); border-radius: 10px; overflow: hidden; }
+.preset-chip:hover { border-color: var(--openidea-accent, #4c8dff); }
 .preset-chip button { border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 11px; padding: 2px 6px; }
-.preset-chip button:hover { background: var(--openidea-hover, rgba(128,128,128,.18)); }
+.preset-chip button:hover { background: rgba(76, 141, 255, .16); }
 .preset-chip .preset-chip-remove { opacity: .65; padding-left: 3px; padding-right: 5px; }
   .hint { font-size: 11px; opacity: .65; line-height: 1.45; margin: 4px 0; }
+  details.hint { opacity: 1; border: 1px solid rgba(128, 128, 128, .38); border-radius: 5px; padding: 3px 8px;
+                 margin: 5px 0; background: rgba(128, 128, 128, .07); }
+  details.hint > summary { cursor: pointer; font-weight: 500; padding: 1px 0; user-select: none; }
+  details.hint > summary::marker { color: var(--openidea-accent, #4c8dff); }
+  details.hint > summary:hover { color: var(--openidea-accent, #4c8dff); }
+  details.hint[open] > summary { margin-bottom: 4px; }
+  #debug-tools > summary:hover { color: var(--openidea-accent, #4c8dff); }
 
   /* ---------- serial pane ---------- */
   #serial-pane { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column;
@@ -198,7 +237,7 @@
                      background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
   #serial-settings.hidden { display: none; }
   #serial-settings .sfield { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; margin: 0; }
-  #serial-settings select, #serial-settings input[type="number"] { font-size: 11px; padding: 1px 3px; }
+  #serial-settings select, #serial-settings .num-input { font-size: 11px; padding: 1px 3px; }
   #serial-settings .serial-settings-hint { flex-basis: 100%; margin: 0; }
   #btn-serial-settings.active { border-color: var(--openidea-accent, #4c8dff); }
   #serial-body { flex: 1; min-height: 0; display: flex; }
@@ -240,11 +279,11 @@
   #config-tabs { flex: none; width: 94px; display: flex; flex-direction: column; gap: 4px; padding: 10px 8px;
                  border-right: 1px solid var(--openidea-border, #8885);
                  background: var(--openidea-bg-elevated, transparent); overflow: auto; }
-  .cfg-tab { font-size: 12px; text-align: left; padding: 5px 8px; border-radius: 5px; border: 1px solid transparent;
+  .cfg-tab { font-size: 12px; text-align: left; padding: 5px 8px; border-radius: 5px; border: 1px solid rgba(128, 128, 128, .45);
              width: 100%; box-sizing: border-box;
-             background: transparent; color: inherit; cursor: pointer; opacity: .72; white-space: nowrap; }
-  .cfg-tab:hover { background: var(--openidea-bg-hover, #8882); opacity: 1; }
-  .cfg-tab.active { border-color: var(--openidea-border, #8886); background: var(--openidea-bg-elevated, var(--openidea-bg, transparent));
+             background: rgba(128, 128, 128, .10); color: inherit; cursor: pointer; opacity: .9; white-space: nowrap; font-weight: 500; }
+  .cfg-tab:hover { border-color: var(--openidea-accent, #4c8dff); background: rgba(76, 141, 255, .14); opacity: 1; }
+  .cfg-tab.active { border-color: var(--openidea-accent, #4c8dff); background: rgba(76, 141, 255, .16);
                     opacity: 1; font-weight: 600; }
   #config-panes { flex: 1; min-width: 0; min-height: 0; overflow: auto; padding: 10px 14px; }
   .cfg-pane { display: none; width: 100%; max-width: 900px; }
@@ -303,29 +342,28 @@
   <symbol id="i-refresh" viewBox="0 0 16 16"><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 8a5 5 0 1 1-1.5-3.6"/><path fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" d="M13 2.5v3.2h-3.2"/></symbol>
 </svg>
 <div id="topbar">
+  <span id="view-title">Embedded</span>
+  <span class="vsep"></span>
   <button id="btn-config" class="icon" title="Open Config tab"><svg class="ico"><use href="#i-gear"/></svg></button>
   <select id="preset-quick" title="Current CMake preset (applies immediately)"></select>
   <span class="vsep"></span>
-  <button id="btn-configure" title="CMake configure"><svg class="ico"><use href="#i-gear"/></svg>Configure</button>
-  <button id="btn-menuconfig" title="Kconfig menuconfig" hidden><svg class="ico"><use href="#i-menuconfig"/></svg>menuconfig</button>
-  <button id="btn-build" class="primary" title="Build"><svg class="ico"><use href="#i-build"/></svg>Build</button>
-  <button id="btn-rebuild" title="Rebuild"><svg class="ico"><use href="#i-rebuild"/></svg>Rebuild</button>
-  <button id="btn-clean" title="Clean"><svg class="ico"><use href="#i-clean"/></svg>Clean</button>
-  <button id="btn-cancel" class="danger" title="Cancel the running task" disabled><svg class="ico"><use href="#i-cancel"/></svg>Cancel</button>
-  <span class="vsep"></span>
-  <button id="btn-flash" title="Program the target with the configured flash command"><svg class="ico"><use href="#i-flash"/></svg>Flash</button>
-  <button id="btn-build-flash" title="Build, then program the target if the build succeeded"><svg class="ico"><use href="#i-buildflash"/></svg>Build + Flash</button>
-  <span class="vsep group" aria-hidden="true"></span>
-  <button id="btn-debug" class="primary dbg-btn" title="Debug / Continue / Pause"><svg class="ico"><use id="btn-debug-icon" href="#i-debug"/></svg><span id="btn-debug-label">Debug</span></button>
-  <button id="btn-debug-continue" class="dbg-btn" title="Continue (run)" disabled hidden><svg class="ico"><use href="#i-continue"/></svg>Continue</button>
-  <button id="btn-debug-halt" class="dbg-btn" title="Pause" disabled hidden><svg class="ico"><use href="#i-halt"/></svg>Pause</button>
-  <button id="btn-debug-over" class="dbg-btn" title="Step Over" disabled><svg class="ico"><use href="#i-stepover"/></svg>Step Over</button>
-  <button id="btn-debug-into" class="dbg-btn" title="Step Into" disabled><svg class="ico"><use href="#i-stepinto"/></svg>Step Into</button>
-  <button id="btn-debug-out" class="dbg-btn" title="Step Out" disabled><svg class="ico"><use href="#i-stepout"/></svg>Step Out</button>
-  <button id="btn-debug-reset" class="dbg-btn" title="Reset and halt" disabled><svg class="ico"><use href="#i-reset"/></svg>Reset</button>
-  <button id="btn-debug-main" class="dbg-btn" title="Reset, run and stop at main" disabled><svg class="ico"><use href="#i-reset"/></svg>Main</button>
-  <button id="btn-debug-stop" class="danger dbg-btn" title="Stop debugging" disabled><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
-  <span class="vsep group" aria-hidden="true"></span>
+  <button id="btn-configure" class="action-build" title="CMake configure"><svg class="ico"><use href="#i-gear"/></svg>Configure</button>
+  <button id="btn-menuconfig" class="action-build" title="Kconfig menuconfig" hidden><svg class="ico"><use href="#i-menuconfig"/></svg>menuconfig</button>
+  <button id="btn-build" class="action-build" title="Build"><svg class="ico"><use href="#i-build"/></svg>Build</button>
+  <button id="btn-rebuild" class="action-build" title="Rebuild"><svg class="ico"><use href="#i-rebuild"/></svg>Rebuild</button>
+  <button id="btn-clean" class="action-build" title="Clean"><svg class="ico"><use href="#i-clean"/></svg>Clean</button>
+  <button id="btn-flash" class="action-flash" title="Program the target with the configured flash command"><svg class="ico"><use href="#i-flash"/></svg>Flash</button>
+  <button id="btn-build-flash" class="action-flash" title="Build, then program the target if the build succeeded"><svg class="ico"><use href="#i-buildflash"/></svg>Build + Flash</button>
+  <button id="btn-cancel" class="action-cancel" title="Cancel the running build/flash task" disabled><svg class="ico"><use href="#i-cancel"/></svg>Cancel</button>
+  <button id="btn-debug" class="dbg-btn action-debug" title="Debug / Continue / Pause"><svg class="ico"><use id="btn-debug-icon" href="#i-debug"/></svg><span id="btn-debug-label">Debug</span></button>
+  <button id="btn-debug-continue" class="dbg-btn action-debug" title="Continue (run)" disabled hidden><svg class="ico"><use href="#i-continue"/></svg>Continue</button>
+  <button id="btn-debug-halt" class="dbg-btn action-debug" title="Pause" disabled hidden><svg class="ico"><use href="#i-halt"/></svg>Pause</button>
+  <button id="btn-debug-over" class="dbg-btn action-debug" title="Step Over" disabled><svg class="ico"><use href="#i-stepover"/></svg>Step Over</button>
+  <button id="btn-debug-into" class="dbg-btn action-debug" title="Step Into" disabled><svg class="ico"><use href="#i-stepinto"/></svg>Step Into</button>
+  <button id="btn-debug-out" class="dbg-btn action-debug" title="Step Out" disabled><svg class="ico"><use href="#i-stepout"/></svg>Step Out</button>
+  <button id="btn-debug-reset" class="dbg-btn action-debug" title="Reset and halt" disabled><svg class="ico"><use href="#i-reset"/></svg>Reset</button>
+  <button id="btn-debug-main" class="dbg-btn action-debug" title="Reset, run and stop at main" disabled><svg class="ico"><use href="#i-reset"/></svg>Main</button>
+  <button id="btn-debug-stop" class="dbg-btn action-debug action-stop" title="Stop debugging" disabled><svg class="ico"><use href="#i-stop"/></svg>Stop</button>
   <span class="spacer"></span>
   <span id="job-status" class="status muted"></span>
 </div>
@@ -338,6 +376,7 @@
   <span class="vsep"></span>
   <span class="lbl">Debug</span><span id="debug-status" class="mono muted">idle</span>
   <span class="spacer"></span>
+  <span id="version-info" class="mono muted" title="Plugin and Agent build versions"></span>
   <span id="agent-status" class="status muted">starting…</span>
 </div>
 
@@ -410,7 +449,7 @@
           <button class="tab" id="tab-btn-serial" data-tab="serialpane" hidden>Serial</button>
         </div>
         <div id="main-body">
-          <div id="tab-output" class="tabpane"><div id="build-problems" class="hidden"></div><pre id="build-log" class="log"></pre></div>
+          <div id="tab-output" class="tabpane" tabindex="0" aria-label="Output log"><div id="build-problems" class="hidden"></div><pre id="build-log" class="log"></pre></div>
           <div id="tab-debug" class="tabpane">
             <div id="debug-grid">
               <div class="dbg-box">
@@ -489,7 +528,7 @@
               <section class="cfg-group">
                 <div class="section">Preset list &amp; defaults</div>
                 <div class="row">
-                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="Select or type a preset (e.g. Debug / riscv / Release)" spellcheck="false">
+                  <input id="cfg-preset" style="flex:1;min-width:0" type="text" list="preset-options" title="CMake preset used by the next task (select detected or type a custom name)" placeholder="Select or type a preset (e.g. Debug / riscv / Release)" spellcheck="false" autocomplete="off">
                   <datalist id="preset-options"></datalist>
                   <button id="btn-preset-save" title="Save the typed preset into this project's preset list">＋ Save preset</button>
                   <button id="btn-default" title="Remember the selected preset as this project's default">☆ Set default</button>
@@ -499,7 +538,7 @@
                   <span id="preset-saved-list"></span>
                   <button id="btn-preset-clear" class="small" title="Remove all saved manual presets (current preset stays)">Clear</button>
                 </div>
-                <label class="field" style="margin-top:6px"><span>Configure preset (optional; empty uses the current preset; available as <code>{configure_preset}</code>)</span><input id="cfg-configure_preset" class="wide mono" type="text" list="preset-options" placeholder="Optional; e.g. default" spellcheck="false"></label>
+                <label class="field" style="margin-top:6px"><span>Configure preset (optional; empty uses the current preset; available as <code>{configure_preset}</code>)</span><input id="cfg-configure_preset" class="wide mono" type="text" list="preset-options" placeholder="Optional; e.g. default" spellcheck="false" autocomplete="off"></label>
                 <div class="hint" id="default-info"></div>
                 <div class="hint" id="detected-info"></div>
                 <div class="row" style="margin:5px 0">
@@ -581,7 +620,7 @@
                   <button id="btn-flash-probe" type="button" class="small" title="Detect connected probes">Detect probe</button>
                   <span id="flash-probe-info" class="hint"></span>
                 </div>
-                <p class="hint">J-Link and probe-rs use the device/chip and SWD/JTAG settings from the <b>Debug</b> tab in Config. Agent runs the programmer directly; no project flash script is needed. probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
+                <p class="hint">J-Link and probe-rs use the device/chip, probe Speed (kHz) and SWD/JTAG/cJTAG settings from the <b>Debug</b> tab in Config. Agent runs the programmer directly; no project flash script is needed. cJTAG is supported by J-Link only (probe-rs supports SWD/JTAG). probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
               </section>
               </div>
 
@@ -590,7 +629,7 @@
                 <div class="section">Debug · backend</div>
                 <label class="field"><span>Target profile (select or type a target/chip name; fills device/chip; manual fields remain editable)</span>
                   <span class="field-control">
-                    <input id="cfg-target-select" type="text" list="target-profiles" placeholder="Custom / manual (select or type a target/chip name, e.g. a RISC-V chip)" spellcheck="false">
+                    <input id="cfg-target-select" type="text" list="target-profiles" placeholder="Custom / manual (select or type a target/chip name, e.g. a RISC-V chip)" spellcheck="false" autocomplete="off">
                     <button id="btn-target-clear" type="button" class="small" title="Clear target profile/device/chip/YAML">Clear</button>
                   </span>
                   <datalist id="target-profiles"></datalist>
@@ -607,9 +646,9 @@
                     <option value="probe-rs">probe-rs gdb</option>
                   </select>
                 </label>
-                <label class="field" data-backend="jlink"><span>J-Link device (from target pack or manual)</span><input id="cfg-jlink_device" class="wide" type="text" list="jlink-devices" spellcheck="false"></label>
+                <label class="field" data-backend="jlink"><span>J-Link device (from target pack or manual)</span><input id="cfg-jlink_device" class="wide" type="text" list="jlink-devices" spellcheck="false" autocomplete="off"></label>
                 <label class="field" data-backend="jlink"><span>J-Link GDB Server program</span><input id="cfg-jlink_gdbserver" class="wide" type="text" spellcheck="false" placeholder="JLinkGDBServerCL.exe"></label>
-                <label class="field" data-backend="probe-rs"><span>probe-rs chip (from target pack or manual)</span><input id="cfg-probe_rs_chip" class="wide" type="text" list="probe-chips" spellcheck="false" placeholder="from target pack / probe-rs chip"></label>
+                <label class="field" data-backend="probe-rs"><span>probe-rs chip (from target pack or manual)</span><input id="cfg-probe_rs_chip" class="wide" type="text" list="probe-chips" spellcheck="false" placeholder="from target pack / probe-rs chip" autocomplete="off"></label>
                 <label class="field" data-backend="probe-rs"><span>probe-rs chip description YAML (optional)</span><input id="cfg-probe_rs_chip_yaml" class="wide" type="text" spellcheck="false"></label>
                 <label class="field" data-backend="probe-rs"><span>probe-rs program</span><input id="cfg-probe_rs_program" class="wide" type="text" spellcheck="false" placeholder="probe-rs"></label>
               </section>
@@ -618,10 +657,10 @@
                 <div class="section">Debug · target</div>
                 <div class="row" style="margin-bottom:6px">
                   <label class="field" style="margin:0;flex:1;min-width:150px"><span>Protocol</span>
-                    <select id="cfg-debug_protocol" class="wide"><option value="swd">SWD</option><option value="jtag">JTAG</option></select>
+                    <select id="cfg-debug_protocol" class="wide"><option value="swd">SWD</option><option value="jtag">JTAG</option><option value="cjtag">cJTAG (J-Link only)</option></select>
                   </label>
-                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Speed kHz</span><input id="cfg-debug_speed" class="wide" type="number" min="100" max="50000" step="100"></label>
-                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Port (0=auto)</span><input id="cfg-debug_port" class="wide" type="number" min="0" max="65535"></label>
+                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Probe speed kHz (100–50000; Flash &amp; Debug)</span><input id="cfg-debug_speed" class="wide num-input" type="text" data-min="100" data-max="50000" data-default="8000" spellcheck="false" autocomplete="off" title="Probe interface speed in kHz shared by Flash and Debug (J-Link -Speed / probe-rs --speed; 100–50000)"></label>
+                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Port (0=auto, 1024–65535)</span><input id="cfg-debug_port" class="wide num-input" type="text" data-min="0" data-max="65535" data-default="0" data-port="1" spellcheck="false" autocomplete="off" title="GDB server port: 0 = auto, or 1024–65535"></label>
                 </div>
                 <label class="field"><span>GDB program</span>
                   <span class="field-control">
@@ -672,6 +711,7 @@
                   <button id="btn-diag" title="Export Agent/GDB/MI/server/config diagnostics to an editor tab">Diagnostics</button>
                 </div>
                 <p class="hint">Reload refreshes this Embedded page; plugin code updates still need Settings &gt; Plugins reload. Diagnostics exports Agent/GDB/MI/server/config state to an editor tab.</p>
+                <p class="hint mono" id="version-detail" title="Plugin and Agent build versions">Plugin — · Agent —</p>
               </section>
               </div>
               </div>
@@ -703,7 +743,8 @@
     </select>
     <select id="serial-port" title="Serial port" style="max-width:120px"></select>
     <button id="btn-ports" title="Refresh ports">⟳</button>
-    <select id="serial-baud" title="Baud rate"></select>
+    <input id="serial-baud" class="num-input" type="text" data-min="300" data-max="4000000" data-default="115200" style="width:84px" title="Baud rate (300–4000000; type a custom value or use the ▾ menu)" spellcheck="false" autocomplete="off">
+    <button id="btn-baud-presets" class="small" type="button" title="Choose a common or saved baud rate">▾</button>
     <button id="btn-serial-settings" class="small" title="Show serial settings: data bits / parity / stop bits / flow control / DTR / RTS / TX gap / RX idle">⚙ Settings</button>
     <button id="btn-serial-connect" class="primary">Connect</button>
     <span id="serial-status" class="status muted"></span>
@@ -743,14 +784,14 @@
     <label class="chk" title="DTR (used by some boards for reset/download/enable; default on)"><input type="checkbox" id="serial-dtr" checked>DTR</label>
     <label class="chk" title="RTS (used by some boards for reset/boot; default on, taken over by the driver with hardware flow control)"><input type="checkbox" id="serial-rts" checked>RTS</label>
     <label class="chk" title="Automatically try to reconnect after an unexpected disconnect (e.g. USB-CDC reset or replug); manual disconnect does not reconnect"><input type="checkbox" id="serial-auto-reconnect">Auto reconnect</label>
-    <label class="sfield"><span>TX gap (ms)</span><input id="serial-tx-gap" type="number" min="0" max="5000" step="5" style="width:64px" title="Minimum gap between queued transmissions; 0 means no extra delay"></label>
-    <label class="sfield"><span>RX idle (ms)</span><input id="serial-idle" type="number" min="0" max="5000" step="5" style="width:64px" title="Milliseconds to wait for RX idle before sending the next queued command"></label>
+    <label class="sfield"><span>TX gap (ms, 0–5000)</span><input id="serial-tx-gap" class="num-input" type="text" data-min="0" data-max="5000" data-default="60" style="width:64px" spellcheck="false" autocomplete="off" title="Minimum gap between queued transmissions (0–5000 ms); 0 means no extra delay"></label>
+    <label class="sfield"><span>RX idle (ms, 0–5000)</span><input id="serial-idle" class="num-input" type="text" data-min="0" data-max="5000" data-default="50" style="width:64px" spellcheck="false" autocomplete="off" title="Milliseconds to wait for RX idle before sending the next queued command (0–5000 ms)"></label>
     <div class="serial-settings-hint hint" id="serial-port-info" style="flex-basis:100%;margin:0"></div>
     <div class="serial-settings-hint hint" id="serial-settings-hint"></div>
   </div>
   <div id="serial-body">
     <div id="serial-main">
-      <div id="serial-log-wrap"><pre id="serial-log"></pre></div>
+      <div id="serial-log-wrap" tabindex="0" aria-label="Serial receive log"><pre id="serial-log"></pre></div>
       <div id="serial-sendrow">
         <span class="tx-prompt">TX</span>
         <textarea id="serial-send-input" rows="3" placeholder="Send data (Enter to send, Shift+Enter for newline)" spellcheck="false"></textarea>
@@ -791,6 +832,10 @@
   </div>
 </section>
 
+<div id="output-context-menu" class="context-menu hidden" role="menu">
+  <button type="button" id="ctx-clear-output" role="menuitem">Clear output</button>
+</div>
+<div id="baud-menu" class="context-menu hidden" role="menu"></div>
 <div id="toast" class="toast"></div>
 
 <script src="shared.js"></script>
@@ -826,8 +871,15 @@
   let busy = false;
   let running = null;
   let buildLog = "";
+  let buildLogPendingEl = null;
+  let buildLogPendingText = "";
+  let buildLogSkipLF = false;
   let toolchainOut = "";
   let toastTimer = null;
+  let pluginVersion = "";
+  let agentVersion = "";
+  let agentVersionMissing = false;
+  let copyArea = "";
 
   // serial state
   let lastPorts = [];
@@ -904,6 +956,24 @@
     return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
   }
 
+  function recentValues(values) {
+    return (Array.isArray(values) ? values : [])
+      .map((value) => String(value || "").trim())
+      .filter(Boolean);
+  }
+
+  function rememberRecent(values, selected, max = 16) {
+    const name = String(selected || "").trim();
+    const out = [];
+    const add = (value) => {
+      const text = String(value || "").trim();
+      if (text && !out.some((existing) => existing.toLowerCase() === text.toLowerCase())) out.push(text);
+    };
+    add(name);
+    for (const value of recentValues(values)) add(value);
+    return out.slice(0, max);
+  }
+
   function savedPresets() {
     return (cfg && Array.isArray(cfg.saved_presets) ? cfg.saved_presets : [])
       .map((name) => String(name || "").trim())
@@ -918,9 +988,10 @@
         names.push(name);
       }
     };
+    for (const name of recentValues(cfg && cfg.preset_history)) add(name);
     for (const name of savedPresets()) add(name);
-    for (const name of profiles) add(name);
     add(extra);
+    for (const name of profiles) add(name);
     return names;
   }
 
@@ -959,6 +1030,7 @@
         if (!cfg) return;
         $("cfg-preset").value = name;
         cfg = collectConfig();
+        cfg.preset_history = rememberRecent(cfg.preset_history, name);
         fillPresetOptions(name);
         renderSavedPresets();
         defaultUi();
@@ -997,19 +1069,23 @@
     const wasSaved = savedPresets().some((item) => item.toLowerCase() === name.toLowerCase());
     const next = collectConfig();
     if (current === name && (isDetected || wasSaved)) {
+      next.preset_history = rememberRecent(next.preset_history, name);
       cfg = next;
       fillPresetOptions(name);
       renderSavedPresets();
       defaultUi();
+      saveConfig();
       return;
     }
     const updated = rememberPreset(next, name);
     updated.preset = name;
+    updated.preset_history = rememberRecent(updated.preset_history, name);
     cfg = updated;
-    send("config.save", { config: next });
+    send("config.save", { config: updated });
     fillPresetOptions(name);
     renderSavedPresets();
     defaultUi();
+    syncToolbar();
   }
 
   function fillPresetSelect(sel, current) {
@@ -1080,10 +1156,12 @@
   }
 
   function applySerialPlacement(pos) {
+    pos = ["right", "bottom", "tab"].includes(pos) ? pos : "right";
     const pane = $("serial-pane");
     const vSplit = $("split-v-serial");
     const hSplit = $("split-h-serial");
     const tabBtn = $("tab-btn-serial");
+    $("serial-position").dataset.applied = pos;
     if (pos === "right") {
       $("serial-right-host").appendChild(pane);
       pane.className = "";
@@ -1416,10 +1494,12 @@
     list.textContent = "";
     const seen = new Set();
     for (const name of names) {
-      if (!name || seen.has(name)) continue;
-      seen.add(name);
+      const clean = String(name || "").trim();
+      const key = clean.toLowerCase();
+      if (!clean || seen.has(key)) continue;
+      seen.add(key);
       const option = document.createElement("option");
-      option.value = name;
+      option.value = clean;
       list.appendChild(option);
     }
   }
@@ -1454,9 +1534,10 @@
     fillTargetSelect($("onb-target"), "Custom / manual layout");
     const targetNames = deviceTargets.map((target) => target.name || "").filter(Boolean);
     const targetAliases = deviceTargets.flatMap((target) => [target.jlinkDevice, target.probeRsChip]).filter(Boolean);
-    fillDatalist("target-profiles", [...targetNames, ...targetAliases, ...probeRsChips]);
-    fillDatalist("jlink-devices", targetNames);
-    fillDatalist("probe-chips", [...targetNames, ...probeRsChips]);
+    const recentTargets = recentValues([cfg && cfg.target_profile, ...((cfg && cfg.target_history) || [])]);
+    fillDatalist("target-profiles", [...recentTargets, ...targetNames, ...targetAliases, ...probeRsChips]);
+    fillDatalist("jlink-devices", [...recentTargets, ...targetNames]);
+    fillDatalist("probe-chips", [...recentTargets, ...targetNames, ...probeRsChips]);
     syncConfigTargetInput();
     const warnings = deviceWarnings.filter(Boolean);
     const packNames = devicePacks.map((pack) => pack.name || pack.id || "").filter(Boolean);
@@ -1503,8 +1584,10 @@
       next.jlink_device = value;
       next.probe_rs_chip = value;
     }
+    next.target_history = rememberRecent(next.target_history, next.target_profile);
     cfg = next;
     send("config.save", { config: next });
+    renderDeviceOptions();
     renderConfig();
   }
 
@@ -1732,7 +1815,9 @@
     }
     if (compileCommands.length) infoParts.push(`compile_commands: ${compileCommands.slice(0, 2).join(", ")}`);
     $("detected-info").textContent = infoParts.join(" · ");
-    $("serial-position").value = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
+    const serialPosition = ["right", "bottom", "tab"].includes(cfg.serial_position) ? cfg.serial_position : "right";
+    $("serial-position").value = serialPosition;
+    if ($("serial-position").dataset.applied !== serialPosition) applySerialPlacement(serialPosition);
     renderElfChoices(lastElfMatches);
     updateArtifacts({ matches: lastArtifacts });
     syncSerialControls();
@@ -1747,14 +1832,18 @@
     for (const key of TEXT_FIELDS) next[key] = $("cfg-" + key).value.trim();
     next.elf_file = $("cfg-elf_file").value || "";
     for (const key of NUM_FIELDS) {
-      const n = parseInt($("cfg-" + key).value, 10);
+      const el = $("cfg-" + key);
+      const n = el ? clampBoundedNumeric(el) : 0;
       next[key] = Number.isFinite(n) ? n : 0;
     }
     for (const key of SELECT_FIELDS) next[key] = $("cfg-" + key).value;
     for (const key of CHECK_FIELDS) next[key] = $("cfg-" + key).checked;
     next.serial_port = $("serial-port").value || (cfg ? cfg.serial_port : "") || "";
-    const baud = parseInt($("serial-baud").value, 10);
-    next.serial_baud = Number.isFinite(baud) ? baud : 115200;
+    next.serial_baud = clampBoundedNumeric($("serial-baud"));
+    const baudHistory = (Array.isArray(cfg && cfg.serial_baud_history) ? cfg.serial_baud_history : [])
+      .map((value) => Number(value))
+      .filter((value) => Number.isInteger(value) && value >= 300 && value <= 4_000_000 && value !== next.serial_baud);
+    next.serial_baud_history = [next.serial_baud, ...baudHistory].slice(0, 32);
     const endings = { CRLF: "\r\n", LF: "\n", NONE: "" };
     next.serial_line_ending = Object.prototype.hasOwnProperty.call(endings, $("serial-ending").value)
       ? endings[$("serial-ending").value] : "\r\n";
@@ -1773,14 +1862,122 @@
   }
 
   // ---------- build output --------------------------------------------------------
+  // `(?!\w|\.\w)` keeps filenames such as failed.c / done.c.obj out of the
+  // classification while still matching `error:`, `failed (exit code 1)`, etc.
+  const LOG_ERROR_RE = /\berrors?(?![\w-]|\.\w)|\bfatal(?![\w-]|\.\w)|\bfailed(?![\w-]|\.\w)|\bfailing(?![\w-]|\.\w)|\bfailure(?![\w-]|\.\w)|\bfails(?![\w-]|\.\w)|\babort(?:ed|ing)?(?![\w-]|\.\w)|\bpanic(?:ked|s)?(?![\w-]|\.\w)|\bexception(?![\w-]|\.\w)|\bcancell?ed(?![\w-]|\.\w)|\bcannot(?![\w-]|\.\w)|\bcan't\b|\bcould\s+not\b|\bcouldn't\b|\bunable\s+to\b|\bundefined\s+reference\b|\bmultiple\s+definition\b|\bunresolved\s+(?:symbol|external)\b|\bno\s+such\s+file\b|\bpermission\s+denied\b|\bconnection\s+(?:refused|failed|timed\s+out)\b|\bexit\s+(?:code|status)\s*[:=]?\s*[1-9]\d*\b|\breturned\s+(?:exit\s+)?code\s+[1-9]\d*\b|\bnot\s+found\b|\b(?:target|device|host|server|probe)\s+(?:is\s+)?unreachable\b|\[error\]|\*\*\*\s|build\s+stopped\b/i;
+  const LOG_WARN_RE = /\bwarn(?:ing)?s?(?![\w-]|\.\w)|\bdeprecated(?![\w-]|\.\w)|\bskipping(?![\w-]|\.\w)/i;
+  const LOG_OK_RE = /\bO\.K\.?(?!\w)|\bOK(?![\w-]|\.\w)|\bsuccess(?:fully|ful)?(?![\w-]|\.\w)|\bsucceed(?:ed|s|ing)?(?![\w-]|\.\w)|\bcompleted?(?![\w-]|\.\w)|\bfinished(?![\w-]|\.\w)|\bdone(?![\w-]|\.\w)|\bpassed(?![\w-]|\.\w)|\bverified(?![\w-]|\.\w)|\bbuilt\s+target\b|\bbuild\s+files\s+have\s+been\s+written\b/i;
+
+  function classifyLogLine(rawLine) {
+    const line = rawLine.replace(/\r$/, "");
+    if (!line.trim()) return "";
+    const scan = line
+      .replace(/\b(?:0|no|zero)\s+errors?\b/ig, "")
+      .replace(/\b0\s+warnings?\b/ig, "");
+    if (LOG_ERROR_RE.test(scan)) return "error";
+    if (LOG_WARN_RE.test(scan)) return "warn";
+    if (LOG_OK_RE.test(scan)) return "ok";
+    return "";
+  }
+
+  function setLogLineElement(span, text) {
+    const level = classifyLogLine(text);
+    span.className = "log-line" + (level ? " log-" + level : "");
+    span.textContent = text;
+  }
+
+  function resetBuildLogDom() {
+    $("build-log").textContent = "";
+    buildLogPendingEl = null;
+    buildLogPendingText = "";
+  }
+
+  // Append only the new lines/spans; the existing DOM nodes stay untouched.
+  // A trailing partial line is reused and reclassified as chunks continue.
+  function appendBuildLogChunk(text) {
+    const el = $("build-log");
+    const combined = buildLogPendingText + text;
+    if (!combined.includes("\n")) {
+      if (!buildLogPendingEl) {
+        buildLogPendingEl = document.createElement("span");
+        el.appendChild(buildLogPendingEl);
+      }
+      buildLogPendingText = combined;
+      setLogLineElement(buildLogPendingEl, combined);
+      return;
+    }
+    const parts = combined.split("\n");
+    let current = buildLogPendingEl;
+    if (!current) {
+      current = document.createElement("span");
+      el.appendChild(current);
+    }
+    setLogLineElement(current, parts[0]);
+    el.appendChild(document.createTextNode("\n"));
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      const span = document.createElement("span");
+      setLogLineElement(span, parts[i]);
+      el.appendChild(span);
+      el.appendChild(document.createTextNode("\n"));
+    }
+    const tail = parts[parts.length - 1];
+    buildLogPendingEl = null;
+    buildLogPendingText = "";
+    if (tail !== "") {
+      const span = document.createElement("span");
+      setLogLineElement(span, tail);
+      el.appendChild(span);
+      buildLogPendingEl = span;
+      buildLogPendingText = tail;
+    }
+  }
+
   function appendBuildLog(text) {
     const wrap = $("tab-output");
-    const el = $("build-log");
     const stick = wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 40;
-    buildLog += text;
-    if (buildLog.length > BUILD_LOG_CAP) buildLog = buildLog.slice(buildLog.length - Math.floor(BUILD_LOG_CAP * 0.75));
-    el.textContent = buildLog;
+    let chunk = String(text ?? "");
+    if (buildLogSkipLF && chunk.startsWith("\n")) chunk = chunk.slice(1);
+    buildLogSkipLF = chunk.endsWith("\r");
+    chunk = chunk.replace(/\r\n?/g, "\n");
+    if (!chunk) {
+      if (stick) wrap.scrollTop = wrap.scrollHeight;
+      return;
+    }
+    buildLog += chunk;
+    if (buildLog.length > BUILD_LOG_CAP) {
+      const keep = Math.floor(BUILD_LOG_CAP * 0.75);
+      let sliced = buildLog.slice(buildLog.length - keep);
+      const nl = sliced.indexOf("\n");
+      if (nl >= 0 && nl < sliced.length - 1) sliced = sliced.slice(nl + 1);
+      buildLog = sliced;
+      resetBuildLogDom();
+      appendBuildLogChunk(buildLog);
+    } else {
+      appendBuildLogChunk(chunk);
+    }
     if (stick) wrap.scrollTop = wrap.scrollHeight;
+  }
+
+  function clearBuildOutput() {
+    buildLog = "";
+    buildLogSkipLF = false;
+    buildDiagnostics = [];
+    resetBuildLogDom();
+    renderBuildProblems();
+    $("tab-output").scrollTop = 0;
+  }
+
+  function hideOutputMenu() {
+    $("output-context-menu").classList.add("hidden");
+  }
+
+  function showOutputMenu(x, y) {
+    const menu = $("output-context-menu");
+    menu.classList.remove("hidden");
+    const left = Math.max(4, Math.min(x, window.innerWidth - menu.offsetWidth - 4));
+    const top = Math.max(4, Math.min(y, window.innerHeight - menu.offsetHeight - 4));
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
   }
 
   function setJobStatus(text, cls = "muted") {
@@ -2268,8 +2465,8 @@
 
   function serialSettingsFromControls() {
     const dataBits = parseInt($("serial-data-bits").value, 10);
-    const txGap = parseInt($("serial-tx-gap").value, 10);
-    const rxIdle = parseInt($("serial-idle").value, 10);
+    const txGap = clampBoundedNumeric($("serial-tx-gap"));
+    const rxIdle = clampBoundedNumeric($("serial-idle"));
     return {
       serial_data_bits: [5, 6, 7, 8].includes(dataBits) ? dataBits : 8,
       serial_parity: ["none", "even", "odd"].includes($("serial-parity").value)
@@ -2285,19 +2482,71 @@
     };
   }
 
-  function renderBaudOptions(selected) {
-    const sel = $("serial-baud");
-    const values = [...BAUD_CHOICES];
-    if (selected && !values.includes(selected)) values.push(selected);
-    values.sort((a, b) => a - b);
-    sel.innerHTML = "";
-    for (const baud of values) {
-      const o = document.createElement("option");
-      o.value = String(baud);
-      o.textContent = String(baud);
-      sel.appendChild(o);
+  function customBaudHistory(selected) {
+    const seen = new Set();
+    const values = [];
+    const push = (raw) => {
+      const value = Number(raw);
+      if (!Number.isInteger(value) || value < 300 || value > 4_000_000 || BAUD_CHOICES.includes(value) || seen.has(value)) return;
+      seen.add(value);
+      values.push(value);
+    };
+    push(selected);
+    if (cfg && Array.isArray(cfg.serial_baud_history)) {
+      for (const value of cfg.serial_baud_history) push(value);
     }
-    sel.value = String(selected || 115200);
+    return values;
+  }
+
+  function renderBaudValue(selected) {
+    const input = $("serial-baud");
+    if (document.activeElement !== input) input.value = String(selected || 115200);
+  }
+
+  function hideBaudMenu() {
+    const menu = $("baud-menu");
+    if (menu) menu.classList.add("hidden");
+  }
+
+  function showBaudMenu() {
+    const menu = $("baud-menu");
+    const anchor = $("btn-baud-presets");
+    if (!menu || !anchor) return;
+    const current = String(clampBoundedNumeric($("serial-baud")));
+    menu.textContent = "";
+    const addBaudItem = (baud) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.textContent = String(baud);
+      if (String(baud) === current) item.style.fontWeight = "700";
+      item.addEventListener("click", () => {
+        const input = $("serial-baud");
+        input.value = String(baud);
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        hideBaudMenu();
+      });
+      menu.appendChild(item);
+    };
+    const customs = customBaudHistory(current);
+    if (customs.length) {
+      const label = document.createElement("span");
+      label.className = "menu-label";
+      label.textContent = "Saved custom";
+      menu.appendChild(label);
+      for (const baud of customs) addBaudItem(baud);
+      const divider = document.createElement("span");
+      divider.className = "menu-label";
+      divider.textContent = "Common";
+      menu.appendChild(divider);
+    }
+    for (const baud of BAUD_CHOICES) addBaudItem(baud);
+    menu.classList.remove("hidden");
+    const rect = anchor.getBoundingClientRect();
+    const left = Math.max(4, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 4));
+    const top = Math.max(4, Math.min(rect.bottom + 2, window.innerHeight - menu.offsetHeight - 4));
+    menu.style.left = left + "px";
+    menu.style.top = top + "px";
   }
 
   function usbId(value) {
@@ -2362,7 +2611,7 @@
 
   function syncSerialControls() {
     if (!cfg) return;
-    renderBaudOptions(cfg.serial_baud || 115200);
+    renderBaudValue(cfg.serial_baud || 115200);
     renderPortOptions(lastPorts, cfg.serial_port || "");
     $("serial-ending").value = ({ "\r\n": "CRLF", "\n": "LF", "\r": "CRLF", "": "NONE" })[cfg.serial_line_ending] || "CRLF";
     const dataBits = [5, 6, 7, 8].includes(cfg.serial_data_bits) ? cfg.serial_data_bits : 8;
@@ -2721,6 +2970,101 @@
   }
 
   // ---------- status strip --------------------------------------------------------
+  function selectCopyAreaContents(area) {
+    const selection = window.getSelection();
+    if (!selection || !area) return false;
+    const range = document.createRange();
+    range.selectNodeContents(area);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  }
+
+  function currentCopyArea() {
+    const active = document.activeElement instanceof Element ? document.activeElement : null;
+    if (active && active.closest("#serial-log-wrap")) return $("serial-log");
+    if (active && active.closest("#tab-output")) return $("build-log");
+    if (active && active.closest("input, textarea, select, button, [contenteditable='true']")) return null;
+    if (copyArea === "output") return $("build-log");
+    if (copyArea === "serial") return $("serial-log");
+    const selection = window.getSelection();
+    if (selection && selection.rangeCount > 0) {
+      const node = selection.anchorNode;
+      if (node && $("build-log").contains(node)) return $("build-log");
+      if (node && $("serial-log").contains(node)) return $("serial-log");
+    }
+    return null;
+  }
+
+  function copyPlainText(text) {
+    if (!text) return;
+    let copied = false;
+    const onCopy = (event) => {
+      if (!event.clipboardData) return;
+      event.clipboardData.setData("text/plain", text);
+      event.preventDefault();
+      copied = true;
+    };
+    document.addEventListener("copy", onCopy);
+    try {
+      document.execCommand("copy");
+    } catch (_) { /* ignore */ }
+    document.removeEventListener("copy", onCopy);
+    if (!copied && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+  }
+
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    const interactive = target && target.closest("input, textarea, select, button, a, [contenteditable='true']");
+    const serialWrap = target && target.closest("#serial-log-wrap");
+    const outputWrap = target && target.closest("#tab-output");
+    if (!interactive && serialWrap) {
+      copyArea = "serial";
+      if (document.activeElement !== serialWrap) serialWrap.focus({ preventScroll: true });
+    } else if (!interactive && outputWrap) {
+      copyArea = "output";
+      if (document.activeElement !== outputWrap) outputWrap.focus({ preventScroll: true });
+    } else {
+      copyArea = "";
+    }
+  }, true);
+
+  document.addEventListener("keydown", (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.isComposing) return;
+    const key = String(event.key || "").toLowerCase();
+    if (key !== "a" && key !== "c") return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (target && target.closest("input, textarea, select, [contenteditable='true']")) return;
+    const area = currentCopyArea();
+    if (!area) return;
+    if (key === "a") {
+      event.preventDefault();
+      selectCopyAreaContents(area);
+      return;
+    }
+    const selection = window.getSelection();
+    const selected = selection && !selection.isCollapsed ? selection.toString() : "";
+    const inArea = selection && selection.rangeCount > 0 &&
+      (area.contains(selection.anchorNode) || area.contains(selection.focusNode));
+    const text = inArea && selected ? selected : (area.innerText || area.textContent || "");
+    if (!text) return;
+    event.preventDefault();
+    copyPlainText(text);
+  });
+
+  function renderVersionInfo() {
+    const plugin = pluginVersion || "—";
+    const agent = agentVersion || (agentVersionMissing ? "— (update Agent)" : "—");
+    const text = `Plugin ${plugin} · Agent ${agent}`;
+    if ($("version-info")) {
+      $("version-info").textContent = text;
+      $("version-info").title = text;
+    }
+    if ($("version-detail")) $("version-detail").textContent = text;
+  }
+
   function renderBuildProblems() {
     const box = $("build-problems");
     if (!box) return;
@@ -2814,6 +3158,12 @@
   // ---------- messages from the plugin --------------------------------------------
   function handleMessage(msg) {
     switch (msg.type) {
+      case "version":
+        if (msg.pluginVersion) pluginVersion = String(msg.pluginVersion);
+        if (Object.prototype.hasOwnProperty.call(msg, "agentVersion")) agentVersion = msg.agentVersion ? String(msg.agentVersion) : "";
+        agentVersionMissing = !agentVersion && msg.agentVersionMissing === true;
+        renderVersionInfo();
+        break;
       case "config":
         cfg = msg.config;
         quickCommands = Array.isArray(cfg.serial_quick_commands)
@@ -3098,6 +3448,7 @@
         }
         break;
       case "agent":
+        if (msg.pluginVersion) pluginVersion = String(msg.pluginVersion);
         if (msg.running === false) {
           $("agent-status").textContent = msg.message || "Agent stopped";
           $("agent-status").className = "status error";
@@ -3108,6 +3459,7 @@
           $("agent-status").className = "status muted";
           $("agent-banner").hidden = true;
         }
+        renderVersionInfo();
         break;
       case "fatal":
         $("agent-status").textContent = "Agent unavailable";
@@ -3174,11 +3526,13 @@
     const preset = $("preset-quick").value;
     if (preset === cfg.preset) return;
     cfg = rememberPreset({ ...cfg, preset }, preset);
+    cfg.preset_history = rememberRecent(cfg.preset_history, preset);
     $("cfg-preset").value = preset;
     fillPresetOptions(preset);
     renderSavedPresets();
     defaultUi();
     send("config.save", { config: cfg });
+    syncToolbar();
   });
   $("cfg-preset").addEventListener("change", () => {
     if (!cfg) return;
@@ -3190,6 +3544,7 @@
       return;
     }
     cfg = rememberPreset(collectConfig(), value);
+    cfg.preset_history = rememberRecent(cfg.preset_history, value);
     fillPresetOptions(cfg.preset);
     renderSavedPresets();
     defaultUi();
@@ -3217,6 +3572,45 @@
     const preset = $("cfg-preset").value.trim();
     if (preset) send("config.setDefault", { preset });
   });
+
+  // Numeric inputs are plain text inputs with no input-time rewriting: typing
+  // and IME/composition stay untouched, and explicit integer bounds are applied
+  // on commit (Enter/blur/change) and again when collecting/saving config.
+  function clampBoundedNumeric(el) {
+    if (!el) return 0;
+    const min = Number.parseInt(el.dataset.min || "0", 10);
+    const max = Number.parseInt(el.dataset.max || "", 10);
+    const fallback = Number.parseInt(el.dataset.default || "", 10);
+    const raw = String(el.value || "")
+      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/[^\d]/g, "");
+    let n = raw === "" ? NaN : Number.parseInt(raw, 10);
+    if (!Number.isFinite(n)) n = Number.isFinite(fallback) ? fallback : (Number.isFinite(min) ? min : 0);
+    if (Number.isFinite(min)) n = Math.max(min, n);
+    if (Number.isFinite(max)) n = Math.min(max, n);
+    if (el.dataset.port === "1" && n > 0 && n < 1024) n = 1024;
+    el.value = String(n);
+    return n;
+  }
+  for (const id of ["cfg-debug_speed", "cfg-debug_port", "serial-tx-gap", "serial-idle", "serial-baud"]) {
+    const el = $(id);
+    if (!el) continue;
+    el.addEventListener("change", () => { clampBoundedNumeric(el); });
+    el.addEventListener("blur", () => {
+      clampBoundedNumeric(el);
+      const key = id.startsWith("cfg-")
+        ? id.slice(4)
+        : ({ "serial-baud": "serial_baud", "serial-tx-gap": "serial_command_gap_ms", "serial-idle": "serial_idle_ms" })[id];
+      if (cfg && key && Number(cfg[key]) !== Number(el.value)) saveConfig();
+    });
+    el.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        clampBoundedNumeric(el);
+        el.blur();
+      }
+    });
+  }
 
   const configInputs = [...TEXT_FIELDS.map((k) => "cfg-" + k), ...NUM_FIELDS.map((k) => "cfg-" + k),
     ...SELECT_FIELDS.map((k) => "cfg-" + k), ...CHECK_FIELDS.map((k) => "cfg-" + k)];
@@ -3318,6 +3712,27 @@
     send("project.redetect");
     setTimeout(() => { $("btn-redetect").disabled = false; }, 4000);
   });
+  $("tab-output").addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    showOutputMenu(event.clientX, event.clientY);
+  });
+  $("ctx-clear-output").addEventListener("click", () => {
+    clearBuildOutput();
+    hideOutputMenu();
+    toast("Output cleared");
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest || !event.target.closest("#output-context-menu")) hideOutputMenu();
+    if (!event.target.closest || (!event.target.closest("#baud-menu") && !event.target.closest("#btn-baud-presets"))) hideBaudMenu();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      hideOutputMenu();
+      hideBaudMenu();
+    }
+  });
+  window.addEventListener("resize", hideBaudMenu);
+  $("tab-output").addEventListener("scroll", hideOutputMenu);
   $("btn-perms").addEventListener("click", () => send("ui.openPermissions"));
   $("btn-reload").addEventListener("click", () => window.location.reload());
   $("btn-diag").addEventListener("click", () => send("ui.exportDiagnostics"));
@@ -3504,6 +3919,14 @@
   }
   $("serial-port").addEventListener("change", onSerialLinkChange);
   $("serial-baud").addEventListener("change", onSerialLinkChange);
+  $("btn-baud-presets").addEventListener("click", () => {
+    const menu = $("baud-menu");
+    if (!menu.classList.contains("hidden")) {
+      hideBaudMenu();
+      return;
+    }
+    showBaudMenu();
+  });
   for (const id of ["serial-data-bits", "serial-parity", "serial-stop-bits", "serial-flow", "serial-dtr", "serial-rts"]) {
     $(id).addEventListener("change", onSerialLinkChange);
   }
@@ -3524,7 +3947,7 @@
       if (!auto) toast("No serial port available; click ⟳ to refresh first", true);
       return;
     }
-    const baud = parseInt($("serial-baud").value, 10) || 115200;
+    const baud = clampBoundedNumeric($("serial-baud"));
     const line = serialSettingsFromControls();
     serialConnecting = true;
     $("btn-serial-connect").disabled = true;
@@ -3629,7 +4052,8 @@
   $("quick-name").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveQuickEditor(); } });
 
   // initial paint
-  renderBaudOptions(115200);
+  renderVersionInfo();
+  renderBaudValue(115200);
   renderPortOptions([], "");
   renderQuick();
   setSerialConnected(false, "Not connected");
