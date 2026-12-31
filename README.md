@@ -8,8 +8,8 @@ memory/static-analysis tools and an ANSI serial terminal** live in one `Embedded
 Project settings are auto-detected and nothing is tied to a specific firmware project.
 
 - Target baseline: OpenIDEA **v0.1.61 / plugin API 1.24** (verified on OpenIDEA 0.1.62, 0.1.63 and 0.1.64)
-- Current local version: **0.2.7** (unreleased local work: cJTAG support + `mcu-tools.toml` debug/flash metadata + workbench/Output UI improvements; latest public GitHub Release and marketplace version: `v0.2.6`, registry PR #1219 merged)
-- Build version: semver plus a 3-digit build segment (`0.2.7.001`, bumped by `scripts/release.ps1` from repo-root `BUILD_NUMBER`); Plugin and Agent versions are shown in the status bar and Config → Tools
+- Current version: **0.2.8** (cJTAG support + `mcu-tools.toml` debug/flash metadata + workbench/Output UI improvements + canonical project-path containment; latest public GitHub Release: `v0.2.8`; marketplace version: `v0.2.6`, registry PR #1219 merged, 0.2.8 registry PR #1285 pending)
+- Build version: semver plus a 3-digit build segment (`0.2.8.001`, bumped by `scripts/release.ps1` from repo-root `BUILD_NUMBER`); Plugin and Agent versions are shown in the status bar and Config → Tools
 - Languages: Rust (Agent + WASM plugin) / vanilla JavaScript, HTML, CSS (workbench page, no frontend build step)
 - Source and releases: <https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -420,7 +420,7 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 84 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+- Agent (`cargo test --workspace`, 85 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
   (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets`/`mcu-tools.toml` debug+flash metadata inspection, cJTAG J-Link Flash/Debug arguments and probe-rs rejection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
@@ -429,7 +429,7 @@ Examples:
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 81 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 82 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
   separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
@@ -530,10 +530,10 @@ Examples:
   wizard, OpenOCD / ST-Link / DAPLink / PyOCD backends, multi-project workspace, MCP/AI tool interface, 8051/STM8/MIPS
   and other architectures, ARMCC/ARMClang toolchains; also SVD peripheral view, serial HEX/search-highlight/save-path
   options, and P1 items WP5/WP7/WP8/WP9. These remain listed in `docs/SPECIFICATION.md` and
-  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.7.
+  `docs/PRODUCTIZATION_PLAN.md`; they are not implemented in 0.2.8.
 - **Config size limits**: up to 64 quick commands (name <= 64 chars, text <= 500 chars); up to 64 breakpoints, 32 watch
   expressions; serial terminal shows up to 4000 lines.
-- **Platforms**: the plugin UI is cross-platform; 0.2.7 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
+- **Platforms**: the plugin UI is cross-platform; 0.2.8 ships Agent builds for Windows x86-64 and Linux x86-64 (Linux builds
   verified in WSL Debian; real-hardware debugging/serial have not been verified on Linux); macOS needs its own Agent build.
 - **External debugger tools**: `probe-rs`, `arm-none-eabi-gdb`, `JLinkGDBServerCL` and J-Link Commander are user-installed and
   not downloaded by the plugin. J-Link tools are auto-discovered from environment variables, the SEGGER registry/standard

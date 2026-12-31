@@ -4273,6 +4273,28 @@ mod tests {
     }
 
     #[test]
+    fn external_symlink_metadata_never_reaches_saved_config() {
+        let _host = MockHost::install().with_capabilities(CAPS);
+        let mut session = SessionState { project_root: "/project".into(), ..Default::default() };
+        session.on_inspect(json!({
+            "presets": [],
+            "mcuTools": null,
+            "debugHints": {
+                "launchBackend": null,
+                "launchDevice": null,
+                "launchSvd": null,
+                "mcuDebugBackend": null,
+                "probeRsChip": null,
+                "probeRsChipYaml": null
+            }
+        }));
+        let saved_text = host::storage::get(&config_key("/project")).unwrap().expect("saved config");
+        for leaked in ["OUTSIDE_DEVICE", "OUTSIDE_CHIP", "OUTSIDE_LAUNCH", "0x08040000"] {
+            assert!(!saved_text.contains(leaked), "external value leaked into saved config: {leaked}: {saved_text}");
+        }
+    }
+
+    #[test]
     fn mcu_tools_metadata_prefills_only_once_and_preserves_user_choices() {
         let _host = MockHost::install().with_capabilities(CAPS);
         let metadata = json!({

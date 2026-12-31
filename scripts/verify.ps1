@@ -318,11 +318,20 @@ Check "Project artifact containment wiring" {
     if ($agentInspect -notmatch 'canonical_project_path' -or $agentInspect -notmatch 'file_glob_and_inspection_do_not_follow_external_symlinks') {
         throw "agent inspect/glob missing canonical project containment or symlink regression test"
     }
+    foreach ($needle in @('struct ProjectFs', 'ProjectFs::new(root)', 'project_inspect_ignores_external_symlink_metadata', 'fn read_debug_hints(root: &Path, fs: &ProjectFs)', 'fn read_mcu_tools(root: &Path, fs: &ProjectFs)', 'fn read_ide_settings(root: &Path, fs: &ProjectFs)', 'fn read_presets(root: &Path, fs: &ProjectFs, file: &Path)', 'fn read_build_presets(root: &Path, fs: &ProjectFs, file: &Path)', 'fn read_toolchain_dirs(root: &Path, fs: &ProjectFs, file: &Path)')) {
+        if ($agentInspect -notmatch [regex]::Escape($needle)) { throw "agent inspect metadata containment wiring missing: $needle" }
+    }
+    if ($agentInspect -match 'std::fs::read_to_string\(root\.join\(' -or $agentInspect -match 'std::fs::read_to_string\(&root\.join\(' -or $agentInspect -match 'std::fs::read_dir\(root\.join\(') {
+        throw "agent inspect must read automatic project metadata through ProjectFs containment"
+    }
     if ($agentMemory -notmatch 'resolve_project_artifact' -or $agentMemory -notmatch 'analyze_rejects_file_and_directory_symlinks_outside_project') {
         throw "agent memory.analyze missing project artifact containment or symlink regression test"
     }
     $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
     $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    if ($pluginLib -notmatch 'external_symlink_metadata_never_reaches_saved_config') {
+        throw "plugin missing external-symlink metadata saved-config regression test"
+    }
     if ($pluginConfig -notmatch 'pub fn is_safe_project_path') { throw "plugin config missing safe project path helper" }
     if ($pluginConfig -notmatch 'is_safe_project_path\(s\)') { throw "apply_detected must reject unsafe mcu-tools elfPattern" }
     if ($pluginLib -notmatch 'is_safe_project_path\(explicit\)' -or $pluginLib -notmatch 'is_safe_project_path\(&pattern\)') {

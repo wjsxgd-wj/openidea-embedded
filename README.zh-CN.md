@@ -7,8 +7,8 @@
 自带工程自动探测，不依赖某个具体工程。
 
 - 目标基线：OpenIDEA **v0.1.61 / 插件 API 1.24**（已在 OpenIDEA 0.1.62、0.1.63 与 0.1.64 上运行验证）
-- 当前本地版本：**0.2.7**（本地未发布：cJTAG 支持 + `mcu-tools.toml` 调试/烧录元数据 + 工作台/Output UI 改进；最新公开 GitHub Release 与市场上架版本为 `v0.2.6`，登记 PR #1219 已合并）
-- 构建版本号：四段式 `0.2.7.001`（第 4 段为 3 位构建号，`scripts/release.ps1` 每次构建根据仓库根目录 `BUILD_NUMBER` 自增）；状态栏与 Config → Tools 同时显示 Plugin 与 Agent 版本
+- 当前版本：**0.2.8**（cJTAG 支持 + `mcu-tools.toml` 调试/烧录元数据 + 工作台/Output UI 改进 + 规范项目路径 containment；最新公开 GitHub Release：`v0.2.8`；市场上架版本：`v0.2.6`，登记 PR #1219 已合并，0.2.8 登记 PR #1285 待审核）
+- 构建版本号：四段式 `0.2.8.001`（第 4 段为 3 位构建号，`scripts/release.ps1` 每次构建根据仓库根目录 `BUILD_NUMBER` 自增）；状态栏与 Config → Tools 同时显示 Plugin 与 Agent 版本
 - 语言：Rust（Agent + WASM 插件）/ 原生 JavaScript、HTML、CSS（工作台页面，无前端构建步骤）
 - 源码与发布：<https://github.com/wjsxgd-wj/openidea-embedded>
 
@@ -395,13 +395,13 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，84 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
+- Agent（`cargo test --workspace`，85 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
   GDB 识别、inspect/glob/stat/read 与 `buildPresets`/`mcu-tools.toml` 调试烧录元数据探测、cJTAG J-Link Flash/Debug 参数与 probe-rs 拒绝、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
   （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
   外置工程模板包扫描/校验/读取、原生烧录命令构造/清理（保留 J-Link 标准烧录前 Compare，Flash 内容一致时不重复烧录）、J-Link
   字段校验、工程根目录产物 containment（`..`/绝对路径/符号链接逃逸在 Debug/Flash 前拒绝）、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，81 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+- 插件（`cd plugin; cargo test --release`，82 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
   （含 `{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}`）、configure preset 与 CMake build presets 分离（`buildPresets` profile）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
   串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
   通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息、
@@ -462,9 +462,9 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   工作台按钮适合非交互 target，交互菜单请用工程自身的运行配置或终端。
 - **串口**：默认 8N1、无流控、DTR/RTS 开启；在串口面板 **⚙ 参数** 中可配置数据位 5–8、校验 None/Even/Odd、停止位 1/2、流控 None/Software/Hardware、DTR/RTS 与可选断线自动重连（serialport 驱动不支持 Mark/Space 校验）；发送历史为本次会话（50 条）；自动重连在意外断开后最多重试 5 次，手动断开不重试；USB 端口 VID/PID/产品信息来自 serialport 驱动（可得时）；常用命令导出到插件目录并在编辑器打开，导入通过宿主文件选择器 + Agent `file.read`（回退粘贴），按 text+ending 去重，最多 64 条；聚焦单端口（一个会话一个端口）；`保存日志` 为纯文本（剥离 ANSI）；2 MiB 接收环形缓冲，溢出会显式提示。
 - **Tools（ELF 内存/静态分析）**：`memory.analyze` 直接从 ELF 头/节头/符号表统计已分配 sections 与最大符号（不依赖外部 `size`/`nm`）；Flash/RAM 汇总按已分配非 NOBITS/可写节计算，不替代链接器 `.map` 做详细区域/栈分析。Analyze 命令只解析 GCC 风格 `file:line:col: error|warning|note` 诊断；Cppcheck/clang-tidy 需用户自行安装并配置。
-- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.7 不实现。
+- **暂不实现（保留文档，后续可由 AI/贡献者实现）**：Keil MDK/IAR 工程导入、板卡/RTOS 示例模板库与在线模板市场（通用外置 `templates/` 模板机制已实现）、Live Watch、完整 `.map` 视图/Callgraph/栈用量分析/单元测试运行器/CMSIS 配置向导、OpenOCD/ST-Link/DAPLink/PyOCD 后端、多工程 workspace、MCP/AI 工具接口、8051/STM8/MIPS 等其它架构与 ARMCC/ARMClang 工具链；以及 SVD 外设寄存器视图、串口 HEX/搜索高亮/保存路径选择、P1 未完成的 WP5/WP7/WP8/WP9。上述范围仍完整列在 `docs/SPECIFICATION.md` 与 `docs/PRODUCTIZATION_PLAN.md`，0.2.8 不实现。
 - **配置大小限制**：常用命令最多 64 条（名称 ≤64、内容 ≤500 字符）；最多 64 个断点、32 个 Watch 表达式；串口终端显示最多 4000 行。
-- **平台**：插件 UI 是跨平台的；0.2.7 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
+- **平台**：插件 UI 是跨平台的；0.2.8 提供 Windows x86-64 与 Linux x86-64 的 Agent 构建（Linux 在 WSL Debian 编译通过，
   真机调试和串口尚未在 Linux 上验证）；macOS 需要另行构建 Agent。
 - **外部调试器工具**：`probe-rs` / `arm-none-eabi-gdb` / `JLinkGDBServerCL` / J-Link Commander 由用户自行安装，插件不自动下载。
   J-Link 工具会自动从环境变量、SEGGER 注册表/标准安装目录或已配置的 GDB Server 路径查找（见 1.3 节）；`probe-rs` 可在

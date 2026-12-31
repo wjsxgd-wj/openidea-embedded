@@ -186,6 +186,12 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($inspectSrc -notmatch 'canonical_project_path' -or $inspectSrc -notmatch 'file_glob_and_inspection_do_not_follow_external_symlinks') {
         throw 'agent project scan/glob missing canonical symlink containment or regression test'
     }
+    foreach ($needle in @('struct ProjectFs', 'ProjectFs::new(root)', 'project_inspect_ignores_external_symlink_metadata', 'fn read_debug_hints(root: &Path, fs: &ProjectFs)', 'fn read_mcu_tools(root: &Path, fs: &ProjectFs)', 'fn read_ide_settings(root: &Path, fs: &ProjectFs)', 'fn read_presets(root: &Path, fs: &ProjectFs, file: &Path)', 'fn read_build_presets(root: &Path, fs: &ProjectFs, file: &Path)', 'fn read_toolchain_dirs(root: &Path, fs: &ProjectFs, file: &Path)')) {
+        if ($inspectSrc -notmatch [regex]::Escape($needle)) { throw "agent inspect metadata containment wiring missing: $needle" }
+    }
+    if ($inspectSrc -match 'std::fs::read_to_string\(root\.join\(' -or $inspectSrc -match 'std::fs::read_to_string\(&root\.join\(' -or $inspectSrc -match 'std::fs::read_dir\(root\.join\(') {
+        throw 'agent inspect must read automatic project metadata through ProjectFs containment'
+    }
     if ($memorySrc -notmatch 'resolve_project_artifact' -or $memorySrc -notmatch 'analyze_rejects_file_and_directory_symlinks_outside_project') {
         throw 'agent memory.analyze missing canonical containment or symlink regression test'
     }
@@ -205,6 +211,9 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($pluginConfig -notmatch 'pub fn is_safe_project_path') { throw 'plugin safe project path helper missing' }
     if ($pluginLib -notmatch 'is_safe_project_path\(explicit\)' -or $pluginLib -notmatch 'is_safe_project_path\(&pattern\)') {
         throw 'debug_elf/flash_artifact must fail closed on unsafe paths'
+    }
+    if ($pluginLib -notmatch 'external_symlink_metadata_never_reaches_saved_config') {
+        throw 'plugin missing external-symlink metadata saved-config regression test'
     }
     $agentMain = Get-Content (Join-Path $repo 'agent\src\main.rs') -Raw
     if ($agentMain -notmatch 'detect_toolchain_never_executes_project_supplied_toolchain_hint' -or $agentMain -notmatch 'RecordingProber') {

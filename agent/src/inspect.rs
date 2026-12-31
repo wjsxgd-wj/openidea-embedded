@@ -2,22 +2,53 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+struct ProjectFs {
+    root_canon: PathBuf,
+}
+
+impl ProjectFs {
+    fn new(root: &Path) -> Self {
+        Self {
+            root_canon: std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf()),
+        }
+    }
+
+    fn file(&self, path: &Path) -> Option<PathBuf> {
+        let canonical = crate::artifact::canonical_project_path(&self.root_canon, path)?;
+        canonical.is_file().then_some(canonical)
+    }
+
+    fn dir(&self, path: &Path) -> Option<PathBuf> {
+        let canonical = crate::artifact::canonical_project_path(&self.root_canon, path)?;
+        canonical.is_dir().then_some(canonical)
+    }
+
+    fn read_to_string(&self, path: &Path) -> Option<String> {
+        let path = self.file(path)?;
+        std::fs::read_to_string(path).ok()
+    }
+}
+
 /// Reads the project's own configuration files (never writes them) and returns
 /// what the IDE needs to pre-fill the Embedded workbench configuration.
+///
+/// All automatic project metadata reads go through [`ProjectFs`] so a file or
+/// directory symlink resolving outside the project root is treated as absent.
 pub fn project_inspect(root: &Path) -> Value {
+    let fs = ProjectFs::new(root);
     let presets_file = root.join("CMakePresets.json");
-    let presets = read_presets(root, &presets_file);
-    let build_presets = read_build_presets(root, &presets_file);
-    let toolchain_dirs = read_toolchain_dirs(root, &presets_file);
+    let presets = read_presets(root, &fs, &presets_file);
+    let build_presets = read_build_presets(root, &fs, &presets_file);
+    let toolchain_dirs = read_toolchain_dirs(root, &fs, &presets_file);
     let toolchain_hints = read_toolchain_hints(&toolchain_dirs);
-    let (active_profile, enabled_presets) = read_ide_settings(root);
-    let mcu_tools = read_mcu_tools(root);
+    let (active_profile, enabled_presets) = read_ide_settings(root, &fs);
+    let mcu_tools = read_mcu_tools(root, &fs);
     let compile_commands = find_compile_commands(root);
 
     json!({
         "root": forward_slashes(&root.to_string_lossy()),
-        "cmakePresetsFile": if presets_file.is_file() { Some("CMakePresets.json") } else { None },
-        "cmakeLists": root.join("CMakeLists.txt").is_file(),
+        "cmakePresetsFile": if fs.file(&presets_file).is_some() { Some("CMakePresets.json") } else { None },
+        "cmakeLists": fs.file(&root.join("CMakeLists.txt")).is_some(),
         "sourceFiles": count_source_files(root),
         "presets": presets,
         "buildPresets": build_presets,
@@ -27,7 +58,7 @@ pub fn project_inspect(root: &Path) -> Value {
         "enabledPresets": enabled_presets,
         "mcuTools": mcu_tools,
         "compileCommands": compile_commands,
-        "debugHints": read_debug_hints(root),
+        "debugHints": read_debug_hints(root, &fs),
     })
 }
 
@@ -107,11 +138,11 @@ fn count_source_files(root: &Path) -> usize {
 /// `.vscode/launch.json` (device/backend), `mcu-tools.toml` ([debug] backend),
 /// `chips/*/chip.cmake` + `chips/*/probe-rs/*.yaml` for probe-rs, and the
 /// common SEGGER J-Link installation directories.
-fn read_debug_hints(root: &Path) -> Value {
+fn read_debug_hints(root: &Path, fs: &ProjectFs) -> Value {
     let mut backend: Option<String> = None;
     let mut device: Option<String> = None;
     let mut svd: Option<String> = None;
-    if let Ok(text) = std::fs::read_to_string(root.join(".vscode").join("launch.json")) {
+    if let Some(text) = fs.read_to_string(&root.join(".vscode").join("launch.json")) {
         if let Ok(parsed) = serde_json::from_str::<Value>(&strip_json_comments(&text)) {
             if let Some(list) = parsed.get("configurations").and_then(Value::as_array) {
                 if let Some(cfg) = list.iter().find(|c| c.get("servertype").is_some() || c.get("device").is_some()) {
@@ -129,7 +160,7 @@ fn read_debug_hints(root: &Path) -> Value {
     }
 
     let mut mcu_backend: Option<String> = None;
-    if let Ok(text) = std::fs::read_to_string(root.join("mcu-tools.toml")) {
+    if let Some(text) = fs.read_to_string(&root.join("mcu-tools.toml")) {
         if let Ok(parsed) = text.parse::<toml::Value>() {
             mcu_backend = parsed
                 .get("debug")
@@ -145,14 +176,17 @@ fn read_debug_hints(root: &Path) -> Value {
     // probe-rs chip description shipped by the project (e.g. chips/<chip>/probe-rs/*.yaml).
     let mut probe_chip: Option<String> = None;
     let mut probe_yaml: Option<String> = None;
-    if let Ok(entries) = std::fs::read_dir(root.join("chips")) {
+    let chips = root.join("chips");
+    if fs.dir(&chips).is_some()
+        && let Ok(entries) = std::fs::read_dir(&chips)
+    {
         for entry in entries.flatten() {
             let chip_dir = entry.path();
-            if !chip_dir.is_dir() {
+            if fs.dir(&chip_dir).is_none() {
                 continue;
             }
             if probe_chip.is_none() {
-                if let Ok(cmake) = std::fs::read_to_string(chip_dir.join("chip.cmake")) {
+                if let Some(cmake) = fs.read_to_string(&chip_dir.join("chip.cmake")) {
                     for line in cmake.lines() {
                         let trimmed = line.trim();
                         if let Some(rest) = trimmed.strip_prefix("set(PROBE_RS_TARGET") {
@@ -167,10 +201,14 @@ fn read_debug_hints(root: &Path) -> Value {
             }
             if probe_yaml.is_none() {
                 let dir = chip_dir.join("probe-rs");
-                if let Ok(files) = std::fs::read_dir(&dir) {
+                if fs.dir(&dir).is_some()
+                    && let Ok(files) = std::fs::read_dir(&dir)
+                {
                     for file in files.flatten() {
                         let path = file.path();
-                        if path.extension().and_then(|e| e.to_str()) == Some("yaml") {
+                        if path.extension().and_then(|e| e.to_str()) == Some("yaml")
+                            && fs.file(&path).is_some()
+                        {
                             if let Ok(rel) = path.strip_prefix(root) {
                                 probe_yaml = Some(forward_slashes(&rel.to_string_lossy()));
                             }
@@ -428,8 +466,8 @@ fn forward_slashes(text: &str) -> String {
     text.replace('\\', "/")
 }
 
-fn read_presets(root: &Path, file: &Path) -> Vec<Value> {
-    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+fn read_presets(root: &Path, fs: &ProjectFs, file: &Path) -> Vec<Value> {
+    let Some(text) = fs.read_to_string(file) else { return Vec::new() };
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
     let source_dir = forward_slashes(&root.to_string_lossy());
     let Some(list) = parsed.get("configurePresets").and_then(Value::as_array) else { return Vec::new() };
@@ -482,8 +520,8 @@ fn resolve_preset_macros(root: &Path, value: &str) -> String {
     expanded
 }
 
-fn read_build_presets(root: &Path, file: &Path) -> Vec<Value> {
-    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+fn read_build_presets(root: &Path, fs: &ProjectFs, file: &Path) -> Vec<Value> {
+    let Some(text) = fs.read_to_string(file) else { return Vec::new() };
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
     let Some(list) = parsed.get("buildPresets").and_then(Value::as_array) else { return Vec::new() };
     list.iter()
@@ -514,8 +552,8 @@ fn read_build_presets(root: &Path, file: &Path) -> Vec<Value> {
         .collect()
 }
 
-fn read_toolchain_dirs(root: &Path, file: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+fn read_toolchain_dirs(root: &Path, fs: &ProjectFs, file: &Path) -> Vec<String> {
+    let Some(text) = fs.read_to_string(file) else { return Vec::new() };
     let Ok(parsed) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
     let Some(list) = parsed.get("configurePresets").and_then(Value::as_array) else { return Vec::new() };
     let mut dirs: Vec<String> = Vec::new();
@@ -595,9 +633,9 @@ fn read_toolchain_hints(dirs: &[String]) -> Vec<Value> {
     hints
 }
 
-fn read_ide_settings(root: &Path) -> (Option<String>, Value) {
+fn read_ide_settings(root: &Path, fs: &ProjectFs) -> (Option<String>, Value) {
     let file = root.join(".openidea").join("settings.toml");
-    let Ok(text) = std::fs::read_to_string(file) else { return (None, Value::Null) };
+    let Some(text) = fs.read_to_string(&file) else { return (None, Value::Null) };
     let Ok(parsed) = text.parse::<toml::Value>() else { return (None, Value::Null) };
     let cmake = parsed.get("cmake");
     let active = cmake.and_then(|c| c.get("activeProfile")).and_then(toml::Value::as_str).map(str::to_owned);
@@ -630,9 +668,9 @@ fn toml_u64(value: Option<&toml::Value>) -> Option<u64> {
     }
 }
 
-fn read_mcu_tools(root: &Path) -> Value {
+fn read_mcu_tools(root: &Path, fs: &ProjectFs) -> Value {
     let file = root.join("mcu-tools.toml");
-    let Ok(text) = std::fs::read_to_string(&file) else { return Value::Null };
+    let Some(text) = fs.read_to_string(&file) else { return Value::Null };
     let Ok(parsed) = text.parse::<toml::Value>() else { return Value::Null };
     let section = |name: &str, key: &str| {
         parsed.get(name).and_then(|t| t.get(key)).and_then(toml::Value::as_str).map(str::to_owned)
@@ -854,6 +892,108 @@ mod tests {
         let inspected = project_inspect(&project);
         assert_eq!(inspected["sourceFiles"], 0, "{inspected}");
         assert_eq!(inspected["compileCommands"].as_array().unwrap().len(), 0, "{inspected}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn project_inspect_ignores_external_symlink_metadata() {
+        let base = std::env::temp_dir().join(format!(
+            "openidea-inspect-metadata-symlink-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("A");
+        let other = base.join("B");
+        std::fs::create_dir_all(project.join(".vscode")).unwrap();
+        std::fs::create_dir_all(project.join(".openidea")).unwrap();
+        std::fs::create_dir_all(other.join("chips").join("outside").join("probe-rs")).unwrap();
+        std::fs::write(
+            other.join("mcu-tools.toml"),
+            "[debug]\nbackend = \"probe-rs\"\ndevice = \"OUTSIDE_DEVICE\"\nprotocol = \"cjtag\"\nspeed = 7654\nprobe_rs_chip = \"OUTSIDE_CHIP\"\n[flash]\naddress = \"0x08040000\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("launch.json"),
+            r#"{"configurations":[{"servertype":"jlink","device":"OUTSIDE_LAUNCH","svdFile":"OUTSIDE.svd"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("settings.toml"),
+            "[cmake]\nactiveProfile = \"OUTSIDE_PROFILE\"\nenabledPresets = [\"OUTSIDE_PRESET\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("CMakePresets.json"),
+            r#"{"version":3,"configurePresets":[{"name":"OUTSIDE_CMAKE"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("chips").join("outside").join("chip.cmake"),
+            "set(PROBE_RS_TARGET \"OUTSIDE_CHIP\")\n",
+        )
+        .unwrap();
+        std::fs::write(
+            other.join("chips").join("outside").join("probe-rs").join("outside.yaml"),
+            "name: OUTSIDE_CHIP\n",
+        )
+        .unwrap();
+
+        let file_links = [
+            (other.join("mcu-tools.toml"), project.join("mcu-tools.toml")),
+            (other.join("launch.json"), project.join(".vscode").join("launch.json")),
+            (other.join("settings.toml"), project.join(".openidea").join("settings.toml")),
+            (other.join("CMakePresets.json"), project.join("CMakePresets.json")),
+            (other.join("mcu-tools.toml"), project.join("CMakeLists.txt")),
+        ];
+        #[cfg(unix)]
+        {
+            for (target, link) in &file_links {
+                std::os::unix::fs::symlink(target, link).unwrap();
+            }
+            std::os::unix::fs::symlink(other.join("chips"), project.join("chips")).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            let mut linked = true;
+            for (target, link) in &file_links {
+                if std::os::windows::fs::symlink_file(target, link).is_err() {
+                    linked = false;
+                    break;
+                }
+            }
+            if linked && std::os::windows::fs::symlink_dir(other.join("chips"), project.join("chips")).is_err() {
+                linked = false;
+            }
+            if !linked {
+                eprintln!("skipping external metadata symlink assertion: cannot create Windows symlinks");
+                let _ = std::fs::remove_dir_all(&base);
+                return;
+            }
+        }
+
+        let inspected = project_inspect(&project);
+        let text = inspected.to_string();
+        for leaked in [
+            "OUTSIDE_DEVICE",
+            "OUTSIDE_CHIP",
+            "OUTSIDE_LAUNCH",
+            "OUTSIDE_PROFILE",
+            "OUTSIDE_PRESET",
+            "OUTSIDE_CMAKE",
+            "0x08040000",
+            "7654",
+        ] {
+            assert!(!text.contains(leaked), "external value leaked into inspection: {leaked}: {inspected}");
+        }
+        assert!(inspected["mcuTools"].is_null(), "{inspected}");
+        assert!(inspected["debugHints"]["mcuDebugBackend"].is_null(), "{inspected}");
+        assert!(inspected["debugHints"]["launchDevice"].is_null(), "{inspected}");
+        assert!(inspected["debugHints"]["launchSvd"].is_null(), "{inspected}");
+        assert!(inspected["debugHints"]["probeRsChip"].is_null(), "{inspected}");
+        assert!(inspected["debugHints"]["probeRsChipYaml"].is_null(), "{inspected}");
+        assert!(inspected["activeProfile"].is_null(), "{inspected}");
+        assert_eq!(inspected["presets"].as_array().unwrap().len(), 0, "{inspected}");
+        assert_eq!(inspected["cmakeLists"], false, "{inspected}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
