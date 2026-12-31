@@ -168,6 +168,7 @@ impl JobManager {
             .get("timeoutMs")
             .and_then(Value::as_u64)
             .map(|ms| Duration::from_millis(ms.clamp(1_000, 3_600_000)));
+        let is_flash = kind == "flash";
 
         self.next_id += 1;
         let job_id = self.next_id;
@@ -188,7 +189,7 @@ impl JobManager {
                 remove_cleanup_files(&task_cleanup);
                 return;
             }
-            run_job(job_id, program, args, job_out, job_pid, job_exit_claimed, timeout).await;
+            run_job(job_id, program, args, job_out, job_pid, job_exit_claimed, timeout, is_flash).await;
             jobs.lock().unwrap().remove(&job_id);
             remove_cleanup_files(&task_cleanup);
         });
@@ -242,6 +243,100 @@ impl JobManager {
     }
 }
 
+/// Collapses repetitive J-Link/Flash probe diagnostics and stops a flash job
+/// before a failed target connection can flood the editor with thousands of
+/// `TotalIRLen` / `TDO is constant high` lines.
+#[derive(Default)]
+struct FlashOutputGuard {
+    pending: String,
+    counts: HashMap<String, u32>,
+    suppressed: u64,
+}
+
+const FLASH_OUTPUT_REPEAT_LIMIT: u32 = 6;
+const FLASH_OUTPUT_FLOOD_LIMIT: u64 = 200;
+const FLASH_OUTPUT_KEY_LIMIT: usize = 1024;
+
+impl FlashOutputGuard {
+    fn push(&mut self, text: &str) -> (String, bool) {
+        self.pending.push_str(text);
+        let mut out = String::new();
+        while let Some(pos) = self.pending.find('\n') {
+            let line: String = self.pending.drain(..=pos).collect();
+            self.push_line(&line, &mut out);
+        }
+        if self.pending.len() > 16_384 {
+            let line = std::mem::take(&mut self.pending);
+            self.push_line(&line, &mut out);
+        }
+        (out, self.suppressed >= FLASH_OUTPUT_FLOOD_LIMIT)
+    }
+
+    fn push_line(&mut self, line: &str, out: &mut String) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            out.push_str(line);
+            return;
+        }
+        let key = if trimmed.starts_with("TotalIRLen = ?") {
+            "TotalIRLen = ?".to_string()
+        } else if trimmed.contains("Could not measure total IR len") {
+            "Could not measure total IR len".to_string()
+        } else {
+            trimmed.to_string()
+        };
+        if !self.counts.contains_key(&key) && self.counts.len() >= FLASH_OUTPUT_KEY_LIMIT {
+            out.push_str(line);
+            return;
+        }
+        let count = self.counts.entry(key).or_insert(0);
+        *count += 1;
+        if *count <= FLASH_OUTPUT_REPEAT_LIMIT {
+            out.push_str(line);
+        } else {
+            self.suppressed += 1;
+            if *count == FLASH_OUTPUT_REPEAT_LIMIT + 1 {
+                out.push_str(&format!("[repeated flash output suppressed: {trimmed}]\n"));
+            }
+        }
+    }
+
+    fn finish(&mut self, out: &mut String) {
+        if !self.pending.is_empty() {
+            let line = std::mem::take(&mut self.pending);
+            self.push_line(&line, out);
+        }
+        if self.suppressed > 0 {
+            out.push_str(&format!(
+                "[flash output flood guard: suppressed {} repeated line(s)]\n",
+                self.suppressed
+            ));
+        }
+    }
+}
+
+fn forward_job_output(
+    out: &Out,
+    job_id: u64,
+    is_err: bool,
+    text: &str,
+    guard: Option<&mut FlashOutputGuard>,
+) -> bool {
+    match guard {
+        Some(guard) => {
+            let (text, flood) = guard.push(text);
+            if !text.is_empty() {
+                send_output(out, job_id, is_err, &text);
+            }
+            flood
+        }
+        None => {
+            send_output(out, job_id, is_err, text);
+            false
+        }
+    }
+}
+
 async fn run_job(
     job_id: u64,
     program: String,
@@ -250,6 +345,7 @@ async fn run_job(
     pid: Arc<AtomicU32>,
     exit_claimed: Arc<AtomicBool>,
     timeout: Option<Duration>,
+    is_flash: bool,
 ) {
     let mut cmd = Command::new(&program);
     let (path_key, path_value) = crate::toolpath::path_env();
@@ -299,6 +395,8 @@ async fn run_job(
 
     let mut forwarding = true;
     let deadline = timeout.map(|duration| Instant::now() + duration);
+    let mut flash_guard = is_flash.then(FlashOutputGuard::default);
+    let mut flood_aborted = false;
     loop {
         let timeout_future = async {
             match deadline {
@@ -309,7 +407,14 @@ async fn run_job(
         tokio::select! {
             chunk = chunk_rx.recv(), if forwarding => {
                 match chunk {
-                    Some((is_err, text)) => send_output(&out, job_id, is_err, &text),
+                    Some((is_err, text)) => {
+                        if forward_job_output(&out, job_id, is_err, &text, flash_guard.as_mut()) {
+                            kill_process_tree(pid.load(Ordering::SeqCst));
+                            let _ = tokio::time::timeout(Duration::from_secs(3), child.wait()).await;
+                            flood_aborted = true;
+                            break;
+                        }
+                    }
                     None => forwarding = false,
                 }
             }
@@ -317,7 +422,19 @@ async fn run_job(
                 // Give the reader tasks a moment to hand over the last bytes.
                 let drain_deadline = Instant::now() + Duration::from_millis(200);
                 while let Ok(Some((is_err, text))) = timeout_at(drain_deadline, chunk_rx.recv()).await {
-                    send_output(&out, job_id, is_err, &text);
+                    if forward_job_output(&out, job_id, is_err, &text, flash_guard.as_mut()) {
+                        flood_aborted = true;
+                    }
+                }
+                if flood_aborted {
+                    break;
+                }
+                let mut summary = String::new();
+                if let Some(guard) = flash_guard.as_mut() {
+                    guard.finish(&mut summary);
+                }
+                if !summary.is_empty() {
+                    send_output(&out, job_id, true, &summary);
                 }
                 let success = matches!(&status, Ok(s) if s.success());
                 let code = status.ok().and_then(|s| s.code());
@@ -353,6 +470,29 @@ async fn run_job(
                 }
                 break;
             }
+        }
+    }
+    if flood_aborted {
+        let mut summary = String::new();
+        if let Some(guard) = flash_guard.as_mut() {
+            guard.finish(&mut summary);
+        }
+        if !summary.is_empty() {
+            send_output(&out, job_id, true, &summary);
+        }
+        if claim_exit(&exit_claimed) {
+            let _ = out.send(notify_line(
+                "job.exit",
+                json!({
+                    "jobId": job_id,
+                    "code": Value::Null,
+                    "success": false,
+                    "cancelled": false,
+                    "timedOut": false,
+                    "outputFlood": true,
+                    "error": "flash output flood detected; J-Link reported repeated target-connection errors and was stopped",
+                }),
+            ));
         }
     }
 }

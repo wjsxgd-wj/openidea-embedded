@@ -60,7 +60,7 @@ Check "Docs issue checklist present" {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
     $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97", "U98", "U99", "U100", "U101", "U102", "U103", "U104", "U105", "U106", "U107")) {
+    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97", "U98", "U99", "U100", "U101", "U102", "U103", "U104", "U105", "U106", "U107", "U108", "U109")) {
         if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
     }
 }
@@ -423,7 +423,7 @@ Check "RISC-V toolchain detection wiring" {
         throw "workbench missing highlighted interactive control styles"
     }
     if ($page -match 'type="number"') { throw "workbench numeric fields must be directly editable text inputs" }
-    foreach ($needle in @('function clampBoundedNumeric', 'data-min="100"', 'data-max="50000"', 'data-min="0"', 'data-max="65535"', 'data-max="5000"', 'data-min="300"', 'data-max="4000000"', 'id="btn-baud-presets"', 'id="baud-menu"', 'id="version-info"', 'id="version-detail"', 'agentVersionMissing', 'function selectCopyAreaContents', 'function copyPlainText', 'id="tab-output" class="tabpane" tabindex="0"', 'id="serial-log-wrap" tabindex="0"', 'function recentValues', 'function rememberRecent', 'preset_history', 'target_history', 'dataset.applied', 'Probe speed kHz (100–50000; Flash &amp; Debug)')) {
+    foreach ($needle in @('function clampBoundedNumeric', 'data-min="100"', 'data-max="50000"', 'data-min="0"', 'data-max="65535"', 'data-max="5000"', 'data-min="300"', 'data-max="4000000"', 'id="btn-baud-presets"', 'id="baud-menu"', 'id="version-info"', 'id="version-detail"', 'agentVersionMissing', 'function selectCopyAreaContents', 'function copyPlainText', 'id="tab-output" class="tabpane" tabindex="0"', 'id="serial-log-wrap" tabindex="0"', 'function recentValues', 'function rememberRecent', 'preset_history', 'target_history', 'dataset.applied', 'Probe speed kHz (100–50000; Flash &amp; Debug)', 'id="protocol-hint"', 'id="flash-protocol-hint"', 'id="btn-apply-metadata"', 'config.applyMetadata', 'function renderProtocolHint', 'function hasProjectMetadata', 'function syncMetadataButton', 'No mcu-tools.toml metadata', 'mcu-tools.toml specifies')) {
         if ($page -notmatch [regex]::Escape($needle)) { throw "workbench numeric/version/copy/recent wiring missing: $needle" }
     }
     if ($page -match 'baud-options') { throw "serial baud must not use a redundant native datalist" }
@@ -431,16 +431,19 @@ Check "RISC-V toolchain detection wiring" {
     if (-not (Test-Path -LiteralPath $buildNumberPath)) { throw "BUILD_NUMBER missing" }
     if ((Get-Content -Raw -LiteralPath $buildNumberPath).Trim() -notmatch '^\d{3}$') { throw "BUILD_NUMBER must be exactly 3 digits" }
     $agentMain = Get-Content (Join-Path $repo 'agent\src\main.rs') -Raw
-    if ($agentMain -notmatch 'fn agent_version\(\)' -or $agentMain -notmatch 'include_str!\("\.\./\.\./BUILD_NUMBER"\)' -or $agentMain -notmatch '"agentVersion": agent_version\(\)' -or $agentMain -notmatch 'job_timeout_terminates_a_hung_process') {
+    if ($agentMain -notmatch 'fn agent_version\(\)' -or $agentMain -notmatch 'include_str!\("\.\./\.\./BUILD_NUMBER"\)' -or $agentMain -notmatch '"agentVersion": agent_version\(\)' -or $agentMain -notmatch 'job_timeout_terminates_a_hung_process' -or $agentMain -notmatch 'flash_output_flood_is_collapsed_and_aborted') {
         throw "Agent build version or job-timeout wiring missing"
     }
     $agentJobs = Get-Content (Join-Path $repo 'agent\src\jobs.rs') -Raw
-    if ($agentJobs -notmatch 'timeoutMs' -or $agentJobs -notmatch 'timedOut' -or $agentJobs -notmatch 'kill_process_tree') {
-        throw "Agent job timeout/tree-kill wiring missing"
+    if ($agentJobs -notmatch 'timeoutMs' -or $agentJobs -notmatch 'timedOut' -or $agentJobs -notmatch 'kill_process_tree' -or $agentJobs -notmatch 'FlashOutputGuard' -or $agentJobs -notmatch 'outputFlood' -or $agentJobs -notmatch 'forward_job_output') {
+        throw "Agent job timeout/tree-kill/flood-guard wiring missing"
     }
     $agentFlash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
     if ($agentFlash -notmatch 'timeoutMs' -or $agentFlash -notmatch '120_000') {
         throw "Agent flash timeout wiring missing"
+    }
+    if ($agentFlash -match 'exec SetCompareMode 0' -or $agentFlash -notmatch 'jlink_script_keeps_standard_pre_flash_compare') {
+        throw "Agent J-Link standard pre-flash compare guard missing (must not force SetCompareMode 0)"
     }
     $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
     foreach ($needle in @("target_profile", "target_history", "preset_history", "toolchain_family", "toolchain_gcc", "saved_presets", "serial_baud_history", "mcu_tools_prefilled")) {
@@ -450,7 +453,7 @@ Check "RISC-V toolchain detection wiring" {
         throw "workbench missing saved custom baud history wiring"
     }
     $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    foreach ($needle in @("fn on_agent_stopped", "stale_agent_handle_is_replaced_on_next_event", "agent_write_failure_clears_session_and_next_event_restarts_agent", "mcu_tools_metadata_prefills_only_once_and_preserves_user_choices", "version_state_clears_on_agent_stop_and_ping_failure", "mcu_tools_prefilled", "fn plugin_version()", "Pending::Version", "agent_version_missing", "speed={}")) {
+    foreach ($needle in @("fn on_agent_stopped", "stale_agent_handle_is_replaced_on_next_event", "agent_write_failure_clears_session_and_next_event_restarts_agent", "mcu_tools_metadata_prefills_only_once_and_preserves_user_choices", "metadata_fills_empty_fields_and_apply_button_restores_protocol", "partial_empty_metadata_fields_preserve_explicit_jlink_protocol", "apply_metadata_reports_error_when_project_has_no_metadata", "version_state_clears_on_agent_stop_and_ping_failure", "native_flash_rejects_protocol_mismatch_before_launch", "flash_protocol_mismatch", "apply_mcu_tools_metadata", "fill_empty_mcu_metadata", "op_apply_metadata", "mcu_tools_prefilled", "fn plugin_version()", "Pending::Version", "agent_version_missing", "speed={}")) {
         if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing stale-Agent recovery or version wiring/test: $needle" }
     }
     if ($pluginLib -notmatch [regex]::Escape('include_str!("../../BUILD_NUMBER")')) {

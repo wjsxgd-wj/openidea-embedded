@@ -620,6 +620,7 @@
                   <button id="btn-flash-probe" type="button" class="small" title="Detect connected probes">Detect probe</button>
                   <span id="flash-probe-info" class="hint"></span>
                 </div>
+                <div id="flash-protocol-hint" class="hint" style="margin:0 0 6px"></div>
                 <p class="hint">J-Link and probe-rs use the device/chip, probe Speed (kHz) and SWD/JTAG/cJTAG settings from the <b>Debug</b> tab in Config. Agent runs the programmer directly; no project flash script is needed. cJTAG is supported by J-Link only (probe-rs supports SWD/JTAG). probe-rs download exposes one combined <code>--reset</code> option, so Reset/Run are applied together for probe-rs.</p>
               </section>
               </div>
@@ -636,6 +637,7 @@
                 </label>
                 <div class="row" style="margin:0 0 5px">
                   <button id="btn-devices" type="button" class="small" title="Refresh target profiles and probe-rs chip list">Refresh targets</button>
+                  <button id="btn-apply-metadata" type="button" class="small" title="Apply debug/flash/target defaults from project mcu-tools.toml (overwrites matching Config fields)">Apply project metadata</button>
                 </div>
                 <div class="hint" id="device-info"></div>
                 <div class="hint" id="device-warnings" style="color:#d29922;white-space:pre-wrap"></div>
@@ -662,6 +664,7 @@
                   <label class="field" style="margin:0;flex:1;min-width:140px"><span>Probe speed kHz (100–50000; Flash &amp; Debug)</span><input id="cfg-debug_speed" class="wide num-input" type="text" data-min="100" data-max="50000" data-default="8000" spellcheck="false" autocomplete="off" title="Probe interface speed in kHz shared by Flash and Debug (J-Link -Speed / probe-rs --speed; 100–50000)"></label>
                   <label class="field" style="margin:0;flex:1;min-width:140px"><span>Port (0=auto, 1024–65535)</span><input id="cfg-debug_port" class="wide num-input" type="text" data-min="0" data-max="65535" data-default="0" data-port="1" spellcheck="false" autocomplete="off" title="GDB server port: 0 = auto, or 1024–65535"></label>
                 </div>
+                <div id="protocol-hint" class="hint" style="margin:0 0 6px"></div>
                 <label class="field"><span>GDB program</span>
                   <span class="field-control">
                     <input id="cfg-gdb_path" type="text" spellcheck="false" placeholder="arm-none-eabi-gdb / riscv-none-elf-gdb">
@@ -1403,6 +1406,54 @@
     }
   }
 
+  function hasProjectMetadata() {
+    const mcu = detected && detected.mcuTools;
+    return !!(mcu && typeof mcu === "object" && mcu.present !== false);
+  }
+
+  function syncMetadataButton() {
+    const btn = $("btn-apply-metadata");
+    if (!btn) return;
+    const available = hasProjectMetadata();
+    btn.disabled = !available;
+    btn.title = available
+      ? "Apply debug/flash/target defaults from project mcu-tools.toml (overwrites matching Config fields)"
+      : "No mcu-tools.toml metadata found in this project";
+  }
+
+  function metadataProtocol() {
+    if (!hasProjectMetadata()) return "";
+    const raw = detected.mcuTools.debugProtocol;
+    const value = String(raw || "").trim().toLowerCase();
+    if (value === "cjtag" || value === "cjt") return "cjtag";
+    if (value === "jtag") return "jtag";
+    if (value === "swd") return "swd";
+    return "";
+  }
+
+  function protocolLabel(value) {
+    const text = String(value || "").trim().toLowerCase();
+    return text === "cjtag" ? "cJTAG" : text.toUpperCase();
+  }
+
+  function renderProtocolHint() {
+    const meta = metadataProtocol();
+    const current = String(cfg && cfg.debug_protocol || "").trim().toLowerCase();
+    const mismatch = !!(meta && current && meta !== current);
+    const metaLabel = protocolLabel(meta);
+    const currentLabel = protocolLabel(current);
+    const text = !meta ? "" : mismatch
+      ? `Project mcu-tools.toml specifies ${metaLabel}, but Config uses ${currentLabel}. Change Config → Debug → Protocol to ${metaLabel} before flashing.`
+      : `Project mcu-tools.toml protocol: ${metaLabel} (matches Config).`;
+    for (const id of ["protocol-hint", "flash-protocol-hint"]) {
+      const el = $(id);
+      if (!el) continue;
+      el.textContent = text;
+      el.style.color = mismatch ? "#d29922" : "";
+      el.style.display = text ? "" : "none";
+    }
+  }
+
   function syncFlashFields() {
     const method = $("cfg-flash_backend").value;
     $("flash-cmd-field").style.display = method === "command" ? "" : "none";
@@ -1795,6 +1846,8 @@
       if (el) el.checked = !!cfg[key];
     }
     syncDebugFields();
+    renderProtocolHint();
+    syncMetadataButton();
     syncFlashFields();
     syncToolchainSummary();
     renderToolchainHints();
@@ -1857,6 +1910,7 @@
   function saveConfig() {
     if (!cfg) return;
     cfg = collectConfig();
+    renderProtocolHint();
     send("config.save", { config: cfg });
     syncToolbar();
   }
@@ -3740,6 +3794,9 @@
     $("btn-devices").disabled = true;
     send("device.refresh");
     setTimeout(() => { $("btn-devices").disabled = false; }, 3000);
+  });
+  $("btn-apply-metadata").addEventListener("click", () => {
+    if (hasProjectMetadata()) send("config.applyMetadata");
   });
 
   $("btn-configure").addEventListener("click", () => startJob("build.configure"));

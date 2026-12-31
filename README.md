@@ -420,16 +420,16 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 80 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+- Agent (`cargo test --workspace`, 82 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
   (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets`/`mcu-tools.toml` debug+flash metadata inspection, cJTAG J-Link Flash/Debug arguments and probe-rs rejection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
   RISC-V probe-rs YAML core/regions; no built-in target catalog), external template pack scanning/validation/reading,
-  native flash command construction/cleanup, J-Link field validation, project-root artifact containment
+  native flash command construction/cleanup (including keeping J-Link's standard pre-flash compare so unchanged flash is skipped), J-Link field validation, project-root artifact containment
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 77 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 81 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
   separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line
@@ -437,9 +437,9 @@ Examples:
   ANSI stripping across chunks, flash parameters/legacy fallback, target mapping ambiguity, generic external-template
   rendering/validation (Cortex-M/RISC-V repo templates, CMake configure+build when toolchain available),
   serial cleanup/timeout, debug notification/guards, breakpoint/watch persistence, page messages, unsafe
-  detected/configured ELF/flash paths rejected before agent requests, `toolchain.detect` requests never forwarding project toolchain hints, cJTAG protocol support and probe-rs cJTAG rejection, `mcu-tools.toml` debug/flash default prefill, and selected-preset preference when multiple build artifacts match.
+  detected/configured ELF/flash paths rejected before agent requests, `toolchain.detect` requests never forwarding project toolchain hints, cJTAG protocol support and probe-rs cJTAG rejection, `mcu-tools.toml` debug/flash default prefill and one-time marker, flash protocol mismatch rejection before launch, metadata recovery after a full identity reset (partial empty fields preserve explicit SWD/speed/flash), Apply project metadata no-metadata error handling, and selected-preset preference when multiple build artifacts match.
 - Page: `web/workbench.html` passes `node --check` and every referenced element id exists; `scripts/ui_smoke.mjs` drives
-  74 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target, recent target/preset ordering, toolbar and Config preset list sync, saved serial pane position restore, old-Agent version warning, project toolchain hints applied only on explicit click, cJTAG protocol option, directly editable bounded numeric inputs including custom serial baud history and common-rate menu, Plugin/Agent version display, visible button chrome on action buttons,
+  78 real DOM checks in headless Edge/Chrome (Config tabs incl. Tools, presets, configure preset/buildPresets profiles, target, recent target/preset ordering, toolbar and Config preset list sync, saved serial pane position restore, old-Agent version warning, project protocol vs mcu-tools mismatch hint, Apply project metadata action and disabled state without metadata, project toolchain hints applied only on explicit click, cJTAG protocol option, directly editable bounded numeric inputs including custom serial baud history and common-rate menu, Plugin/Agent version display, visible button chrome on action buttons,
   Build/Flash/Debug actions color-coded by icon only (neutral button border/background/text; no wrapper groups; Cancel independent), inline Embedded title/toolbar, Output log error/warn/ok line highlighting with icons, filename-safe matching (including hyphenated names), DOM text escaping and incremental append/reclassification with 400k cap trimming, Output right-click Clear output, Output and serial receive log click + Ctrl+A select-all and Ctrl+C copy (pane-isolated), collapsible help rows, toolchain, registers/SP, memory report, analyze command, dynamic template/core options, serial settings/history/reconnect/metadata/saved custom baud rates,
   quick-command export/import, English UI placement and serial position selector in the serial bar).
 - Hardware-free simulated stress (`scripts/stress_agent.py`):

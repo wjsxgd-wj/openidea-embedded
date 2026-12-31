@@ -2,9 +2,10 @@ mod config;
 mod scaffold;
 
 use config::{
-    apply_detected, artifact_pattern_of, build_command, effective_configure_preset, elf_pattern_of,
-    export_quick_commands_json, is_safe_project_path, merge_quick_commands, native_flash_tool, sanitize,
-    BreakpointMeta, ProjectConfig,
+    apply_detected, apply_mcu_tools_metadata, artifact_pattern_of, build_command,
+    effective_configure_preset, elf_pattern_of, export_quick_commands_json, fill_empty_mcu_metadata,
+    is_safe_project_path, merge_quick_commands, native_flash_tool, sanitize, BreakpointMeta,
+    ProjectConfig,
 };
 use openidea_plugin::{
     host::{self, Child, Command},
@@ -1358,7 +1359,9 @@ impl SessionState {
             if !apply_mcu_metadata {
                 detected_for_config["mcuTools"] = Value::Null;
             }
-            let mut config = sanitize(apply_detected(base, &detected_for_config, self.has_kconfig));
+            let mut config = apply_detected(base, &detected_for_config, self.has_kconfig);
+            fill_empty_mcu_metadata(&mut config, &result);
+            let mut config = sanitize(config);
             if apply_mcu_metadata {
                 config.mcu_tools_prefilled = true;
             }
@@ -1409,7 +1412,9 @@ impl SessionState {
             if config.mcu_tools_prefilled {
                 detected_for_config["mcuTools"] = Value::Null;
             }
-            let filled = sanitize(apply_detected(config, &detected_for_config, self.has_kconfig));
+            let mut filled = apply_detected(config, &detected_for_config, self.has_kconfig);
+            fill_empty_mcu_metadata(&mut filled, &result);
+            let filled = sanitize(filled);
             self.config = Some(filled.clone());
             changed = true;
             post(&json!({ "type": "config", "config": filled }));
@@ -1554,6 +1559,7 @@ impl SessionState {
                 | "memory.analyze"
                 | "analyze.run"
                 | "template.refresh"
+                | "config.applyMetadata"
         );
         if !self.config_loaded && op != "init" {
             if let Err(error) = self.request_inspect() {
@@ -1590,6 +1596,7 @@ impl SessionState {
                 }
             }
             "config.save" => self.op_config_save(&message),
+            "config.applyMetadata" => self.op_apply_metadata(),
             "project.scaffold" => self.op_scaffold(&message, ctx),
             "template.refresh" => {
                 if let Err(error) = self.request_templates() {
@@ -1852,6 +1859,55 @@ impl SessionState {
             self.apply_toolchain_hints(&result);
         }
         if preset_changed || pattern_changed {
+            if let Err(error) = self.request_elf() {
+                post_error("file.glob", &error);
+            }
+            if let Err(error) = self.request_artifacts() {
+                post_error("file.glob", &error);
+            }
+        }
+    }
+
+    fn op_apply_metadata(&mut self) {
+        let Some(detected) = self.detected.clone() else {
+            post_error("config.applyMetadata", "Project has not been inspected yet");
+            return;
+        };
+        let has_metadata = detected["mcuTools"].is_object()
+            && detected["mcuTools"].get("present").and_then(Value::as_bool) != Some(false);
+        if !has_metadata {
+            post_error("config.applyMetadata", "No mcu-tools.toml metadata found in project");
+            return;
+        }
+        let Some(current) = self.config.clone() else {
+            post_error("config.applyMetadata", "Configuration is not loaded yet");
+            return;
+        };
+        let mut config = sanitize(apply_mcu_tools_metadata(current, &detected));
+        if let Some(existing) = &self.config {
+            config.debug_breakpoints = existing.debug_breakpoints.clone();
+            config.debug_breakpoint_meta = existing.debug_breakpoint_meta.clone();
+            config.debug_watch = existing.debug_watch.clone();
+        }
+        if !config.target_profile.is_empty() {
+            let name = config.target_profile.clone();
+            config.target_history.retain(|item| !item.eq_ignore_ascii_case(&name));
+            config.target_history.insert(0, name);
+            config.target_history.truncate(16);
+        }
+        let pattern_changed = self
+            .config
+            .as_ref()
+            .map(|old| elf_pattern_of(old) != elf_pattern_of(&config))
+            .unwrap_or(true);
+        self.config = Some(config.clone());
+        self.save_config();
+        post(&json!({ "type": "config", "config": config }));
+        post(&json!({
+            "type": "notice",
+            "message": "Applied project metadata from mcu-tools.toml"
+        }));
+        if pattern_changed {
             if let Err(error) = self.request_elf() {
                 post_error("file.glob", &error);
             }
@@ -2232,7 +2288,43 @@ impl SessionState {
         Ok(params)
     }
 
+    /// Returns `(expected, configured)` when project `mcu-tools.toml` metadata
+    /// specifies a different debug protocol than Config. Flashing with the
+    /// wrong interface makes J-Link fail/retry with huge repeated output, so
+    /// native flash refuses to launch until the mismatch is resolved.
+    fn flash_protocol_mismatch(&self, config: &ProjectConfig) -> Option<(String, String)> {
+        let expected = self
+            .detected
+            .as_ref()?
+            .get("mcuTools")?
+            .get("debugProtocol")?
+            .as_str()?
+            .trim()
+            .to_ascii_lowercase();
+        let expected = match expected.as_str() {
+            "swd" => "swd",
+            "jtag" => "jtag",
+            "cjtag" | "cjt" => "cjtag",
+            _ => return None,
+        };
+        let configured = config.debug_protocol.trim().to_ascii_lowercase();
+        if configured != expected {
+            Some((expected.to_string(), configured))
+        } else {
+            None
+        }
+    }
+
     fn start_native_flash(&mut self, config: &mut ProjectConfig, tool: &str) -> bool {
+        if let Some((expected, configured)) = self.flash_protocol_mismatch(config) {
+            post_error(
+                "flash",
+                &format!(
+                    "Project mcu-tools.toml specifies protocol `{expected}`, but Config -> Debug uses `{configured}`. Change Config -> Debug -> Protocol to `{expected}` (or update mcu-tools.toml) before flashing."
+                ),
+            );
+            return false;
+        }
         if tool == "probe-rs" {
             self.ensure_probe_rs_chip(config);
         }
@@ -4244,6 +4336,149 @@ mod tests {
         assert_eq!(refreshed.debug_speed, 8000);
         assert_eq!(refreshed.flash_backend, "command");
         assert!(refreshed.mcu_tools_prefilled);
+    }
+
+    #[test]
+    fn metadata_fills_empty_fields_and_apply_button_restores_protocol() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let lost = ProjectConfig {
+            target_profile: String::new(),
+            jlink_device: String::new(),
+            debug_protocol: "swd".into(),
+            mcu_tools_prefilled: true,
+            ..Default::default()
+        };
+        host::storage::set(&config_key("/lost"), &serde_json::to_string(&lost).unwrap()).unwrap();
+        let mut lost_session = SessionState { project_root: "/lost".into(), ..Default::default() };
+        let detected = json!({
+            "presets": [],
+            "mcuTools": {
+                "debugBackend": "jlink",
+                "debugDevice": "GD32VW553HMQ6",
+                "debugProtocol": "cjtag",
+                "debugSpeed": 8000,
+                "flashBackend": "jlink",
+                "flashAddress": "0x08000000"
+            }
+        });
+        lost_session.on_inspect(detected.clone());
+        let recovered = lost_session.config.clone().expect("config");
+        assert_eq!(recovered.target_profile, "GD32VW553HMQ6");
+        assert_eq!(recovered.jlink_device, "GD32VW553HMQ6");
+        assert_eq!(recovered.debug_protocol, "cjtag", "lost metadata state must recover protocol");
+        assert_eq!(recovered.flash_address, "0x08000000");
+
+        // Explicit non-empty target/device with SWD must not be overwritten by
+        // project metadata on inspect; the explicit Apply button can override.
+        let explicit = ProjectConfig {
+            target_profile: "GD32VW553HMQ6".into(),
+            jlink_device: "GD32VW553HMQ6".into(),
+            debug_protocol: "swd".into(),
+            mcu_tools_prefilled: true,
+            ..Default::default()
+        };
+        let mut session = session_with_config(explicit);
+        session.on_inspect(detected);
+        let auto = session.config.clone().expect("config");
+        assert_eq!(auto.debug_protocol, "swd", "explicit protocol must not be overwritten automatically");
+        session.op_apply_metadata();
+        let applied = session.config.clone().expect("config");
+        assert_eq!(applied.debug_protocol, "cjtag");
+        assert_eq!(applied.flash_address, "0x08000000");
+        assert_eq!(applied.jlink_device, "GD32VW553HMQ6");
+        assert_eq!(applied.target_profile, "GD32VW553HMQ6");
+        assert_eq!(applied.target_history.first().map(String::as_str), Some("GD32VW553HMQ6"));
+        let saved_text = host::storage::get(&config_key("/project")).unwrap().unwrap();
+        let saved: ProjectConfig = serde_json::from_str(&saved_text).unwrap();
+        assert_eq!(saved.debug_protocol, "cjtag");
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "notice"
+            && m["message"].as_str().unwrap_or("").contains("Applied project metadata")), "{messages:?}");
+    }
+
+    #[test]
+    fn partial_empty_metadata_fields_preserve_explicit_jlink_protocol() {
+        let _host = MockHost::install().with_capabilities(CAPS);
+        let explicit = ProjectConfig {
+            target_profile: "GD32VW553HMQ6".into(),
+            jlink_device: "GD32VW553HMQ6".into(),
+            probe_rs_chip: String::new(),
+            debug_protocol: "swd".into(),
+            debug_speed: 4000,
+            flash_backend: "jlink".into(),
+            flash_address: "0x00000000".into(),
+            mcu_tools_prefilled: true,
+            ..Default::default()
+        };
+        host::storage::set(&config_key("/project"), &serde_json::to_string(&explicit).unwrap()).unwrap();
+        let mut session = SessionState { project_root: "/project".into(), ..Default::default() };
+        let detected = json!({
+            "presets": [],
+            "mcuTools": {
+                "present": true,
+                "debugBackend": "jlink",
+                "debugDevice": "GD32VW553HMQ6",
+                "debugProbeRsChip": "GD32VW553",
+                "debugProtocol": "cjtag",
+                "debugSpeed": 8000,
+                "flashBackend": "jlink",
+                "flashAddress": "0x08000000"
+            }
+        });
+        session.on_inspect(detected);
+        let auto = session.config.clone().expect("config");
+        assert_eq!(auto.probe_rs_chip, "GD32VW553", "only the empty identity field is filled");
+        assert_eq!(auto.debug_protocol, "swd", "partial empty fields must not overwrite explicit SWD");
+        assert_eq!(auto.debug_speed, 4000);
+        assert_eq!(auto.flash_address, "0x00000000");
+    }
+
+    #[test]
+    fn apply_metadata_reports_error_when_project_has_no_metadata() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let original = ProjectConfig {
+            debug_protocol: "swd".into(),
+            debug_speed: 4000,
+            mcu_tools_prefilled: true,
+            ..Default::default()
+        };
+        let mut session = session_with_config(original.clone());
+        session.detected = Some(json!({ "mcuTools": null }));
+        session.op_apply_metadata();
+        let after = session.config.clone().expect("config");
+        assert_eq!(after.debug_protocol, original.debug_protocol);
+        assert_eq!(after.debug_speed, original.debug_speed);
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "error"
+            && m["op"] == "config.applyMetadata"
+            && m["message"].as_str().unwrap_or("").contains("No mcu-tools.toml metadata")), "{messages:?}");
+        assert!(!messages.iter().any(|m| m["type"] == "notice"
+            && m["message"].as_str().unwrap_or("").contains("Applied project metadata")), "{messages:?}");
+    }
+
+    #[test]
+    fn native_flash_rejects_protocol_mismatch_before_launch() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = session_with_config(ProjectConfig {
+            debug_protocol: "swd".into(),
+            flash_backend: "jlink".into(),
+            flash_file: "build/DTTX/AiReady_DTTX.elf".into(),
+            ..Default::default()
+        });
+        session.detected = Some(json!({
+            "mcuTools": { "debugProtocol": "cjtag" }
+        }));
+        let mut config = session.config.clone().unwrap();
+        assert!(!session.start_native_flash(&mut config, "jlink"));
+        assert!(session.agent.is_none(), "mismatched flash must not start an Agent job");
+        let messages = view_messages(&host);
+        assert!(
+            messages.iter().any(|m| m["type"] == "error"
+                && m["op"] == "flash"
+                && m["message"].as_str().unwrap_or("").contains("cjtag")
+                && m["message"].as_str().unwrap_or("").contains("swd")),
+            "{messages:?}"
+        );
     }
 
     #[test]

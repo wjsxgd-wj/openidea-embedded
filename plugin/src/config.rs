@@ -747,6 +747,168 @@ pub fn apply_detected(mut config: ProjectConfig, detected: &Value, has_kconfig: 
     config
 }
 
+/// Fills metadata-derived fields that are currently empty without touching any
+/// explicit user choices (such as an explicitly selected SWD protocol or a
+/// manually edited device). Used on later project inspections after a plugin
+/// reinstall or storage reset has left only empty fields behind.
+///
+/// When every target identity field is empty the state was clearly reset (for
+/// example by a plugin reinstall), so the remaining protocol/speed/flash
+/// metadata is restored in the same pass. If only one field is empty, only
+/// that field is filled; explicit choices in the other fields stay untouched.
+pub fn fill_empty_mcu_metadata(config: &mut ProjectConfig, detected: &Value) -> bool {
+    let mcu = &detected["mcuTools"];
+    if !mcu.is_object() || mcu.get("present").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    let target_was_empty = config.target_profile.trim().is_empty();
+    let jlink_was_empty = config.jlink_device.trim().is_empty();
+    let chip_was_empty = config.probe_rs_chip.trim().is_empty();
+    let all_identity_empty = target_was_empty && jlink_was_empty && chip_was_empty;
+    let mut filled_any = false;
+    if target_was_empty
+        && let Some(device) = mcu["debugDevice"].as_str().map(str::trim).filter(|s| !s.is_empty())
+    {
+        config.target_profile = device.to_owned();
+        filled_any = true;
+    }
+    if jlink_was_empty
+        && let Some(device) = mcu["debugDevice"].as_str().map(str::trim).filter(|s| !s.is_empty())
+    {
+        config.jlink_device = device.to_owned();
+        filled_any = true;
+    }
+    if chip_was_empty
+        && let Some(chip) = mcu["debugProbeRsChip"].as_str().map(str::trim).filter(|s| !s.is_empty())
+    {
+        config.probe_rs_chip = chip.to_owned();
+        filled_any = true;
+    }
+    // Only a complete loss of target identity fields triggers full metadata
+    // recovery. A partially empty config (for example probe_rs_chip empty while
+    // J-Link target/device and an explicit SWD protocol are set) must not have
+    // its explicit protocol/speed/flash settings overwritten.
+    let recovered = all_identity_empty && filled_any;
+    if recovered {
+        if let Some(protocol) = mcu["debugProtocol"].as_str().map(|s| s.trim().to_ascii_lowercase()) {
+            config.debug_protocol = match protocol.as_str() {
+                "jtag" => "jtag".into(),
+                "cjtag" | "cjt" => "cjtag".into(),
+                "swd" => "swd".into(),
+                _ => config.debug_protocol.clone(),
+            };
+        }
+        if let Some(speed) = mcu["debugSpeed"].as_u64() {
+            config.debug_speed = speed.clamp(100, 50_000) as u32;
+        }
+        if let Some(backend) = mcu["flashBackend"].as_str().map(|s| s.trim().to_ascii_lowercase()) {
+            config.flash_backend = match backend.as_str() {
+                "auto" => "auto".into(),
+                "jlink" => "jlink".into(),
+                "probe-rs" | "probers" => "probe-rs".into(),
+                "command" | "cmake" => "command".into(),
+                _ => config.flash_backend.clone(),
+            };
+        }
+        if let Some(file) = mcu["flashFile"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && is_safe_project_path(s))
+        {
+            config.flash_file = file.to_owned();
+        }
+        if let Some(address) = mcu["flashAddress"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            config.flash_address = address.to_owned();
+        }
+        if let Some(erase) = mcu["flashErase"].as_bool() {
+            config.flash_erase = erase;
+        }
+        if let Some(reset) = mcu["flashReset"].as_bool() {
+            config.flash_reset = reset;
+        }
+        if let Some(run) = mcu["flashRun"].as_bool() {
+            config.flash_run = run;
+        }
+        config.mcu_tools_prefilled = true;
+    }
+    recovered
+}
+
+/// Explicitly applies all project `mcu-tools.toml` debug/flash/build metadata.
+/// Used only when the user clicks **Apply project metadata**; unlike the
+/// first-run prefill this intentionally overwrites the matching fields.
+pub fn apply_mcu_tools_metadata(mut config: ProjectConfig, detected: &Value) -> ProjectConfig {
+    let mcu = &detected["mcuTools"];
+    if !mcu.is_object() || mcu.get("present").and_then(Value::as_bool) == Some(false) {
+        return config;
+    }
+    if let Some(dir) = mcu["buildDir"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        config.build_dir = dir.to_owned();
+    }
+    if let Some(pattern) = mcu["elfPattern"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && is_safe_project_path(s))
+    {
+        config.elf_pattern = pattern.to_owned();
+    }
+    if let Some(backend) = mcu["debugBackend"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        config.debug_backend = if backend.eq_ignore_ascii_case("probe-rs") {
+            "probe-rs".into()
+        } else {
+            "jlink".into()
+        };
+    }
+    if let Some(device) = mcu["debugDevice"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        config.jlink_device = device.to_owned();
+        config.target_profile = device.to_owned();
+    }
+    if let Some(chip) = mcu["debugProbeRsChip"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        config.probe_rs_chip = chip.to_owned();
+    }
+    if let Some(protocol) = mcu["debugProtocol"].as_str().map(|s| s.trim().to_ascii_lowercase()) {
+        config.debug_protocol = match protocol.as_str() {
+            "jtag" => "jtag".into(),
+            "cjtag" | "cjt" => "cjtag".into(),
+            "swd" => "swd".into(),
+            _ => config.debug_protocol,
+        };
+    }
+    if let Some(speed) = mcu["debugSpeed"].as_u64() {
+        config.debug_speed = speed.clamp(100, 50_000) as u32;
+    }
+    if let Some(backend) = mcu["flashBackend"].as_str().map(|s| s.trim().to_ascii_lowercase()) {
+        config.flash_backend = match backend.as_str() {
+            "auto" => "auto".into(),
+            "jlink" => "jlink".into(),
+            "probe-rs" | "probers" => "probe-rs".into(),
+            "command" | "cmake" => "command".into(),
+            _ => config.flash_backend,
+        };
+    }
+    if let Some(file) = mcu["flashFile"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && is_safe_project_path(s))
+    {
+        config.flash_file = file.to_owned();
+    }
+    if let Some(address) = mcu["flashAddress"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+        config.flash_address = address.to_owned();
+    }
+    if let Some(erase) = mcu["flashErase"].as_bool() {
+        config.flash_erase = erase;
+    }
+    if let Some(reset) = mcu["flashReset"].as_bool() {
+        config.flash_reset = reset;
+    }
+    if let Some(run) = mcu["flashRun"].as_bool() {
+        config.flash_run = run;
+    }
+    config.mcu_tools_prefilled = true;
+    config
+}
+
 /// Replaces `{name}` placeholders in a single pass (inserted values are never
 /// scanned again for placeholders).
 pub fn substitute(template: &str, vars: &[(&str, &str)]) -> String {

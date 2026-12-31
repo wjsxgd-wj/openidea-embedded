@@ -100,6 +100,9 @@ fn jlink_script(
     // are supplied on the command line and AutoConnect handles attaching, so
     // the script must not re-select the interface or issue an extra connect
     // (which can drop cJTAG/JTAGConf state on the real target).
+    // Keep J-Link's standard pre-flash compare: it compares the existing flash
+    // with the image and skips erase/program for identical sectors. Do not
+    // force `SetCompareMode 0`, which would always reprogram the whole image.
     let mut lines = vec!["r".to_string(), "halt".to_string()];
     if erase {
         lines.push("erase".to_string());
@@ -685,6 +688,28 @@ mod tests {
         assert!(script.lines().any(|line| line == "halt"), "{script}");
         assert!(script.lines().any(|line| line == "go"), "{script}");
         assert!(script.contains("loadfile"));
+        let _ = std::fs::remove_file(cleanup);
+    }
+
+    #[test]
+    fn jlink_script_keeps_standard_pre_flash_compare() {
+        let file = temp_file("app_jlink_compare.elf", b"ELF");
+        let built = build_for_test(&json!({
+            "tool": "jlink",
+            "file": file.to_string_lossy(),
+            "device": "GD32VW553HMQ6",
+            "jlink_commander": "JLink.exe",
+            "protocol": "cjtag",
+            "speed": 8000
+        }))
+        .unwrap();
+        let cleanup = built["cleanup"][0].as_str().unwrap();
+        let script = std::fs::read_to_string(cleanup).unwrap();
+        let lines: Vec<&str> = script.lines().collect();
+        assert_eq!(lines.first().copied(), Some("r"), "{script}");
+        assert_eq!(lines.get(1).copied(), Some("halt"), "{script}");
+        assert!(!script.contains("SetCompareMode"), "standard pre-flash compare must not be disabled: {script}");
+        assert!(lines.iter().any(|line| line.starts_with("loadfile")), "loadfile missing: {script}");
         let _ = std::fs::remove_file(cleanup);
     }
 

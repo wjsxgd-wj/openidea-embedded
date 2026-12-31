@@ -1010,6 +1010,63 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn flash_output_flood_is_collapsed_and_aborted() {
+        let (out, mut rx) = test_out();
+        let mut jobs = JobManager::new();
+        #[cfg(windows)]
+        let (program, args) = (
+            "cmd",
+            json!(["/C", "for /L %i in (1,1,500) do @echo TotalIRLen = ?, IRPrint = 0x..FFFFFFFFFFFFFFFFFFFFFFFE"]),
+        );
+        #[cfg(not(windows))]
+        let (program, args) = (
+            "sh",
+            json!(["-c", "i=0; while [ $i -lt 500 ]; do echo 'TotalIRLen = ?, IRPrint = 0x..FFFFFFFFFFFFFFFFFFFFFFFE'; i=$((i+1)); done"]),
+        );
+        jobs.start(
+            &json!({
+                "kind": "flash",
+                "label": "Flash (test)",
+                "program": program,
+                "args": args,
+                "timeoutMs": 10_000,
+            }),
+            &out,
+            &json!(5),
+        )
+        .unwrap();
+        let response: Value = serde_json::from_str(&rx.recv().await.unwrap()).unwrap();
+        let job_id = response["result"]["jobId"].as_u64().unwrap();
+        let mut output = String::new();
+        let exit = timeout(Duration::from_secs(8), async {
+            let mut exit = None;
+            while let Some(line) = rx.recv().await {
+                let value: Value = serde_json::from_str(&line).unwrap();
+                match value["method"].as_str() {
+                    Some("job.output") => output.push_str(value["params"]["text"].as_str().unwrap_or("")),
+                    Some("job.exit") => {
+                        exit = Some(value["params"].clone());
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+            exit
+        })
+        .await
+        .expect("flooded flash job should abort promptly");
+        let exit = exit.expect("job.exit notification");
+        assert_eq!(exit["jobId"], job_id);
+        assert_eq!(exit["outputFlood"], true);
+        assert_eq!(exit["success"], false);
+        assert_eq!(exit["cancelled"], false);
+        assert!(exit["error"].as_str().unwrap_or("").contains("flood"), "{exit}");
+        assert!(output.contains("[repeated flash output suppressed:"), "{output}");
+        assert!(output.contains("flood guard: suppressed"), "{output}");
+        assert!(output.lines().count() < 40, "flood must collapse output: {} lines", output.lines().count());
+    }
+
+    #[tokio::test]
     async fn job_response_always_precedes_notifications_even_when_start_fails() {
         let (out, mut rx) = test_out();
         let mut jobs = JobManager::new();

@@ -525,6 +525,38 @@ const testScript = String.raw`
     // CMake configure preset + buildPresets profiles.
     check("Configure preset field exists", !!$("cfg-configure_preset"), "missing cfg-configure_preset");
     push({
+      type: "config",
+      config: { ...baseConfig, debug_protocol: "swd" }
+    });
+    push({
+      type: "detected",
+      detected: {
+        root: "G:/project",
+        presets: [{ name: "Debug" }, { name: "Release" }],
+        activeProfile: "Debug",
+        compileCommands: [],
+        mcuTools: { debugProtocol: "cjtag" }
+      }
+    });
+    const mismatchHint = $("protocol-hint").textContent;
+    check("Apply project metadata button enabled with detected metadata",
+      !$("btn-apply-metadata").disabled,
+      "button should be enabled when mcuTools is present");
+    push({
+      type: "config",
+      config: { ...baseConfig, debug_protocol: "cjtag" }
+    });
+    const matchedHint = $("protocol-hint").textContent;
+    check("Flash protocol hint warns on mcu-tools mismatch and clears when aligned",
+      mismatchHint.includes("cJTAG") && mismatchHint.includes("SWD") &&
+      mismatchHint.includes("before flashing") && matchedHint.includes("matches Config") &&
+      $("flash-protocol-hint").textContent === matchedHint,
+      JSON.stringify({ mismatchHint, matchedHint, flashHint: $("flash-protocol-hint").textContent }));
+    $("btn-apply-metadata").click();
+    check("Apply project metadata button requests metadata application",
+      sent().some((item) => item.op === "config.applyMetadata"),
+      sent().map((item) => item.op).filter((op) => op === "config.applyMetadata").length);
+    push({
       type: "detected",
       detected: {
         root: "G:/project",
@@ -542,6 +574,10 @@ const testScript = String.raw`
         }]
       }
     });
+    check("Apply project metadata button disabled without mcu-tools metadata",
+      $("btn-apply-metadata").disabled &&
+      $("btn-apply-metadata").title.includes("No mcu-tools.toml metadata"),
+      JSON.stringify({ disabled: $("btn-apply-metadata").disabled, title: $("btn-apply-metadata").title }));
     check("Build presets populate profile options",
       [...$("preset-quick").options].some((option) => option.value === "dtrx") &&
       [...$("preset-quick").options].some((option) => option.value === "dttx") &&

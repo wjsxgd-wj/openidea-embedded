@@ -84,13 +84,30 @@ Check 'P0' 'Git working tree state' {
         if (-not $AllowDirty) {
             throw "working tree has $($status.Count) uncommitted/untracked path(s); commit before market submission (or pass -AllowDirty for a local preflight)"
         }
-        Warn 'Git working tree' "dirty working tree allowed by -AllowDirty ($($status.Count) paths)"
+        Warn 'Git working tree' "dirty working tree allowed by -AllowDirty ($($status.Count) paths); a dirty local preflight never proves market release readiness"
     }
 }
 Check 'P1' 'Release tag points at HEAD' {
     $tags = @(& git -C $repo tag --points-at HEAD 2>$null)
     if ($tags -notcontains "v$version") {
         throw "HEAD is not tagged v$version (tags at HEAD: $(if ($tags.Count) { $tags -join ', ' } else { 'none' }))"
+    }
+}
+Check 'P0' 'Workspace build matches release tag build' {
+    $buildNumberPath = Join-Path $repo 'BUILD_NUMBER'
+    if (-not (Test-Path -LiteralPath $buildNumberPath)) { throw 'BUILD_NUMBER missing' }
+    $workspaceBuild = (Get-Content -Raw -LiteralPath $buildNumberPath).Trim()
+    if ($workspaceBuild -notmatch '^\d{3}$') { throw "BUILD_NUMBER must be exactly 3 digits, got '$workspaceBuild'" }
+    $tagRef = "v$version"
+    $tagExists = @(& git -C $repo tag --list $tagRef 2>$null)
+    if ($tagExists -notcontains $tagRef) { throw "release tag $tagRef does not exist yet" }
+    $tagBuild = @(& git -C $repo show "${tagRef}:BUILD_NUMBER" 2>$null | Select-Object -First 1)
+    if ($tagBuild.Count -eq 0 -or $tagBuild[0].Trim() -notmatch '^\d{3}$') {
+        throw "cannot read BUILD_NUMBER from release tag $tagRef"
+    }
+    $tagBuild = $tagBuild[0].Trim()
+    if ($workspaceBuild -ne $tagBuild) {
+        throw "release tag $tagRef is build $tagBuild but workspace BUILD_NUMBER is $workspaceBuild; commit the final build, move/retag $tagRef and replace the release assets before market submission"
     }
 }
 

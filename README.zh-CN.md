@@ -395,18 +395,18 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，80 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
+- Agent（`cargo test --workspace`，82 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
   GDB 识别、inspect/glob/stat/read 与 `buildPresets`/`mcu-tools.toml` 调试烧录元数据探测、cJTAG J-Link Flash/Debug 参数与 probe-rs 拒绝、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
   （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
-  外置工程模板包扫描/校验/读取、原生烧录命令构造/清理、J-Link
+  外置工程模板包扫描/校验/读取、原生烧录命令构造/清理（保留 J-Link 标准烧录前 Compare，Flash 内容一致时不重复烧录）、J-Link
   字段校验、工程根目录产物 containment（`..`/绝对路径/符号链接逃逸在 Debug/Flash 前拒绝）、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，77 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+- 插件（`cd plugin; cargo test --release`，81 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
   （含 `{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}`）、configure preset 与 CMake build presets 分离（`buildPresets` profile）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
   串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
   通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息、
-  Output 日志区点击后支持 **Ctrl+A** 全选日志文本、**Ctrl+C** 复制（仅复制 Output 日志内容）；串口接收日志同样支持点击后 Ctrl+A 全选 / Ctrl+C 复制；不安全检测/配置 ELF/Flash 路径在请求 Agent 前拒绝；`toolchain.detect` 不转发工程工具链提示；`mcu-tools.toml` 调试/烧录默认值填充；cJTAG 协议支持与 probe-rs cJTAG 拒绝；多个匹配产物时优先选择与当前 preset 匹配的产物。
-- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 74 项真实 DOM 交互检查（Config 标签含 Tools、Preset、configure preset/buildPresets profile、Target、最近选择的目标/Preset 排在前面、工具栏与 Config Preset 列表一致、已保存串口面板位置恢复、旧 Agent 未报告版本提示、工程工具链提示仅显式点击应用、cJTAG 协议选项、可直接输入且带边界的数值字段（调试速度 100–50000 kHz、GDB 端口 0 或 1024–65535、串口波特率 300–4000000、常用值菜单及已保存自定义值历史、串口 TX/RX 间隔 0–5000 ms）、Plugin/Agent 版本显示、操作按钮可见边框/背景高亮、Build/Flash/Debug 仅图标按功能着色（按钮边框/背景/文字保持中性，无外框分组，Cancel 独立）、Embedded 标题与工具栏同排、Output 日志错误/警告/成功行着色与 `✖`/`⚠`/`✔` 前缀、文件名安全匹配（含连字符文件名）、DOM 纯文本转义及增量追加/跨块重分类与 400k 上限裁剪、Output 右键 Clear output、Output 与串口接收日志点击后 Ctrl+A 全选/Ctrl+C 复制（仅限当前日志区）、可折叠说明行、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息/自定义波特率历史、常用命令导出/导入、全英文 UI 与串口栏位置选择器）。
+  Output 日志区点击后支持 **Ctrl+A** 全选日志文本、**Ctrl+C** 复制（仅复制 Output 日志内容）；串口接收日志同样支持点击后 Ctrl+A 全选 / Ctrl+C 复制；不安全检测/配置 ELF/Flash 路径在请求 Agent 前拒绝；`toolchain.detect` 不转发工程工具链提示；`mcu-tools.toml` 调试/烧录默认值填充与仅首次应用标记；Flash 前协议不一致拒绝启动；重装后全部目标身份字段为空时自动恢复 cJTAG 等完整元数据，部分为空时只补该空字段且保留显式 SWD/速度/Flash 配置；无 `mcu-tools.toml` 时 Apply project metadata 返回明确错误且按钮禁用；cJTAG 协议支持与 probe-rs cJTAG 拒绝；多个匹配产物时优先选择与当前 preset 匹配的产物。
+- 页面：`web/workbench.html` 的脚本通过 `node --check`，引用的元素 id 均存在；`scripts/ui_smoke.mjs` 在无头 Edge/Chrome 中执行 78 项真实 DOM 交互检查（Config 标签含 Tools、Preset、configure preset/buildPresets profile、Target、最近选择的目标/Preset 排在前面、工具栏与 Config Preset 列表一致、已保存串口面板位置恢复、旧 Agent 未报告版本提示、项目协议与 `mcu-tools.toml` 不一致提示、Apply project metadata 操作及无元数据时禁用、工程工具链提示仅显式点击应用、cJTAG 协议选项、可直接输入且带边界的数值字段（调试速度 100–50000 kHz、GDB 端口 0 或 1024–65535、串口波特率 300–4000000、常用值菜单及已保存自定义值历史、串口 TX/RX 间隔 0–5000 ms）、Plugin/Agent 版本显示、操作按钮可见边框/背景高亮、Build/Flash/Debug 仅图标按功能着色（按钮边框/背景/文字保持中性，无外框分组，Cancel 独立）、Embedded 标题与工具栏同排、Output 日志错误/警告/成功行着色与 `✖`/`⚠`/`✔` 前缀、文件名安全匹配（含连字符文件名）、DOM 纯文本转义及增量追加/跨块重分类与 400k 上限裁剪、Output 右键 Clear output、Output 与串口接收日志点击后 Ctrl+A 全选/Ctrl+C 复制（仅限当前日志区）、可折叠说明行、Toolchain、寄存器/SP、内存报告、Analyze 命令、动态模板/Core 选项、串口参数/历史/自动重连/端口信息/自定义波特率历史、常用命令导出/导入、全英文 UI 与串口栏位置选择器）。
 - 硬件无关模拟压测（`scripts/stress_agent.py`）：
   `sim-debug --helper target/debug/examples/sim_debug_tool[.exe]` 用模拟 probe-rs（attach + 原生预烧录）、模拟 J-Link GDB
   Server 与模拟 GDB/MI 走完 start/查询/断点/continue/halt/读内存/反汇编/stop；`job-cancel` 启动父子进程树并验证取消会杀掉
