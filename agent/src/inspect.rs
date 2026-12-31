@@ -34,7 +34,7 @@ pub fn project_inspect(root: &Path) -> Value {
 /// Finds compile_commands.json files at the root and in common build trees
 /// (without following symlinks or scanning huge dependency directories).
 fn find_compile_commands(root: &Path) -> Vec<String> {
-    fn walk(dir: &Path, root: &Path, depth: usize, out: &mut Vec<String>) {
+    fn walk(dir: &Path, root: &Path, root_canon: &Path, depth: usize, out: &mut Vec<String>) {
         if depth > 4 || out.len() >= 20 {
             return;
         }
@@ -42,12 +42,15 @@ fn find_compile_commands(root: &Path) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if path.is_dir() {
+            let Some(canonical) = crate::artifact::canonical_project_path(root_canon, &path) else {
+                continue;
+            };
+            if canonical.is_dir() {
                 if matches!(name.as_str(), ".git" | "target" | "node_modules" | ".openidea") {
                     continue;
                 }
-                walk(&path, root, depth + 1, out);
-            } else if name == "compile_commands.json" {
+                walk(&path, root, root_canon, depth + 1, out);
+            } else if canonical.is_file() && name == "compile_commands.json" {
                 if let Ok(relative) = path.strip_prefix(root) {
                     out.push(forward_slashes(&relative.to_string_lossy()));
                 }
@@ -57,8 +60,9 @@ fn find_compile_commands(root: &Path) -> Vec<String> {
             }
         }
     }
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut found = Vec::new();
-    walk(root, root, 0, &mut found);
+    walk(root, root, &root_canon, 0, &mut found);
     found.sort();
     found.dedup();
     found
@@ -67,7 +71,7 @@ fn find_compile_commands(root: &Path) -> Vec<String> {
 /// Counts C/C++/assembly sources near the root so the workbench can tell an
 /// empty folder from a source tree that simply has no CMake build yet.
 fn count_source_files(root: &Path) -> usize {
-    fn walk(dir: &Path, depth: usize, count: &mut usize) {
+    fn walk(dir: &Path, root_canon: &Path, depth: usize, count: &mut usize) {
         if depth > 4 || *count >= 500 {
             return;
         }
@@ -75,21 +79,27 @@ fn count_source_files(root: &Path) -> usize {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-            if path.is_dir() {
+            let Some(canonical) = crate::artifact::canonical_project_path(root_canon, &path) else {
+                continue;
+            };
+            if canonical.is_dir() {
                 if matches!(name.as_str(), "build" | ".git" | "target" | "node_modules" | ".openidea") {
                     continue;
                 }
-                walk(&path, depth + 1, count);
-            } else if matches!(
-                path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
-                Some("c" | "cc" | "cpp" | "cxx" | "s" | "asm")
-            ) {
+                walk(&path, root_canon, depth + 1, count);
+            } else if canonical.is_file()
+                && matches!(
+                    path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref(),
+                    Some("c" | "cc" | "cpp" | "cxx" | "s" | "asm")
+                )
+            {
                 *count += 1;
             }
         }
     }
+    let root_canon = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut count = 0;
-    walk(root, 0, &mut count);
+    walk(root, &root_canon, 0, &mut count);
     count
 }
 
@@ -323,6 +333,8 @@ pub fn file_glob(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
                 .collect()
         })
         .unwrap_or_default();
+    let root_canon = std::fs::canonicalize(root)
+        .map_err(|error| (-32000, format!("cannot resolve project root `{}`: {error}", root.display())))?;
     let segments: Vec<String> = normalized.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
     let mut current: Vec<PathBuf> = vec![root.to_path_buf()];
     for segment in &segments {
@@ -333,12 +345,17 @@ pub fn file_glob(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
                 for entry in entries.flatten() {
                     let name = entry.file_name().to_string_lossy().into_owned();
                     if wildcard_match(segment, &name) {
-                        next.push(entry.path());
+                        let path = entry.path();
+                        if crate::artifact::canonical_project_path(&root_canon, &path).is_some() {
+                            next.push(path);
+                        }
                     }
                 }
             } else {
                 let candidate = dir.join(segment);
-                if candidate.exists() {
+                if candidate.exists()
+                    && crate::artifact::canonical_project_path(&root_canon, &candidate).is_some()
+                {
                     next.push(candidate);
                 }
             }
@@ -351,7 +368,8 @@ pub fn file_glob(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
     let mut matches: Vec<Value> = current
         .into_iter()
         .filter_map(|path| {
-            let meta = std::fs::metadata(&path).ok()?;
+            let canonical = crate::artifact::canonical_project_path(&root_canon, &path)?;
+            let meta = std::fs::metadata(&canonical).ok()?;
             if !meta.is_file() {
                 return None;
             }
@@ -794,6 +812,49 @@ mod tests {
         assert!(hints[0]["gcc"].as_str().unwrap().ends_with(&format!("toolchain/bin/arm-none-eabi-gcc{suffix}")));
         assert!(hints[0]["gdb"].as_str().unwrap().ends_with(&format!("toolchain/bin/arm-none-eabi-gdb{suffix}")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_glob_and_inspection_do_not_follow_external_symlinks() {
+        let base = std::env::temp_dir().join(format!(
+            "openidea-inspect-symlink-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("project");
+        let other = base.join("other");
+        std::fs::create_dir_all(project.join("build")).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("fixture.elf"), b"ELF").unwrap();
+        std::fs::write(other.join("src.c"), b"int x;").unwrap();
+        std::fs::write(other.join("compile_commands.json"), b"[]").unwrap();
+
+        let file_link = project.join("build").join("app.elf");
+        let dir_link = project.join("linked");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(other.join("fixture.elf"), &file_link).unwrap();
+            std::os::unix::fs::symlink(&other, &dir_link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_file(other.join("fixture.elf"), &file_link).is_err()
+                || std::os::windows::fs::symlink_dir(&other, &dir_link).is_err()
+            {
+                eprintln!("skipping symlink glob assertion: cannot create Windows symlinks");
+                let _ = std::fs::remove_dir_all(&base);
+                return;
+            }
+        }
+
+        let found = file_glob(&project, &json!({"pattern": "build/*.elf"})).unwrap();
+        assert_eq!(found["matches"].as_array().unwrap().len(), 0, "{found}");
+        let found = file_glob(&project, &json!({"pattern": "linked/*.elf"})).unwrap();
+        assert_eq!(found["matches"].as_array().unwrap().len(), 0, "{found}");
+        let inspected = project_inspect(&project);
+        assert_eq!(inspected["sourceFiles"], 0, "{inspected}");
+        assert_eq!(inspected["compileCommands"].as_array().unwrap().len(), 0, "{inspected}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

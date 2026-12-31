@@ -420,7 +420,7 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 82 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+- Agent (`cargo test --workspace`, 84 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
   (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets`/`mcu-tools.toml` debug+flash metadata inspection, cJTAG J-Link Flash/Debug arguments and probe-rs rejection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,

@@ -411,12 +411,7 @@ pub fn analyze(root: &Path, params: &Value) -> Result<Value, (i32, String)> {
     if raw.split(['/', '\\']).any(|part| part == "..") {
         return Err((-32602, "memory.analyze path must stay inside the project".to_string()));
     }
-    let candidate = Path::new(raw);
-    let path = if candidate.is_absolute() {
-        candidate.to_path_buf()
-    } else {
-        root.join(candidate)
-    };
+    let path = crate::artifact::resolve_project_artifact(root, raw, "memory.analyze ELF")?;
     let meta = std::fs::metadata(&path)
         .map_err(|error| (-32000, format!("cannot read ELF `{raw}`: {error}")))?;
     if !meta.is_file() {
@@ -576,5 +571,41 @@ mod tests {
         assert!(analyze(&dir, &json!({"elf": "missing.elf"})).is_err());
         assert_eq!(analyze(&dir, &json!({"elf": "../escape.elf"})).unwrap_err().0, -32602);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn analyze_rejects_file_and_directory_symlinks_outside_project() {
+        let base = std::env::temp_dir().join(format!(
+            "openidea-memory-symlink-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&base);
+        let project = base.join("project");
+        let other = base.join("other");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("fixture.elf"), sample_elf32()).unwrap();
+        let file_link = project.join("link.elf");
+        let dir_link = project.join("linked");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(other.join("fixture.elf"), &file_link).unwrap();
+            std::os::unix::fs::symlink(&other, &dir_link).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            if std::os::windows::fs::symlink_file(other.join("fixture.elf"), &file_link).is_err()
+                || std::os::windows::fs::symlink_dir(&other, &dir_link).is_err()
+            {
+                eprintln!("skipping symlink analyze assertion: cannot create Windows symlinks");
+                let _ = std::fs::remove_dir_all(&base);
+                return;
+            }
+        }
+        let error = analyze(&project, &json!({"elf": "link.elf"})).unwrap_err();
+        assert!(error.1.contains("outside the project root"), "{error:?}");
+        let error = analyze(&project, &json!({"elf": "linked/fixture.elf"})).unwrap_err();
+        assert!(error.1.contains("outside the project root"), "{error:?}");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

@@ -7,6 +7,14 @@
 
 use std::path::{Path, PathBuf};
 
+/// Canonicalizes `path` and returns it only when it resolves inside the
+/// canonical project root. Used by directory walks and glob scans so symlinked
+/// files or directories cannot escape the project.
+pub fn canonical_project_path(root_canon: &Path, path: &Path) -> Option<PathBuf> {
+    let canonical = std::fs::canonicalize(path).ok()?;
+    canonical.starts_with(root_canon).then_some(canonical)
+}
+
 /// Resolves `raw` relative to `root` and verifies that its canonical target is
 /// an existing file inside the canonical `root` (symlinks are resolved first).
 ///

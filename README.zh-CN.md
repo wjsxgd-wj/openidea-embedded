@@ -395,7 +395,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，82 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
+- Agent（`cargo test --workspace`，84 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
   GDB 识别、inspect/glob/stat/read 与 `buildPresets`/`mcu-tools.toml` 调试烧录元数据探测、cJTAG J-Link Flash/Debug 参数与 probe-rs 拒绝、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
   （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
   外置工程模板包扫描/校验/读取、原生烧录命令构造/清理（保留 J-Link 标准烧录前 Compare，Flash 内容一致时不重复烧录）、J-Link

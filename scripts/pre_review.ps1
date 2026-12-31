@@ -178,8 +178,16 @@ Check 'P0' 'No private development paths in source/scripts' {
 }
 Check 'P0' 'Security review regressions still guarded' {
     $artifact = Get-Content (Join-Path $repo 'agent\src\artifact.rs') -Raw
-    foreach ($needle in @('pub fn resolve_project_artifact', 'canonicalize', 'starts_with', 'outside the project root')) {
+    foreach ($needle in @('pub fn resolve_project_artifact', 'pub fn canonical_project_path', 'canonicalize', 'starts_with', 'outside the project root')) {
         if ($artifact -notmatch [regex]::Escape($needle)) { throw "agent artifact containment missing $needle" }
+    }
+    $inspectSrc = Get-Content (Join-Path $repo 'agent\src\inspect.rs') -Raw
+    $memorySrc = Get-Content (Join-Path $repo 'agent\src\memory.rs') -Raw
+    if ($inspectSrc -notmatch 'canonical_project_path' -or $inspectSrc -notmatch 'file_glob_and_inspection_do_not_follow_external_symlinks') {
+        throw 'agent project scan/glob missing canonical symlink containment or regression test'
+    }
+    if ($memorySrc -notmatch 'resolve_project_artifact' -or $memorySrc -notmatch 'analyze_rejects_file_and_directory_symlinks_outside_project') {
+        throw 'agent memory.analyze missing canonical containment or symlink regression test'
     }
     $flash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
     foreach ($needle in @('fn validate_jlink_token', 'resolve_project_artifact', 'build_command_for_root')) {

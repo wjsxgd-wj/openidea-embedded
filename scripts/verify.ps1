@@ -306,13 +306,21 @@ Check "Workbench English UI and config layout" {
 
 Check "Project artifact containment wiring" {
     $artifact = Get-Content (Join-Path $repo "agent\src\artifact.rs") -Raw
-    foreach ($needle in @("pub fn resolve_project_artifact", "canonicalize", "starts_with", "outside the project root")) {
+    foreach ($needle in @("pub fn resolve_project_artifact", "pub fn canonical_project_path", "canonicalize", "starts_with", "outside the project root")) {
         if ($artifact -notmatch [regex]::Escape($needle)) { throw "agent artifact containment missing $needle" }
     }
     $flash = Get-Content (Join-Path $repo "agent\src\flash.rs") -Raw
     $debug = Get-Content (Join-Path $repo "agent\src\debug.rs") -Raw
+    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
+    $agentMemory = Get-Content (Join-Path $repo "agent\src\memory.rs") -Raw
     if ($flash -notmatch 'resolve_project_artifact') { throw "flash command builder must validate project containment" }
     if ($debug -notmatch 'resolve_project_artifact') { throw "debug start must validate project containment" }
+    if ($agentInspect -notmatch 'canonical_project_path' -or $agentInspect -notmatch 'file_glob_and_inspection_do_not_follow_external_symlinks') {
+        throw "agent inspect/glob missing canonical project containment or symlink regression test"
+    }
+    if ($agentMemory -notmatch 'resolve_project_artifact' -or $agentMemory -notmatch 'analyze_rejects_file_and_directory_symlinks_outside_project') {
+        throw "agent memory.analyze missing project artifact containment or symlink regression test"
+    }
     $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
     $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
     if ($pluginConfig -notmatch 'pub fn is_safe_project_path') { throw "plugin config missing safe project path helper" }
