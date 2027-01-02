@@ -59,6 +59,55 @@ pub(crate) fn call_agent(method: &str, ctx: &Invocation) -> Result<Value, String
     }
 }
 
+/// Whether the active configuration actually uses probe-rs for debug or flash.
+pub(crate) fn uses_probe_rs(config: &ProjectConfig) -> bool {
+    config.debug_backend.trim().eq_ignore_ascii_case("probe-rs")
+        || config.flash_backend.trim().eq_ignore_ascii_case("probe-rs")
+}
+
+/// Detection parameters follow the selected backend: J-Link users must not see
+/// probe-rs "not found" errors from the Detect probe button.
+pub(crate) fn probe_request_params(config: Option<&ProjectConfig>) -> Value {
+    if config.map(uses_probe_rs).unwrap_or(false) {
+        let program = config
+            .map(|c| c.probe_rs_program.trim())
+            .filter(|p| !p.is_empty())
+            .unwrap_or("probe-rs");
+        json!({ "backend": "probe-rs", "program": program })
+    } else {
+        let mut params = json!({ "backend": "jlink" });
+        if let Some(server) = config
+            .map(|c| c.jlink_gdbserver.trim())
+            .filter(|server| !server.is_empty())
+        {
+            params["jlink_gdbserver"] = json!(server);
+        }
+        params
+    }
+}
+
+/// Target-pack listing always runs; `probe-rs chip list` is only requested
+/// when probe-rs is actually selected as a backend.
+pub(crate) fn device_list_params(config: Option<&ProjectConfig>) -> Value {
+    let Some(config) = config else {
+        return json!({ "include_probe_rs_chips": false });
+    };
+    let mut params = json!({});
+    if uses_probe_rs(config) {
+        let program = config.probe_rs_program.trim();
+        params["probe_rs"] = json!(if program.is_empty() { "probe-rs" } else { program });
+    } else {
+        params["include_probe_rs_chips"] = json!(false);
+    }
+    if !config.probe_rs_chip_yaml.trim().is_empty() {
+        params["chip_yaml"] = json!(config.probe_rs_chip_yaml.trim());
+    }
+    if !config.probe_rs_chip.trim().is_empty() {
+        params["chip"] = json!(config.probe_rs_chip.trim());
+    }
+    params
+}
+
 impl SessionState {
     pub(crate) fn needs_poll(&self) -> bool {
         match &self.agent {
@@ -190,13 +239,8 @@ impl SessionState {
     }
 
     pub(crate) fn request_probe(&mut self) -> Result<(), String> {
-        let program = self
-            .config
-            .as_ref()
-            .map(|c| c.probe_rs_program.clone())
-            .filter(|p| !p.is_empty())
-            .unwrap_or_else(|| "probe-rs".to_string());
-        self.agent_request("probe.list", json!({ "program": program }), Pending::ProbeList)
+        let params = probe_request_params(self.config.as_ref());
+        self.agent_request("probe.list", params, Pending::ProbeList)
     }
 
     pub(crate) fn request_templates(&mut self) -> Result<(), String> {
@@ -204,25 +248,7 @@ impl SessionState {
     }
 
     pub(crate) fn request_devices(&mut self) -> Result<(), String> {
-        let (program, chip_yaml, chip) = self
-            .config
-            .as_ref()
-            .map(|c| {
-                (
-                    c.probe_rs_program.clone(),
-                    c.probe_rs_chip_yaml.clone(),
-                    c.probe_rs_chip.clone(),
-                )
-            })
-            .unwrap_or_else(|| ("probe-rs".to_string(), String::new(), String::new()));
-        let program = if program.trim().is_empty() { "probe-rs".to_string() } else { program };
-        let mut params = json!({ "probe_rs": program });
-        if !chip_yaml.trim().is_empty() {
-            params["chip_yaml"] = json!(chip_yaml.trim());
-        }
-        if !chip.trim().is_empty() {
-            params["chip"] = json!(chip.trim());
-        }
+        let params = device_list_params(self.config.as_ref());
         self.agent_request("device.list", params, Pending::DeviceList)
     }
 

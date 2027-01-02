@@ -33,6 +33,48 @@ fn format_kind(file: &Path) -> Result<&'static str, String> {
     }
 }
 
+/// Finds an installed J-Link Commander executable without falling back to a
+/// bare name (used by `probe.list` to report whether J-Link tools exist).
+pub fn find_jlink_commander(params: &Value) -> Option<String> {
+    let explicit = string(params, "jlink_commander");
+    if !explicit.is_empty() && (Path::new(&explicit).is_file() || !explicit.contains(['/', '\\'])) {
+        return Some(explicit);
+    }
+    if let Ok(env) = std::env::var("JLINK") {
+        let trimmed = env.trim();
+        if !trimmed.is_empty() && (Path::new(trimmed).is_file() || !trimmed.contains(['/', '\\'])) {
+            return Some(trimmed.to_string());
+        }
+    }
+    let name = if cfg!(windows) { "JLink.exe" } else { "JLinkExe" };
+    let sibling = |server: &str| -> Option<String> {
+        let parent = Path::new(server).parent()?;
+        if parent.as_os_str().is_empty() {
+            return None;
+        }
+        let candidate = parent.join(name);
+        candidate.is_file().then(|| candidate.to_string_lossy().into_owned())
+    };
+    let configured_server = string(params, "jlink_gdbserver");
+    if !configured_server.is_empty()
+        && let Some(path) = sibling(&configured_server)
+    {
+        return Some(path);
+    }
+    if let Some(server) = crate::debug::find_jlink_gdbserver()
+        && let Some(path) = sibling(&server)
+    {
+        return Some(path);
+    }
+    if let Some(dir) = crate::debug::find_jlink_install_dir() {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
 fn jlink_commander(params: &Value, gdbserver: &str) -> String {
     let explicit = string(params, "jlink_commander");
     if !explicit.is_empty() {

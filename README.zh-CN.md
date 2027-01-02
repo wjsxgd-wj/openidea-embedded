@@ -171,7 +171,7 @@
 │  ├─ src/workbench_ops.rs     # 工作台消息/配置/脚手架/工具操作
 │  └─ web/                     # workbench.html + js/{core,config,output,debug,serial,status,messages,wiring}.js / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ docs/                       # 规格、验证记录（U01–U118）与计划
+├─ docs/                       # 规格、验证记录（U01–U119）与计划
 ├─ scripts/                    # verify.ps1/.bat、release.ps1、update-local.ps1、stress_agent.py、check_workbench.py、check_static.py
 ├─ .github/workflows/ci.yml    # CI：Agent 测试/构建、插件 wasm、UI smoke 与静态检查、RustSec 依赖审计、模拟压测
 └─ README.md / README.zh-CN.md
@@ -340,7 +340,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
 | `toolchain.detect` | `{}` | 异步检测（每个工具 5 秒超时）：`{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, toolchains[], probeRs, jlinkGdbserver, cppcheck, clangTidy, armReady, riscvReady, ready}`；工具项 `{available, program, version?/error?, candidates?}`，`toolchains[]` 项 `{family, prefix, gcc, gccVersion, gdb, gdbVersion}` |
-| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`；只加载外置目标包（无内置 MCU 表）+ 运行时 `probe-rs chip list` |
+| `device.list` | `{probe_rs?, include_probe_rs_chips?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`；只加载外置目标包（无内置 MCU 表）+ 在 `include_probe_rs_chips` 不为 false 时运行 `probe-rs chip list` |
 | `template.list` | `{template_dirs?}` | `{templates[{id,name,description,core_family,cores,default_core,variables,files[{path,text}],dir}], warnings[]}`；只扫描外置 `templates/<id>/template.json` 模板包 |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}`（有界诊断环） |
 | `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | 启动 Agent 原生烧录任务 `{jobId}`；J-Link 临时脚本自动清理；省略路径时自动发现 J-Link 工具 |
@@ -349,7 +349,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}`（按修改时间倒序，最多 50；支持每段 `*`/`?`，拒绝 `..`/绝对路径） |
 | `file.read` | `{path}` | `{path, size, text}`（UTF-8 文本文件，最大 1 MiB；允许宿主文件选择器选中的绝对路径） |
 | `memory.analyze` | `{elf}` | `{path, class, endian, entry, sections[], symbols[], summary{flash,ram,text,data,bss,sectionCount,symbolCount}}`；纯 Rust ELF32/64 解析，无外部工具，上限 64 MiB |
-| `probe.list` | `{program?}` | 运行 `<program> list`（10 秒超时）→ `{available, program, exitCode, raw, error}` |
+| `probe.list` | `{backend?, program?, jlink_gdbserver?, jlink_commander?}` | J-Link 后端报告本机 J-Link 工具路径；probe-rs 后端运行 `<program> list`（10 秒超时）→ `{available, backend?, program, exitCode?, raw, error}` |
 | `job.start` | `{kind, label?, program, args[]}` | `{jobId}`；子进程流式输出，见通知 |
 | `job.cancel` | `{jobId}` | `{cancelled: bool}`（终止任务进程树） |
 | `serial.list` | `{}` | `{ports:[{port, kind, vid?, pid?, serialNumber?, manufacturer?, product?}]}`（USB 端口附带元数据） |
@@ -400,13 +400,13 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
 
 ## 7. 测试
 
-- Agent（`cargo test --workspace`，82 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
+- Agent（`cargo test --workspace`，85 个）：工具链/未知方法、RISC-V GCC/GDB 候选检测列表（含 Nuclei 前缀）、工程工具链提示仅解析路径不执行 + mock 运行器回归测试（工程内 `TOOLCHAIN_DIR` 二进制不会被自动探测）、多安装工具链 PATH 扫描与同目录
   GDB 识别、inspect/glob/stat/read 与 `buildPresets`/`mcu-tools.toml` 调试烧录元数据探测、cJTAG J-Link Flash/Debug 参数与 probe-rs 拒绝、ELF32 内存占用解析、job 运行/取消/顺序与溢出通知、模拟高吞吐串口环形缓冲/UTF-8/溢出、串口线路参数解析/USB 元数据、寄存器名称映射、外置目标包扫描/校验
   （base/厂商包、schema 1/2、多 Flash/RAM 区域、J-Link 默认映射、RISC-V probe-rs YAML core/区域；无内置 target 目录）、
   外置工程模板包扫描/校验/读取、原生烧录命令构造/清理（保留 J-Link 标准烧录前 Compare，Flash 内容一致时不重复烧录）、J-Link
   字段校验、工程根目录产物 containment（`..`/绝对路径/符号链接逃逸在 Debug/Flash 前拒绝）、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，82 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+- 插件（`cd plugin; cargo test --release`，83 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
   （含 `{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}`）、configure preset 与 CMake build presets 分离（`buildPresets` profile）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
   串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
   通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息、

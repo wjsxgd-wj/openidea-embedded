@@ -1236,15 +1236,21 @@ pub async fn list(params: &Value) -> Result<Value, (i32, String)> {
         }
     }
 
-    let program = params
-        .get("probe_rs")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or("probe-rs");
-    match list_probe_rs_chips(program).await {
-        Ok(chips) => probe_rs_chips = chips,
-        Err(error) => warnings.push(error),
+    let include_probe_rs_chips = params
+        .get("include_probe_rs_chips")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    if include_probe_rs_chips {
+        let program = params
+            .get("probe_rs")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("probe-rs");
+        match list_probe_rs_chips(program).await {
+            Ok(chips) => probe_rs_chips = chips,
+            Err(error) => warnings.push(error),
+        }
     }
 
     let chip = params
@@ -1712,4 +1718,26 @@ variants:
         assert!(parsed["flashStart"].is_null());
         assert!(parsed["ramStart"].is_null());
     }
+    #[tokio::test]
+    async fn device_list_can_skip_probe_rs_chip_enumeration() {
+        let empty = std::env::temp_dir().join(format!("openidea-empty-pack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&empty);
+        std::fs::create_dir_all(&empty).unwrap();
+        let value = list(&json!({
+            "include_probe_rs_chips": false,
+            "pack_dirs": [empty.to_string_lossy()]
+        }))
+        .await
+        .unwrap();
+        assert!(value["probeRsChips"].as_array().unwrap().is_empty());
+        assert!(
+            !value["warnings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|w| w.as_str().unwrap_or("").contains("chip list"))
+        );
+        let _ = std::fs::remove_dir_all(&empty);
+    }
+
 }

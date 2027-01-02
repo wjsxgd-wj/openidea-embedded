@@ -332,6 +332,7 @@ impl SessionState {
             return;
         };
         let mut config = sanitize(parsed);
+        let was_probe_rs = self.config.as_ref().map(uses_probe_rs).unwrap_or(false);
         // Breakpoints are plugin-managed (persisted by Debug actions). The page's
         // cfg snapshot may predate the latest breakpoint add/remove, so never let
         // a Config save (e.g. switching debug backend) overwrite this list.
@@ -349,6 +350,10 @@ impl SessionState {
         self.config = Some(config.clone());
         self.save_config();
         post(&json!({ "type": "config", "config": config }));
+        if was_probe_rs != uses_probe_rs(&config) && self.agent.is_some() {
+            let _ = self.request_probe();
+            let _ = self.request_devices();
+        }
         if let Some(result) = self.toolchain.clone() {
             self.apply_toolchain_hints(&result);
         }

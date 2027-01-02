@@ -190,7 +190,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ src/workbench_ops.rs     # workbench message/config/scaffold/tool ops
 │  └─ web/                     # workbench.html + js/{core,config,output,debug,serial,status,messages,wiring}.js / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ docs/                       # specification, verification (U01–U118), plans
+├─ docs/                       # specification, verification (U01–U119), plans
 ├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py, check_static.py
 ├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, UI smoke + static checks, RustSec dependency audit, stress
 └─ README.md / README.zh-CN.md
@@ -365,7 +365,7 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 | `system.ping` | `{}` | `{ok, protocolVersion:"1.0", agent}` |
 | `system.info` | `{}` | `{name, version, protocolVersion, platform, architecture}` |
 | `toolchain.detect` | `{}` | async detect (5 s timeout per tool): `{armGcc, riscvGcc, cmake, ninja, gdb, riscvGdb, toolchains[], probeRs, jlinkGdbserver, cppcheck, clangTidy, armReady, riscvReady, ready}`; tool entries `{available, program, version?/error?, candidates?}`, `toolchains[]` entries `{family, prefix, gcc, gccVersion, gdb, gdbVersion}` |
-| `device.list` | `{probe_rs?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads only external target packs (no built-in MCU table) + runtime `probe-rs chip list` |
+| `device.list` | `{probe_rs?, include_probe_rs_chips?, chip?, chip_yaml?, pack_dirs?}` | `{targets[], probeRsChips[], packs[], jlinkDefaults{}, warnings[]}`; loads only external target packs (no built-in MCU table) + runtime `probe-rs chip list` when `include_probe_rs_chips` is not false |
 | `template.list` | `{template_dirs?}` | `{templates[{id,name,description,core_family,cores,default_core,variables,files[{path,text}],dir}], warnings[]}`; scans only external `templates/<id>/template.json` packs |
 | `diagnostics.snapshot` | `{}` | `{agentVersion, protocolVersion, lines[]}` (bounded diagnostic ring) |
 | `flash.start` | `{tool:"jlink"\|"probe-rs", file, device?/chip?, jlink_gdbserver?/jlink_commander?/probe_rs?, chip_yaml?, protocol?, speed?, address?, erase?, reset?, run?}` | starts Agent-native flash job: `{jobId}`; creates/cleans J-Link temp scripts; J-Link tools are auto-discovered when omitted |
@@ -374,7 +374,7 @@ The Agent stays alive until stdin closes (EOF terminates all jobs, serial ports 
 | `file.glob` | `{pattern}` | `{pattern, matches:[{path,size,modifiedMs}]}` (newest first, max 50; `*`/`?` per segment; rejects `..`/absolute paths) |
 | `file.read` | `{path}` | `{path, size, text}` (UTF-8 text file, max 1 MiB; absolute paths allowed for host-picked files) |
 | `memory.analyze` | `{elf}` | `{path, class, endian, entry, sections[], symbols[], summary{flash,ram,text,data,bss,sectionCount,symbolCount}}`; pure-Rust ELF32/64 parser, no external tools, 64 MiB cap |
-| `probe.list` | `{program?}` | runs `<program> list` (10 s timeout) -> `{available, program, exitCode, raw, error}` |
+| `probe.list` | `{backend?, program?, jlink_gdbserver?, jlink_commander?}` | J-Link backend reports found J-Link tool paths; probe-rs backend runs `<program> list` (10 s timeout) -> `{available, backend?, program, exitCode?, raw, error}` |
 | `job.start` | `{kind, label?, program, args[]}` | `{jobId}`; child output is streamed, see notifications |
 | `job.cancel` | `{jobId}` | `{cancelled: bool}` (kills the job process tree) |
 | `serial.list` | `{}` | `{ports:[{port, kind, vid?, pid?, serialNumber?, manufacturer?, product?}]}` (USB metadata when available) |
@@ -425,7 +425,7 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 82 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+- Agent (`cargo test --workspace`, 85 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
   (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets`/`mcu-tools.toml` debug+flash metadata inspection, cJTAG J-Link Flash/Debug arguments and probe-rs rejection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,
@@ -434,7 +434,7 @@ Examples:
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 82 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 83 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
   separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line

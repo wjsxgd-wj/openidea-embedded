@@ -2150,4 +2150,43 @@ mod tests {
         assert!(gcc_matches("C:/Tools/arm-none-eabi-gcc.exe", "arm-none-eabi-gcc"));
         assert!(!gcc_matches("C:/Tools/arm-none-eabi-gcc.exe", "riscv-none-elf-gcc"));
     }
+    #[test]
+    fn probe_detection_follows_selected_backend_instead_of_always_probe_rs() {
+        let jlink = ProjectConfig {
+            debug_backend: "jlink".into(),
+            flash_backend: "jlink".into(),
+            probe_rs_program: "custom-probe-rs".into(),
+            jlink_gdbserver: "C:/SEGGER/JLinkGDBServerCL.exe".into(),
+            ..Default::default()
+        };
+        let params = probe_request_params(Some(&jlink));
+        assert_eq!(params["backend"], "jlink");
+        assert!(params.get("program").is_none(), "J-Link detection must not invoke probe-rs: {params}");
+        assert_eq!(params["jlink_gdbserver"], "C:/SEGGER/JLinkGDBServerCL.exe");
+        let devices = device_list_params(Some(&jlink));
+        assert_eq!(devices["include_probe_rs_chips"], false);
+        assert!(devices.get("probe_rs").is_none(), "J-Link listing must skip probe-rs chip list: {devices}");
+
+        let probe = ProjectConfig {
+            debug_backend: "probe-rs".into(),
+            probe_rs_program: "my-probe-rs".into(),
+            ..Default::default()
+        };
+        let params = probe_request_params(Some(&probe));
+        assert_eq!(params["backend"], "probe-rs");
+        assert_eq!(params["program"], "my-probe-rs");
+        let devices = device_list_params(Some(&probe));
+        assert_eq!(devices["probe_rs"], "my-probe-rs");
+        assert!(devices.get("include_probe_rs_chips").is_none());
+
+        let probe_flash = ProjectConfig {
+            debug_backend: "jlink".into(),
+            flash_backend: "probe-rs".into(),
+            ..Default::default()
+        };
+        assert_eq!(probe_request_params(Some(&probe_flash))["backend"], "probe-rs");
+        let jlink_default = probe_request_params(None);
+        assert_eq!(jlink_default["backend"], "jlink");
+    }
+
 }
