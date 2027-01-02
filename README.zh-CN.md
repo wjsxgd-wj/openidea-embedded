@@ -155,7 +155,7 @@
 │     ├─ probe.rs              # probe.list
 │     ├─ serial.rs             # 串口拉取环形缓冲、有序 TX、UTF-8 流式解码
 │     ├─ diag.rs / toolpath.rs # 诊断环 / 合并工具 PATH
-│     └─ debug.rs              # GDB Server + GDB/MI 驱动与 MI 解析器
+│     └─ debug.rs              # GDB Server + GDB/MI 驱动入口；模块位于 debug/{mi,backend,breakpoints,session}.rs
 ├─ targets/                    # 外置 MCU 目标包（base 入门包 + 厂商包）
 ├─ templates/                  # 外置工程模板包（通用 Cortex-M / RISC-V）
 ├─ plugin/                     # OpenIDEA WASM 插件（独立 crate，不在根 workspace）

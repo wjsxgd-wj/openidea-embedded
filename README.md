@@ -174,7 +174,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │     ├─ probe.rs              # probe.list
 │     ├─ serial.rs             # serial pull ring buffer, ordered TX, streaming UTF-8 decode
 │     ├─ diag.rs / toolpath.rs # diagnostics ring log / merged tool PATH
-│     └─ debug.rs              # GDB server + GDB/MI driver and MI parser
+│     └─ debug.rs              # GDB server + GDB/MI driver entry; modules in debug/{mi,backend,breakpoints,session}.rs
 ├─ targets/                    # external MCU target packs (base starter + vendor packs)
 ├─ templates/                  # external project-template packs (generic Cortex-M / RISC-V)
 ├─ plugin/                     # OpenIDEA WASM plugin (separate crate outside the root workspace)
