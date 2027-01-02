@@ -27,11 +27,11 @@
             border-bottom: 1px solid var(--openidea-border, #8885);
             background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
   #view-title { font-size: 13px; font-weight: 600; white-space: nowrap; padding: 0 4px 0 2px; }
-  #statusbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 3px 10px;
+  #statusbar { flex: none; display: flex; align-items: center; gap: 2px 6px; padding: 3px 10px; flex-wrap: wrap;
                border-bottom: 1px solid var(--openidea-border, #8885); font-size: 12px;
-               background: var(--openidea-bg, transparent); white-space: nowrap; overflow: hidden; }
+               background: var(--openidea-bg, transparent); white-space: normal; overflow: visible; }
   #statusbar .lbl { opacity: .6; flex: none; }
-  #elf-info, #probe-summary, #debug-status, #version-info { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  #elf-info, #probe-summary, #debug-status, #version-info { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 0 auto; max-width: 100%; }
   #probe-summary { max-width: 30%; }
   #debug-status { max-width: 34%; }
   #version-info { max-width: 38%; }
@@ -83,7 +83,10 @@
   .status { font-size: 12px; }
   .status.error { color: #d55; }
   .status.ok { color: #2a2; }
-  .chk { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; }
+  .chk { display: inline-flex; align-items: flex-start; gap: 4px; font-size: 12px; white-space: normal; }
+  .chk input { flex: none; margin-top: 2px; }
+  #serial-bar .chk { white-space: nowrap; align-items: center; }
+  #serial-bar .chk input { margin-top: 0; }
 
   /* ---------- workspace ---------- */
   #workspace { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -189,26 +192,27 @@
   /* ---------- config pane ---------- */
   .cfg-group .section { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; opacity: .6; margin: 12px 0 6px; }
   .cfg-group .section:first-child { margin-top: 0; }
-  .cfg-group label.field { display: grid; grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
-                           align-items: center; gap: 8px; margin: 0 0 7px; font-size: 12px; }
-  .cfg-group label.field > span { display: block; opacity: .75; margin-bottom: 0; line-height: 1.35; text-align: left; }
-  .cfg-group label.field > input, .cfg-group label.field > select { width: 100%; min-width: 0; box-sizing: border-box; text-align: left; }
+  .cfg-group label.field { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; margin: 0 0 7px; font-size: 12px; }
+  .cfg-group label.field > span { display: block; opacity: .75; margin-bottom: 0; line-height: 1.35; text-align: left;
+                                  flex: 0 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .cfg-group code, .hint code { overflow-wrap: anywhere; word-break: break-word; }
+  .cfg-group label.field > input, .cfg-group label.field > select { flex: 1 1 180px; width: auto; min-width: 0; box-sizing: border-box; text-align: left; }
   .cfg-group label.field > datalist { display: none; }
-  .field-control { display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .field-control > input, .field-control > select { flex: 1; min-width: 0; width: 100%; box-sizing: border-box; text-align: left; }
+  .field-control { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 220px; }
+  .field-control > input, .field-control > select { flex: 1; min-width: 0; width: auto; box-sizing: border-box; text-align: left; }
   .field-control > button { flex: none; }
-  .cfg-group .row label.field { display: flex; align-items: center; gap: 6px; margin: 0; }
-  .cfg-group .row label.field > span { white-space: nowrap; }
+  .cfg-group .row label.field { display: flex; align-items: center; gap: 6px; margin: 0; flex-wrap: nowrap; }
+  .cfg-group .row label.field > span { white-space: nowrap; flex: none; min-width: 0; }
   .cfg-group .row label.field > input, .cfg-group .row label.field > select { flex: 1; min-width: 0; width: auto; }
   .cfg-group .row.cfg-field-grid { align-items: flex-end; gap: 10px; }
-  .cfg-group .row.cfg-field-grid > label.field { display: flex; flex-direction: column; align-items: stretch; gap: 3px; flex: 1 1 180px; min-width: 0; margin: 0; }
+  .cfg-group .row.cfg-field-grid > label.field { display: flex; flex-direction: column; align-items: stretch; gap: 3px; flex: 1 1 180px; min-width: 0; margin: 0; flex-wrap: nowrap; }
   .cfg-group .row.cfg-field-grid > label.field:first-child { flex: 0 1 160px; }
-  .cfg-group .row.cfg-field-grid > label.field > span { white-space: normal; line-height: 1.3; }
+  .cfg-group .row.cfg-field-grid > label.field > span { white-space: normal; line-height: 1.3; flex: none; width: 100%; }
   .cfg-group .row.cfg-field-grid > label.field > input, .cfg-group .row.cfg-field-grid > label.field > select { flex: none; width: 100%; min-width: 0; box-sizing: border-box; }
   @media (max-width: 760px) {
-    .cfg-group label.field { grid-template-columns: 1fr; gap: 2px; }
     .cfg-group .row label.field { flex-wrap: wrap; }
     #config-tabs { width: 78px; padding: 8px 5px; }
+    #serial-right-host { width: 45%; min-width: 210px; }
   }
   .cfg-group select option { text-align: left; }
   .cfg-group .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -250,8 +254,9 @@
   #serial-quick { flex: none; width: 204px; min-width: 0; display: flex; flex-direction: column;
                   border-left: 1px solid var(--openidea-border, #8885);
                   background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
-  .q-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+  .q-head { flex: none; display: flex; align-items: center; gap: 4px; padding: 4px 6px; flex-wrap: wrap; row-gap: 3px;
             border-bottom: 1px solid var(--openidea-border, #8885); font-size: 11px; font-weight: 600; opacity: .85; }
+  .q-head > span:first-child { flex: 1 1 auto; }
   .q-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 5px; display: flex; flex-direction: column; gap: 3px; }
   .q-item { display: flex; align-items: center; gap: 2px; }
   .q-run { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -269,10 +274,10 @@
   .serial-line { min-height: 1.45em; }
   .serial-ts { opacity: .5; }
   .serial-tx { color: var(--openidea-accent, #4c8dff); }
-  #serial-sendrow { flex: none; display: flex; align-items: flex-end; gap: 5px; padding: 5px 8px;
+  #serial-sendrow { flex: none; display: flex; align-items: flex-end; gap: 5px; padding: 5px 8px; flex-wrap: wrap;
                     border-top: 1px solid var(--openidea-border, #8885);
                     background: var(--openidea-bg-elevated, var(--openidea-bg, transparent)); }
-  #serial-send-input { flex: 1; min-width: 60px; height: 70px; min-height: 36px; max-height: 280px; resize: vertical;
+  #serial-send-input { flex: 1 1 120px; min-width: 60px; height: 70px; min-height: 36px; max-height: 280px; resize: vertical;
                        font: 12px/1.45 ui-monospace, Consolas, monospace; padding: 3px 6px; box-sizing: border-box; }
   #sendrow .tx-prompt, #sendrow select, #sendrow button { align-self: flex-end; }
   .tx-prompt { font: 11px ui-monospace, Consolas, monospace; opacity: .6; }
@@ -303,10 +308,11 @@
   .mem-card { border: 1px solid var(--openidea-border, #8885); border-radius: 5px; padding: 4px 8px; min-width: 92px; }
   .mem-card .k { font-size: 10px; opacity: .65; }
   .mem-card .v { font: 600 13px ui-monospace, Consolas, monospace; }
-  .mem-table { border: 1px solid var(--openidea-border, #8885); border-radius: 5px; overflow: hidden; }
-  .mem-row { display: grid; grid-template-columns: minmax(110px, 1.5fr) 72px 70px 96px minmax(60px, 1fr); gap: 8px; align-items: center;
+  .mem-table { border: 1px solid var(--openidea-border, #8885); border-radius: 5px; overflow-x: auto; }
+  .mem-row { display: grid; grid-template-columns: minmax(70px, 1.5fr) minmax(34px, 52px) minmax(40px, 56px) minmax(64px, 86px) minmax(36px, .8fr); gap: 4px; align-items: center;
              font: 11px/1.5 ui-monospace, Consolas, monospace; padding: 2px 6px; border-bottom: 1px solid var(--openidea-border, #8883); }
-  .mem-row.sym { grid-template-columns: minmax(130px, 2fr) 78px 70px 96px minmax(50px, .7fr); }
+  .mem-row > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mem-row.sym { grid-template-columns: minmax(80px, 2fr) minmax(34px, 48px) minmax(40px, 52px) minmax(64px, 86px) minmax(30px, .6fr); }
   .mem-row:last-child { border-bottom: none; }
   .mem-row.head { opacity: .68; font-weight: 600; background: var(--openidea-bg-elevated, transparent); }
   .mem-row .num { text-align: right; }
@@ -318,6 +324,11 @@
   .mem-section-title { font-size: 11px; font-weight: 600; opacity: .8; margin-top: 2px; }
   .mem-note { font-size: 11px; opacity: .65; }
   #serial-send-input.expanded { height: 176px; }
+  @media (max-width: 900px) {
+    #serial-body { flex-direction: column; }
+    #serial-quick { width: auto; max-height: 34%; border-left: none; border-top: 1px solid var(--openidea-border, #8885); }
+    .q-list { min-height: 36px; }
+  }
 
   .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
            background: var(--openidea-bg-elevated, #222); border: 1px solid var(--openidea-border, #8886);
