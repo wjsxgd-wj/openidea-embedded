@@ -185,9 +185,9 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
 │  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ docs/                       # specification, verification (U01–U91), plans
-├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py
-├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, RustSec dependency audit
+├─ docs/                       # specification, verification (U01–U114), plans
+├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py, check_static.py
+├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, UI smoke + static checks, RustSec dependency audit, stress
 └─ README.md / README.zh-CN.md
 ```
 
@@ -197,7 +197,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 
 ### 3.1 Requirements
 
-- Rust stable (edition 2024, >= 1.85 recommended; verified on 1.100.1 locally) and Cargo.
+- Rust stable (edition 2024, >= 1.85 recommended; verified on 1.101.0 locally) and Cargo.
 - The `wasm32-wasip2` target (`rustup target add wasm32-wasip2`).
 - Native tools (as needed): `arm-none-eabi-gcc` or a RISC-V GCC (`riscv-none-elf-gcc`, `riscv-none-embed-gcc`,
   `riscv64/32-unknown-elf-gcc`, `riscv32/64-esp-elf-gcc`), `cmake`, `ninja` (build); the matching
@@ -420,7 +420,7 @@ Examples:
 
 ## 7. Tests
 
-- Agent (`cargo test --workspace`, 85 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
+- Agent (`cargo test --workspace`, 82 tests): toolchain/unknown method, RISC-V GCC/GDB candidate detection list
   (including Nuclei prefix), project toolchain hints resolved without execution plus a mock-runner regression proving project-local `TOOLCHAIN_DIR` binaries are never probed, multi-install toolchain PATH scanning with sibling GDB, inspect/glob/stat/read plus `buildPresets`/`mcu-tools.toml` debug+flash metadata inspection, cJTAG J-Link Flash/Debug arguments and probe-rs rejection, ELF32 memory-usage analysis, job run/cancel/ordering and overflow notices,
   simulated high-throughput serial ring/UTF-8/overflow, serial line-option parsing/USB metadata, register-name mapping,
   external target-pack loading/validation (base/vendor packs, schema 1/2, multi-Flash/RAM regions and J-Link defaults,

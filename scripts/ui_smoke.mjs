@@ -26,6 +26,10 @@ const browserCandidates = [
 ].filter(Boolean);
 const browser = browserCandidates.find((candidate) => existsSync(candidate));
 if (!browser) {
+  if (process.env.UI_SMOKE_REQUIRE_BROWSER === "1") {
+    console.error(JSON.stringify({ mode: "ui-smoke", skipped: false, error: "no Chrome/Edge executable found" }));
+    process.exit(1);
+  }
   console.log(JSON.stringify({ mode: "ui-smoke", skipped: true, reason: "no Chrome/Edge executable found" }));
   process.exit(0);
 }
@@ -675,6 +679,7 @@ window.embeddedUi = {
   const args = [
     "--headless=new",
     "--disable-gpu",
+    ...(process.env.CI ? ["--no-sandbox", "--disable-dev-shm-usage"] : []),
     "--no-first-run",
     "--no-default-browser-check",
     "--allow-file-access-from-files",

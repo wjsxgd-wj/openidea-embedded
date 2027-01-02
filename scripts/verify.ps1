@@ -59,10 +59,7 @@ Check "Docs issue checklist present" {
     foreach ($doc in @("docs\SPECIFICATION.md", "docs\IMPLEMENTATION_PLAN.md", "docs\VERIFICATION.md", "docs\STRESS.md", "docs\PRODUCTIZATION_PLAN.md", "docs\REVIEW_REMEDIATION_PLAN.md")) {
         if (-not (Test-Path (Join-Path $repo $doc))) { throw "missing $doc" }
     }
-    $verification = Get-Content (Join-Path $repo "docs\VERIFICATION.md") -Raw -Encoding UTF8
-    foreach ($id in @("U01", "U02", "U03", "U05", "U07", "U09", "U11", "U17", "U19", "U21", "U24", "U25", "U42", "U46", "U50", "U52", "U58", "U60", "U70", "U71", "U72", "U73", "U74", "U75", "U76", "U77", "U78", "U79", "U80", "U81", "U82", "U83", "U84", "U85", "U86", "U87", "U88", "U89", "U90", "U91", "U92", "U93", "U94", "U95", "U96", "U97", "U98", "U99", "U100", "U101", "U102", "U103", "U104", "U105", "U106", "U107", "U108", "U109")) {
-        if ($verification -notmatch [regex]::Escape($id)) { throw "verification checklist missing $id" }
-    }
+    # U-series presence/continuity is validated by scripts/check_static.py (Portable static checks).
 }
 
 Check "Manifest + package files" {
@@ -143,6 +140,14 @@ Check "Manifest + package files" {
     foreach ($cap in @("project.read", "storage", "process:openidea-embedded-agent", "project.write", "editor.read")) {
         if ($desc -notmatch [regex]::Escape($cap)) { throw "plugin README does not explain $cap" }
     }
+}
+
+Check "Portable static checks" {
+    $py = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $py) { $py = Get-Command python3 -ErrorAction SilentlyContinue }
+    if (-not $py) { throw "python not found" }
+    & $py.Source (Join-Path $PSScriptRoot "check_static.py")
+    if ($LASTEXITCODE -ne 0) { throw "check_static.py failed" }
 }
 
 Check "Page script + element ids" {

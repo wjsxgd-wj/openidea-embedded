@@ -85,6 +85,33 @@ jobs:
       - name: Audit plugin
         run: cargo audit --file plugin/Cargo.lock
 
+  ui:
+    name: Workbench UI smoke + static checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Portable static checks
+        run: python3 scripts/check_static.py
+
+      - name: Check workbench page
+        run: python3 scripts/check_workbench.py
+
+      - name: Setup Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Headless UI smoke (78 DOM checks)
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+          UI_SMOKE_REQUIRE_BROWSER: '1'
+        run: node scripts/ui_smoke.mjs
+
   stress:
     name: Simulated integration stress (hardware-free)
     runs-on: ubuntu-latest
