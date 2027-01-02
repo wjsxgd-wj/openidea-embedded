@@ -2189,4 +2189,17 @@ mod tests {
         assert_eq!(jlink_default["backend"], "jlink");
     }
 
+    #[test]
+    fn queued_actions_replay_template_refresh_after_config_loads() {
+        let host = MockHost::install().with_capabilities(CAPS);
+        let mut session = SessionState {
+            project_root: "/project".into(),
+            config_loaded: true,
+            ..Default::default()
+        };
+        session.resume_queued_message(&json!({ "op": "template.refresh" }));
+        let messages = view_messages(&host);
+        assert!(messages.iter().any(|m| m["type"] == "templates"), "{messages:?}");
+    }
+
 }

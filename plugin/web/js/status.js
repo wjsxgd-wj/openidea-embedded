@@ -167,6 +167,8 @@
     el.title = text;
     el.className = "mono" + (p.available === false ? " status error" : "");
     $("btn-probe").textContent = "Detect probe";
+    $("btn-probe").disabled = false;
+    $("btn-flash-probe").disabled = false;
     $("flash-probe-info").textContent = text.replace(/\s*\n\s*/g, " · ");
     $("flash-probe-info").title = text;
   }

@@ -285,6 +285,16 @@ impl SessionState {
             }
             "serial.connect" => self.op_serial_connect(message),
             "serial.send" => self.op_serial_send(message),
+            "serial.quickExport" => self.op_quick_export(message),
+            "serial.quickImport" => self.op_quick_import(),
+            "template.refresh" => {
+                if let Err(error) = self.request_templates() {
+                    post(&json!({ "type": "templates", "templates": [], "warnings": [error] }));
+                }
+            }
+            "memory.analyze" => self.op_memory_analyze(message),
+            "analyze.run" => self.run_or_queue_job("analyze"),
+            "config.applyMetadata" => self.op_apply_metadata(),
             _ => {}
         }
     }

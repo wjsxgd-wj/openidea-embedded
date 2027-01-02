@@ -190,7 +190,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ src/workbench_ops.rs     # workbench message/config/scaffold/tool ops
 │  └─ web/                     # workbench.html + js/{core,config,output,debug,serial,status,messages,wiring}.js / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ docs/                       # specification, verification (U01–U119), plans
+├─ docs/                       # specification, verification (U01–U121), plans
 ├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py, check_static.py
 ├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, UI smoke + static checks, RustSec dependency audit, stress
 └─ README.md / README.zh-CN.md
@@ -434,7 +434,7 @@ Examples:
   (outside/`..`/symlink escape rejected before debug or flash), GDB/MI parsing
   (stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/escapes),
   `FlashBackend`/`DebugBackend` strategy tests and run-to-main guards.
-- Plugin (`cd plugin; cargo test --release`, 83 tests): response parsing, config defaults/detection merge/sanitize/template
+- Plugin (`cd plugin; cargo test --release`, 84 tests): response parsing, config defaults/detection merge/sanitize/template
   expansion and argv-safe command splitting/substitution (`{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}` included),
   separate configure preset vs CMake build presets (`buildPresets` profiles), editable preset/target_profile/toolchain fields
   persistence, toolchain family/GCC/GDB selection with multi-ARM candidates and explicit-path preservation, serial line

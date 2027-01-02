@@ -259,6 +259,8 @@
     $("probe-summary").textContent = "Detecting…";
     $("probe-summary").className = "mono muted";
     $("btn-probe").textContent = "Detecting…";
+    $("btn-probe").disabled = true;
+    $("btn-flash-probe").disabled = true;
     $("flash-probe-info").textContent = "Detecting…";
     send("probe.refresh");
   }

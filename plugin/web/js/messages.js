@@ -322,6 +322,9 @@
           $("serial-status").textContent = msg.message || "serial error";
           $("serial-status").className = "status error";
         }
+        if (msg.op === "probe.refresh") {
+          updateProbe({ available: false, error: msg.message || "probe detection failed" });
+        }
         if (msg.op === "memory.analyze") {
           const button = $("btn-memory-analyze");
           if (button) button.disabled = false;

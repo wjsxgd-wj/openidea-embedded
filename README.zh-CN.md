@@ -171,7 +171,7 @@
 │  ├─ src/workbench_ops.rs     # 工作台消息/配置/脚手架/工具操作
 │  └─ web/                     # workbench.html + js/{core,config,output,debug,serial,status,messages,wiring}.js / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ docs/                       # 规格、验证记录（U01–U119）与计划
+├─ docs/                       # 规格、验证记录（U01–U121）与计划
 ├─ scripts/                    # verify.ps1/.bat、release.ps1、update-local.ps1、stress_agent.py、check_workbench.py、check_static.py
 ├─ .github/workflows/ci.yml    # CI：Agent 测试/构建、插件 wasm、UI smoke 与静态检查、RustSec 依赖审计、模拟压测
 └─ README.md / README.zh-CN.md
@@ -406,7 +406,7 @@ Copy-Item target\wasm32-wasip2\release\openidea_embedded_plugin.wasm dist\plugin
   外置工程模板包扫描/校验/读取、原生烧录命令构造/清理（保留 J-Link 标准烧录前 Compare，Flash 内容一致时不重复烧录）、J-Link
   字段校验、工程根目录产物 containment（`..`/绝对路径/符号链接逃逸在 Debug/Flash 前拒绝）、GDB/MI 解析（stopped/stack/variables/registers/breakpoints/watch/memory/disassembly/console/error/转义）、
   `FlashBackend`/`DebugBackend` 策略与运行态守卫。
-- 插件（`cd plugin; cargo test --release`，83 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
+- 插件（`cd plugin; cargo test --release`，84 个）：响应解析、配置默认值/探测填充/sanitize/模板展开与参数安全拆分/替换
   （含 `{cc}`/`{cxx}`/`{gdb}`/`{configure_preset}`）、configure preset 与 CMake build presets 分离（`buildPresets` profile）、可编辑 Preset/target_profile/toolchain 字段持久化、工具链 family/GCC/GDB 选择（多 ARM 候选与显式路径保留）、
   串口线路参数持久化/连接覆盖/Agent `serial.open` 参数、常用命令导出/导入合并去重上限、ANSI 剥离与跨块、烧录参数/旧命令回退、目标映射歧义、
   通用外置模板渲染/校验（Cortex-M/RISC-V 仓库模板、工具链可用时执行 CMake configure+build）、串口清理/超时、调试通知/守卫、断点/watch 持久化、页面消息、
