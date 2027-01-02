@@ -182,7 +182,12 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ icons/*.svg              # plugin and main-toolbar icons (coloured)
 │  ├─ src/config.rs            # ProjectConfig, defaults, detection merge, template expansion, command splitting
 │  ├─ src/scaffold.rs          # generic external-template renderer + validation (no embedded project templates)
-│  ├─ src/lib.rs               # plugin logic: sessions, Agent bridge, jobs/debug/serial ops, config storage
+│  ├─ src/lib.rs               # plugin entry/state structs, Plugin/Views impl and tests
+│  ├─ src/agent.rs             # persistent Agent bridge, polling and notification handling
+│  ├─ src/serial.rs            # serial framing helpers and SessionState serial ops
+│  ├─ src/debug_ops.rs         # debug start/commands, breakpoints and watch ops
+│  ├─ src/job_ops.rs           # build/flash jobs, target resolution and toolchain ops
+│  ├─ src/workbench_ops.rs     # workbench message/config/scaffold/tool ops
 │  └─ web/                     # workbench.html / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
 ├─ docs/                       # specification, verification (U01–U115), plans

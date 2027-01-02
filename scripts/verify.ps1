@@ -43,6 +43,11 @@ function Read-Source([string]$path) {
             foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.rs | Sort-Object FullName)) {
                 $parts.Add((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8))
             }
+        } elseif ($path -match '[\\/](lib|main)\.rs$') {
+            $parent = Split-Path -Parent $path
+            foreach ($f in (Get-ChildItem -LiteralPath $parent -Recurse -File -Filter *.rs | Sort-Object FullName)) {
+                $parts.Add((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8))
+            }
         }
     }
     return ($parts -join "`n")

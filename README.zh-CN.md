@@ -163,7 +163,12 @@
 │  ├─ icons/*.svg              # 插件与主工具栏图标（彩色）
 │  ├─ src/config.rs            # ProjectConfig、默认值、探测填充、模板展开、命令拆分
 │  ├─ src/scaffold.rs          # 通用外置模板渲染与校验（不含内置模板内容）
-│  ├─ src/lib.rs               # 插件逻辑：会话、Agent 桥、任务/调试/串口操作、配置存储
+│  ├─ src/lib.rs               # 插件入口/状态结构体、Plugin/Views 实现与测试
+│  ├─ src/agent.rs             # 持久 Agent 桥、轮询与通知处理
+│  ├─ src/serial.rs            # 串口格式辅助与 SessionState 串口操作
+│  ├─ src/debug_ops.rs         # 调试启动/命令、断点与 Watch 操作
+│  ├─ src/job_ops.rs           # 构建/烧录任务、目标解析与工具链操作
+│  ├─ src/workbench_ops.rs     # 工作台消息/配置/脚手架/工具操作
 │  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
 ├─ docs/                       # 规格、验证记录（U01–U115）与计划
