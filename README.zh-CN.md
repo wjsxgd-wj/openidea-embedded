@@ -169,7 +169,7 @@
 │  ├─ src/debug_ops.rs         # 调试启动/命令、断点与 Watch 操作
 │  ├─ src/job_ops.rs           # 构建/烧录任务、目标解析与工具链操作
 │  ├─ src/workbench_ops.rs     # 工作台消息/配置/脚手架/工具操作
-│  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
+│  └─ web/                     # workbench.html + js/{core,config,output,debug,serial,status,messages,wiring}.js / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
 ├─ docs/                       # 规格、验证记录（U01–U115）与计划
 ├─ scripts/                    # verify.ps1/.bat、release.ps1、update-local.ps1、stress_agent.py、check_workbench.py、check_static.py
