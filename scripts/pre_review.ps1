@@ -163,6 +163,14 @@ Check 'P0' 'Plugin manifest and package requirements' {
     foreach ($rel in $requiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $pluginDir $rel))) { throw "plugin package file missing: $rel" }
     }
+    $workbenchRaw = Get-Content (Join-Path $pluginDir 'web\workbench.html') -Raw -Encoding UTF8
+    foreach ($m in [regex]::Matches($workbenchRaw, '<script[^>]*\bsrc\s*=\s*"([^"]+)"')) {
+        $src = $m.Groups[1].Value
+        if ($src -match '^[a-zA-Z][a-zA-Z0-9+.-]*:') { continue }
+        if (-not (Test-Path -LiteralPath (Join-Path $pluginDir ('web\' + ($src -replace '/', '\'))))) {
+            throw "linked web script missing: $src"
+        }
+    }
     $wasmMatch = [regex]::Match($manifestRaw, '(?m)^wasm\s*=\s*"([^"]+)"')
     $webMatch = [regex]::Match($manifestRaw, '(?m)^web\s*=\s*"([^"]+)"')
     $iconMatch = [regex]::Match($manifestRaw, '(?m)^icon\s*=\s*"([^"]+)"')
@@ -334,6 +342,17 @@ Check 'P0' 'Release package matches workspace source' {
             if ($rel -eq 'SIGNATURE.json') { continue }
             if (-not (Test-Path -LiteralPath $src)) { throw "workspace file missing: plugin/$rel" }
             $srcHash = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash.ToLower()
+            $gotHash = (Get-FileHash -LiteralPath $got -Algorithm SHA256).Hash.ToLower()
+            if ($srcHash -ne $gotHash) {
+                throw "release package is stale: $rel does not match workspace source; rebuild the release package"
+            }
+        }
+        $webSrc = Join-Path $pluginDir 'web'
+        foreach ($file in (Get-ChildItem -LiteralPath $webSrc -Recurse -File)) {
+            $rel = $file.FullName.Substring($pluginDir.Length + 1) -replace '\\', '/'
+            $got = Join-Path $tmp ($rel -replace '/', '\')
+            if (-not (Test-Path -LiteralPath $got)) { throw "release package missing $rel" }
+            $srcHash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLower()
             $gotHash = (Get-FileHash -LiteralPath $got -Algorithm SHA256).Hash.ToLower()
             if ($srcHash -ne $gotHash) {
                 throw "release package is stale: $rel does not match workspace source; rebuild the release package"

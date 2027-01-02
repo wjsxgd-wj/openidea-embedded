@@ -155,6 +155,13 @@ Check "Manifest + package files" {
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
     }
+    $workbenchRaw = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    foreach ($m in [regex]::Matches($workbenchRaw, '<script[^>]*\bsrc\s*=\s*"([^"]+)"')) {
+        $src = $m.Groups[1].Value
+        if ($src -match '^[a-zA-Z][a-zA-Z0-9+.-]*:') { continue }
+        $linked = Join-Path $pluginDir ("web\" + ($src -replace '/', '\'))
+        if (-not (Test-Path -LiteralPath $linked)) { throw "missing linked web script: $src" }
+    }
     foreach ($packFile in @("targets\README.md", "targets\base\target.json", "targets\hc32f460\target.json", "targets\hc32f460\HC32F460-Series.yaml", "targets\ciu32l0\target.json", "targets\ciu32l0\CIU32L0_Series.yaml")) {
         if (-not (Test-Path (Join-Path $repo $packFile))) { throw "missing $packFile" }
     }
