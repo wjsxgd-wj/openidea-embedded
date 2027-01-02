@@ -190,7 +190,7 @@ One uniform design: **a GDB server (one of two backends) + `arm-none-eabi-gdb -i
 │  ├─ src/workbench_ops.rs     # workbench message/config/scaffold/tool ops
 │  └─ web/                     # workbench.html + js/{core,config,output,debug,serial,status,messages,wiring}.js / shared.js / shared.css (single-page UI)
 ├─ plugin/dist/plugin.wasm     # build output (gitignored; generated locally)
-├─ docs/                       # specification, verification (U01–U121), plans
+├─ docs/                       # specification, verification (U01–U122), plans
 ├─ scripts/                    # verify.ps1/.bat, release.ps1, update-local.ps1, stress_agent.py, check_workbench.py, check_static.py
 ├─ .github/workflows/ci.yml    # CI: Agent tests/build, plugin wasm, UI smoke + static checks, RustSec dependency audit, stress
 └─ README.md / README.zh-CN.md

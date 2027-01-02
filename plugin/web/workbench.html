@@ -329,6 +329,9 @@
     #serial-quick { width: auto; max-height: 34%; border-left: none; border-top: 1px solid var(--openidea-border, #8885); }
     .q-list { min-height: 36px; }
   }
+  @media (max-width: 1000px) {
+    #debug-tools-body { grid-template-columns: 1fr; max-height: 300px; }
+  }
 
   .toast { position: fixed; right: 12px; bottom: 12px; max-width: 60%; padding: 8px 12px; border-radius: 6px;
            background: var(--openidea-bg-elevated, #222); border: 1px solid var(--openidea-border, #8886);
