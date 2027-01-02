@@ -200,6 +200,11 @@
   .cfg-group .row label.field { display: flex; align-items: center; gap: 6px; margin: 0; }
   .cfg-group .row label.field > span { white-space: nowrap; }
   .cfg-group .row label.field > input, .cfg-group .row label.field > select { flex: 1; min-width: 0; width: auto; }
+  .cfg-group .row.cfg-field-grid { align-items: flex-end; gap: 10px; }
+  .cfg-group .row.cfg-field-grid > label.field { display: flex; flex-direction: column; align-items: stretch; gap: 3px; flex: 1 1 180px; min-width: 0; margin: 0; }
+  .cfg-group .row.cfg-field-grid > label.field:first-child { flex: 0 1 160px; }
+  .cfg-group .row.cfg-field-grid > label.field > span { white-space: normal; line-height: 1.3; }
+  .cfg-group .row.cfg-field-grid > label.field > input, .cfg-group .row.cfg-field-grid > label.field > select { flex: none; width: 100%; min-width: 0; box-sizing: border-box; }
   @media (max-width: 760px) {
     .cfg-group label.field { grid-template-columns: 1fr; gap: 2px; }
     .cfg-group .row label.field { flex-wrap: wrap; }
@@ -657,12 +662,12 @@
 
               <section class="cfg-group">
                 <div class="section">Debug · target</div>
-                <div class="row" style="margin-bottom:6px">
-                  <label class="field" style="margin:0;flex:1;min-width:150px"><span>Protocol</span>
+                <div class="row cfg-field-grid" style="margin-bottom:6px">
+                  <label class="field"><span>Protocol</span>
                     <select id="cfg-debug_protocol" class="wide"><option value="swd">SWD</option><option value="jtag">JTAG</option><option value="cjtag">cJTAG (J-Link only)</option></select>
                   </label>
-                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Probe speed kHz (100–50000; Flash &amp; Debug)</span><input id="cfg-debug_speed" class="wide num-input" type="text" data-min="100" data-max="50000" data-default="8000" spellcheck="false" autocomplete="off" title="Probe interface speed in kHz shared by Flash and Debug (J-Link -Speed / probe-rs --speed; 100–50000)"></label>
-                  <label class="field" style="margin:0;flex:1;min-width:140px"><span>Port (0=auto, 1024–65535)</span><input id="cfg-debug_port" class="wide num-input" type="text" data-min="0" data-max="65535" data-default="0" data-port="1" spellcheck="false" autocomplete="off" title="GDB server port: 0 = auto, or 1024–65535"></label>
+                  <label class="field"><span>Probe speed kHz (100–50000; Flash &amp; Debug)</span><input id="cfg-debug_speed" class="wide num-input" type="text" data-min="100" data-max="50000" data-default="8000" spellcheck="false" autocomplete="off" title="Probe interface speed in kHz shared by Flash and Debug (J-Link -Speed / probe-rs --speed; 100–50000)"></label>
+                  <label class="field"><span>Port (0=auto, 1024–65535)</span><input id="cfg-debug_port" class="wide num-input" type="text" data-min="0" data-max="65535" data-default="0" data-port="1" spellcheck="false" autocomplete="off" title="GDB server port: 0 = auto, or 1024–65535"></label>
                 </div>
                 <div id="protocol-hint" class="hint" style="margin:0 0 6px"></div>
                 <label class="field"><span>GDB program</span>
