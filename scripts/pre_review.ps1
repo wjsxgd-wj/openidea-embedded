@@ -52,6 +52,34 @@ function Check([string]$Severity, [string]$Name, [scriptblock]$Body) {
 function Warn([string]$Name, [string]$Detail) {
     Record-Warn $Name $Detail
 }
+function Read-Source([string]$path) {
+    $parts = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $parts.Add((Get-Content -LiteralPath $path -Raw -Encoding UTF8))
+    }
+    if ($path -match '\.rs$') {
+        $dir = $path -replace '\.rs$', ''
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.rs | Sort-Object FullName)) {
+                $parts.Add((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8))
+            }
+        }
+    }
+    return ($parts -join "`n")
+}
+function Read-Page([string]$path) {
+    $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    $extra = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($text, '<script[^>]*\bsrc\s*=\s*"([^"]+)"')) {
+        $rel = $m.Groups[1].Value
+        if ($rel -match '^[a-zA-Z][a-zA-Z0-9+.-]*:') { continue }
+        $js = Join-Path (Split-Path -Parent $path) ($rel -replace '/', '\')
+        if (Test-Path -LiteralPath $js -PathType Leaf) {
+            $extra.Add((Get-Content -LiteralPath $js -Raw -Encoding UTF8))
+        }
+    }
+    return ($text + "`n" + ($extra -join "`n"))
+}
 function Invoke-Capture([scriptblock]$Body) {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
@@ -177,12 +205,12 @@ Check 'P0' 'No private development paths in source/scripts' {
     }
 }
 Check 'P0' 'Security review regressions still guarded' {
-    $artifact = Get-Content (Join-Path $repo 'agent\src\artifact.rs') -Raw
+    $artifact = Read-Source (Join-Path $repo "agent\src\artifact.rs")
     foreach ($needle in @('pub fn resolve_project_artifact', 'pub fn canonical_project_path', 'canonicalize', 'starts_with', 'outside the project root')) {
         if ($artifact -notmatch [regex]::Escape($needle)) { throw "agent artifact containment missing $needle" }
     }
-    $inspectSrc = Get-Content (Join-Path $repo 'agent\src\inspect.rs') -Raw
-    $memorySrc = Get-Content (Join-Path $repo 'agent\src\memory.rs') -Raw
+    $inspectSrc = Read-Source (Join-Path $repo "agent\src\inspect.rs")
+    $memorySrc = Read-Source (Join-Path $repo "agent\src\memory.rs")
     if ($inspectSrc -notmatch 'canonical_project_path' -or $inspectSrc -notmatch 'file_glob_and_inspection_do_not_follow_external_symlinks') {
         throw 'agent project scan/glob missing canonical symlink containment or regression test'
     }
@@ -195,16 +223,16 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($memorySrc -notmatch 'resolve_project_artifact' -or $memorySrc -notmatch 'analyze_rejects_file_and_directory_symlinks_outside_project') {
         throw 'agent memory.analyze missing canonical containment or symlink regression test'
     }
-    $flash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
+    $flash = Read-Source (Join-Path $repo "agent\src\flash.rs")
     foreach ($needle in @('fn validate_jlink_token', 'resolve_project_artifact', 'build_command_for_root')) {
         if ($flash -notmatch [regex]::Escape($needle)) { throw "flash security guard missing $needle" }
     }
-    $debug = Get-Content (Join-Path $repo 'agent\src\debug.rs') -Raw
+    $debug = Read-Source (Join-Path $repo "agent\src\debug.rs")
     foreach ($needle in @('resolve_project_artifact', '-LocalhostOnly', 'fn jlink_gdbserver_args')) {
         if ($debug -notmatch [regex]::Escape($needle)) { throw "debug security guard missing $needle" }
     }
-    $pluginConfig = Get-Content (Join-Path $repo 'plugin\src\config.rs') -Raw
-    $pluginLib = Get-Content (Join-Path $repo 'plugin\src\lib.rs') -Raw
+    $pluginConfig = Read-Source (Join-Path $repo "plugin\src\config.rs")
+    $pluginLib = Read-Source (Join-Path $repo "plugin\src\lib.rs")
     if ($pluginConfig -notmatch 'pub fn build_command' -or $pluginConfig -notmatch 'split_command\(template') {
         throw 'build_command must split template before substitution'
     }
@@ -215,7 +243,7 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($pluginLib -notmatch 'external_symlink_metadata_never_reaches_saved_config') {
         throw 'plugin missing external-symlink metadata saved-config regression test'
     }
-    $agentMain = Get-Content (Join-Path $repo 'agent\src\main.rs') -Raw
+    $agentMain = Read-Source (Join-Path $repo "agent\src\main.rs")
     if ($agentMain -notmatch 'detect_toolchain_never_executes_project_supplied_toolchain_hint' -or $agentMain -notmatch 'RecordingProber') {
         throw 'agent toolchain detection missing mock-runner regression test'
     }
@@ -223,13 +251,13 @@ Check 'P0' 'Security review regressions still guarded' {
     if ($pluginLib -notmatch 'toolchain_detect_params' -or $pluginLib -notmatch 'toolchain_detect_does_not_forward_project_toolchain_hints') {
         throw 'plugin toolchain detection missing no-project-hint regression test'
     }
-    $page = Get-Content (Join-Path $pluginDir 'web\workbench.html') -Raw -Encoding UTF8
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
     if ($page -match '[\u4e00-\u9fff]') { throw 'workbench.html contains non-English UI text' }
     if ($page -notmatch 'id="project-toolchain-hints"' -or $page -notmatch 'toolchainHints') {
         throw 'workbench missing project toolchain hint approval UI'
     }
-    $flash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
-    $debug = Get-Content (Join-Path $repo 'agent\src\debug.rs') -Raw
+    $flash = Read-Source (Join-Path $repo "agent\src\flash.rs")
+    $debug = Read-Source (Join-Path $repo "agent\src\debug.rs")
     if ($flash -notmatch 'cJTAG' -or $flash -notmatch 'JTAGConf' -or $debug -notmatch 'cJTAG' -or $debug -notmatch 'JTAGConf') {
         throw 'J-Link cJTAG/probe-rs rejection guards missing'
     }
@@ -237,7 +265,7 @@ Check 'P0' 'Security review regressions still guarded' {
         throw 'probe-rs cJTAG must fail explicitly instead of falling back to SWD'
     }
     if ($page -notmatch '<option value="cjtag">cJTAG') { throw 'workbench missing cJTAG protocol option' }
-    $inspect = Get-Content (Join-Path $repo 'agent\src\inspect.rs') -Raw
+    $inspect = Read-Source (Join-Path $repo "agent\src\inspect.rs")
     if ($inspect -notmatch 'debugProtocol' -or $inspect -notmatch 'flashBackend' -or $inspect -notmatch 'flashAddress') {
         throw 'mcu-tools.toml debug/flash metadata parsing missing'
     }

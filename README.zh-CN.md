@@ -166,7 +166,7 @@
 │  ├─ src/lib.rs               # 插件逻辑：会话、Agent 桥、任务/调试/串口操作、配置存储
 │  └─ web/                     # workbench.html / shared.js / shared.css（单页 UI）
 ├─ plugin/dist/plugin.wasm     # 构建产物（已 gitignore，需本地生成）
-├─ docs/                       # 规格、验证记录（U01–U114）与计划
+├─ docs/                       # 规格、验证记录（U01–U115）与计划
 ├─ scripts/                    # verify.ps1/.bat、release.ps1、update-local.ps1、stress_agent.py、check_workbench.py、check_static.py
 ├─ .github/workflows/ci.yml    # CI：Agent 测试/构建、插件 wasm、UI smoke 与静态检查、RustSec 依赖审计、模拟压测
 └─ README.md / README.zh-CN.md
