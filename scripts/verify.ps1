@@ -31,6 +31,41 @@ function Check($name, [scriptblock]$body) {
     }
 }
 
+
+function Read-Source([string]$path) {
+    $parts = New-Object System.Collections.Generic.List[string]
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $parts.Add((Get-Content -LiteralPath $path -Raw -Encoding UTF8))
+    }
+    if ($path -match '\.rs$') {
+        $dir = $path -replace '\.rs$', ''
+        if (Test-Path -LiteralPath $dir -PathType Container) {
+            foreach ($f in (Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.rs | Sort-Object FullName)) {
+                $parts.Add((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8))
+            }
+        } elseif ($path -match '[\\/](lib|main)\.rs$') {
+            $parent = Split-Path -Parent $path
+            foreach ($f in (Get-ChildItem -LiteralPath $parent -Recurse -File -Filter *.rs | Sort-Object FullName)) {
+                $parts.Add((Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8))
+            }
+        }
+    }
+    return ($parts -join "`n")
+}
+function Read-Page([string]$path) {
+    $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    $extra = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($text, '<script[^>]*\bsrc\s*=\s*"([^"]+)"')) {
+        $rel = $m.Groups[1].Value
+        if ($rel -match '^[a-zA-Z][a-zA-Z0-9+.-]*:') { continue }
+        $js = Join-Path (Split-Path -Parent $path) ($rel -replace '/', '\')
+        if (Test-Path -LiteralPath $js -PathType Leaf) {
+            $extra.Add((Get-Content -LiteralPath $js -Raw -Encoding UTF8))
+        }
+    }
+    return ($text + "`n" + ($extra -join "`n"))
+}
+
 Check "Agent + protocol unit tests" {
     Push-Location $repo
     try { cargo test --workspace } finally { Pop-Location }
@@ -120,6 +155,13 @@ Check "Manifest + package files" {
     foreach ($rel in @("icons\embedded.svg", "web\workbench.html", "web\shared.js", "web\shared.css", "README.md", "LICENSE", "dist\plugin.wasm")) {
         if (-not (Test-Path (Join-Path $pluginDir $rel))) { throw "missing plugin/$rel" }
     }
+    $workbenchRaw = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    foreach ($m in [regex]::Matches($workbenchRaw, '<script[^>]*\bsrc\s*=\s*"([^"]+)"')) {
+        $src = $m.Groups[1].Value
+        if ($src -match '^[a-zA-Z][a-zA-Z0-9+.-]*:') { continue }
+        $linked = Join-Path $pluginDir ("web\" + ($src -replace '/', '\'))
+        if (-not (Test-Path -LiteralPath $linked)) { throw "missing linked web script: $src" }
+    }
     foreach ($packFile in @("targets\README.md", "targets\base\target.json", "targets\hc32f460\target.json", "targets\hc32f460\HC32F460-Series.yaml", "targets\ciu32l0\target.json", "targets\ciu32l0\CIU32L0_Series.yaml")) {
         if (-not (Test-Path (Join-Path $repo $packFile))) { throw "missing $packFile" }
     }
@@ -165,10 +207,10 @@ Check "Workbench UI smoke (headless browser)" {
 }
 
 Check "Serial line settings wiring" {
-    $agentSerial = Get-Content (Join-Path $repo "agent\src\serial.rs") -Raw
-    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
-    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
+    $agentSerial = Read-Source (Join-Path $repo "agent\src\serial.rs")
+    $pluginConfig = Read-Source (Join-Path $pluginDir "src\config.rs")
+    $pluginLib = Read-Source (Join-Path $pluginDir "src\lib.rs")
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
     foreach ($needle in @("dataBits", "parity", "stopBits", "flowControl", "dtr_on_open", "write_data_terminal_ready", "write_request_to_send", '"warnings"')) {
         if ($agentSerial -notmatch [regex]::Escape($needle)) { throw "Agent serial line handling missing $needle" }
     }
@@ -218,14 +260,14 @@ Check "Deferred scope documented" {
 }
 
 Check "P2 tools, serial UX and RISC-V scaffold wiring" {
-    $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
-    $agentMemory = Get-Content (Join-Path $repo "agent\src\memory.rs") -Raw
-    $agentSerial = Get-Content (Join-Path $repo "agent\src\serial.rs") -Raw
-    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
-    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
-    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    $pluginScaffold = Get-Content (Join-Path $pluginDir "src\scaffold.rs") -Raw
-    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
+    $agentMain = Read-Source (Join-Path $repo "agent\src\main.rs")
+    $agentMemory = Read-Source (Join-Path $repo "agent\src\memory.rs")
+    $agentSerial = Read-Source (Join-Path $repo "agent\src\serial.rs")
+    $agentInspect = Read-Source (Join-Path $repo "agent\src\inspect.rs")
+    $pluginConfig = Read-Source (Join-Path $pluginDir "src\config.rs")
+    $pluginLib = Read-Source (Join-Path $pluginDir "src\lib.rs")
+    $pluginScaffold = Read-Source (Join-Path $pluginDir "src\scaffold.rs")
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
     if ($agentMain -notmatch 'memory\.analyze' -or $agentMain -notmatch 'file\.read' -or $agentMain -notmatch 'cppcheck' -or $agentMain -notmatch 'clangTidy') {
         throw "Agent missing memory.analyze / file.read / static-analysis detection"
     }
@@ -257,12 +299,12 @@ Check "P2 tools, serial UX and RISC-V scaffold wiring" {
     if (Test-Path (Join-Path $repo "templates\generic-cortex-m\.openidea\settings.toml")) {
         throw "template packs must not contain .openidea/settings.toml"
     }
-    $agentTemplate = Get-Content (Join-Path $repo "agent\src\template.rs") -Raw
+    $agentTemplate = Read-Source (Join-Path $repo "agent\src\template.rs")
     foreach ($needle in @("template_dirs_from_params", "scan_templates", "pub fn list")) {
         if ($agentTemplate -notmatch [regex]::Escape($needle)) { throw "Agent template loader missing $needle" }
     }
     if ($agentMain -notmatch 'template\.list' -or $agentMain -notmatch 'mod template;') { throw "Agent main missing template.list dispatch" }
-    $agentDevice = Get-Content (Join-Path $repo "agent\src\device.rs") -Raw
+    $agentDevice = Read-Source (Join-Path $repo "agent\src\device.rs")
     if ($agentDevice -match 'pub fn catalog' -or $agentDevice -match 'fn target\(') {
         throw "Agent device.rs must not contain a built-in MCU target catalog"
     }
@@ -289,7 +331,7 @@ Check "P2 tools, serial UX and RISC-V scaffold wiring" {
 }
 
 Check "Workbench English UI and config layout" {
-    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
     if ($page -match '[\u4e00-\u9fff]') { throw "workbench.html contains Chinese UI text; the workbench UI must stay English" }
     $serialBar = [regex]::Match($page, '(?s)<header id="serial-bar">(.*?)</header>').Groups[1].Value
     if ($serialBar -notmatch 'id="serial-position"') { throw "serial-position selector must live in the serial bar" }
@@ -310,14 +352,14 @@ Check "Workbench English UI and config layout" {
 }
 
 Check "Project artifact containment wiring" {
-    $artifact = Get-Content (Join-Path $repo "agent\src\artifact.rs") -Raw
+    $artifact = Read-Source (Join-Path $repo "agent\src\artifact.rs")
     foreach ($needle in @("pub fn resolve_project_artifact", "pub fn canonical_project_path", "canonicalize", "starts_with", "outside the project root")) {
         if ($artifact -notmatch [regex]::Escape($needle)) { throw "agent artifact containment missing $needle" }
     }
-    $flash = Get-Content (Join-Path $repo "agent\src\flash.rs") -Raw
-    $debug = Get-Content (Join-Path $repo "agent\src\debug.rs") -Raw
-    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
-    $agentMemory = Get-Content (Join-Path $repo "agent\src\memory.rs") -Raw
+    $flash = Read-Source (Join-Path $repo "agent\src\flash.rs")
+    $debug = Read-Source (Join-Path $repo "agent\src\debug.rs")
+    $agentInspect = Read-Source (Join-Path $repo "agent\src\inspect.rs")
+    $agentMemory = Read-Source (Join-Path $repo "agent\src\memory.rs")
     if ($flash -notmatch 'resolve_project_artifact') { throw "flash command builder must validate project containment" }
     if ($debug -notmatch 'resolve_project_artifact') { throw "debug start must validate project containment" }
     if ($agentInspect -notmatch 'canonical_project_path' -or $agentInspect -notmatch 'file_glob_and_inspection_do_not_follow_external_symlinks') {
@@ -332,8 +374,8 @@ Check "Project artifact containment wiring" {
     if ($agentMemory -notmatch 'resolve_project_artifact' -or $agentMemory -notmatch 'analyze_rejects_file_and_directory_symlinks_outside_project') {
         throw "agent memory.analyze missing project artifact containment or symlink regression test"
     }
-    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
-    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    $pluginLib = Read-Source (Join-Path $pluginDir "src\lib.rs")
+    $pluginConfig = Read-Source (Join-Path $pluginDir "src\config.rs")
     if ($pluginLib -notmatch 'external_symlink_metadata_never_reaches_saved_config') {
         throw "plugin missing external-symlink metadata saved-config regression test"
     }
@@ -349,23 +391,23 @@ Check "Project artifact containment wiring" {
 }
 
 Check "CMake build preset and toolchain hint wiring" {
-    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
+    $agentInspect = Read-Source (Join-Path $repo "agent\src\inspect.rs")
     foreach ($needle in @("read_build_presets", '"buildPresets"', "read_toolchain_dirs", '"toolchainDirs"', "read_toolchain_hints", '"toolchainHints"')) {
         if ($agentInspect -notmatch [regex]::Escape($needle)) { throw "Agent inspect missing $needle" }
     }
-    $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
+    $agentMain = Read-Source (Join-Path $repo "agent\src\main.rs")
     foreach ($needle in @("riscv-nuclei-elf", "automatic_toolchain_path_dirs", "detect_toolchain_with", "ToolchainProber", "detect_toolchain_never_executes_project_supplied_toolchain_hint", "RecordingProber")) {
         if ($agentMain -notmatch [regex]::Escape($needle)) { throw "Agent toolchain detection missing $needle" }
     }
-    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    $pluginConfig = Read-Source (Join-Path $pluginDir "src\config.rs")
     foreach ($needle in @("configure_preset", "effective_configure_preset", "buildPresets", "use_build_profiles")) {
         if ($pluginConfig -notmatch [regex]::Escape($needle)) { throw "plugin config missing buildPreset support: $needle" }
     }
-    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    $pluginLib = Read-Source (Join-Path $pluginDir "src\lib.rs")
     foreach ($needle in @("effective_configure_preset", '"configure_preset"', "toolchain_detect_params", "toolchain_detect_does_not_forward_project_toolchain_hints", "selected_preset_prefers_matching_artifact_among_multiple_matches")) {
         if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing $needle handling" }
     }
-    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
     if ($page -notmatch 'id="cfg-configure_preset"') { throw "workbench missing configure preset field" }
     if ($page -notmatch 'd\.buildPresets') { throw "workbench missing buildPresets detection handling" }
     foreach ($needle in @('id="project-toolchain-hints"', "renderToolchainHints", "applyToolchainHint", "toolchainHints", "not executed automatically")) {
@@ -374,11 +416,11 @@ Check "CMake build preset and toolchain hint wiring" {
 }
 
 Check "cJTAG and mcu-tools metadata wiring" {
-    $agentFlash = Get-Content (Join-Path $repo "agent\src\flash.rs") -Raw
-    $agentDebug = Get-Content (Join-Path $repo "agent\src\debug.rs") -Raw
-    $agentInspect = Get-Content (Join-Path $repo "agent\src\inspect.rs") -Raw
-    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
-    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw -Encoding UTF8
+    $agentFlash = Read-Source (Join-Path $repo "agent\src\flash.rs")
+    $agentDebug = Read-Source (Join-Path $repo "agent\src\debug.rs")
+    $agentInspect = Read-Source (Join-Path $repo "agent\src\inspect.rs")
+    $pluginConfig = Read-Source (Join-Path $pluginDir "src\config.rs")
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
     foreach ($needle in @("cJTAG", "-JTAGConf", "probe-rs does not support cJTAG", "jlink_cjtag_flash_uses_jtagconf_and_cjtag_script", "probe_rs_rejects_cjtag_flash_instead_of_falling_back_to_swd")) {
         if ($agentFlash -notmatch [regex]::Escape($needle)) { throw "Agent flash missing cJTAG support/test: $needle" }
     }
@@ -395,9 +437,9 @@ Check "cJTAG and mcu-tools metadata wiring" {
 }
 
 Check "RISC-V toolchain detection wiring" {
-    $agentMain = Get-Content (Join-Path $repo "agent\src\main.rs") -Raw
-    $page = Get-Content (Join-Path $pluginDir "web\workbench.html") -Raw
-    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    $agentMain = Read-Source (Join-Path $repo "agent\src\main.rs")
+    $page = Read-Page (Join-Path $pluginDir "web\workbench.html")
+    $pluginLib = Read-Source (Join-Path $pluginDir "src\lib.rs")
     foreach ($needle in @("riscvGcc", "riscvGdb", "riscvReady", "toolchains", "toolchain_profiles")) {
         if ($agentMain -notmatch $needle) { throw "Agent toolchain detection missing $needle" }
     }
@@ -452,29 +494,29 @@ Check "RISC-V toolchain detection wiring" {
     $buildNumberPath = Join-Path $repo 'BUILD_NUMBER'
     if (-not (Test-Path -LiteralPath $buildNumberPath)) { throw "BUILD_NUMBER missing" }
     if ((Get-Content -Raw -LiteralPath $buildNumberPath).Trim() -notmatch '^\d{3}$') { throw "BUILD_NUMBER must be exactly 3 digits" }
-    $agentMain = Get-Content (Join-Path $repo 'agent\src\main.rs') -Raw
+    $agentMain = Read-Source (Join-Path $repo "agent\src\main.rs")
     if ($agentMain -notmatch 'fn agent_version\(\)' -or $agentMain -notmatch 'include_str!\("\.\./\.\./BUILD_NUMBER"\)' -or $agentMain -notmatch '"agentVersion": agent_version\(\)' -or $agentMain -notmatch 'job_timeout_terminates_a_hung_process' -or $agentMain -notmatch 'flash_output_flood_is_collapsed_and_aborted') {
         throw "Agent build version or job-timeout wiring missing"
     }
-    $agentJobs = Get-Content (Join-Path $repo 'agent\src\jobs.rs') -Raw
+    $agentJobs = Read-Source (Join-Path $repo "agent\src\jobs.rs")
     if ($agentJobs -notmatch 'timeoutMs' -or $agentJobs -notmatch 'timedOut' -or $agentJobs -notmatch 'kill_process_tree' -or $agentJobs -notmatch 'FlashOutputGuard' -or $agentJobs -notmatch 'outputFlood' -or $agentJobs -notmatch 'forward_job_output') {
         throw "Agent job timeout/tree-kill/flood-guard wiring missing"
     }
-    $agentFlash = Get-Content (Join-Path $repo 'agent\src\flash.rs') -Raw
+    $agentFlash = Read-Source (Join-Path $repo "agent\src\flash.rs")
     if ($agentFlash -notmatch 'timeoutMs' -or $agentFlash -notmatch '120_000') {
         throw "Agent flash timeout wiring missing"
     }
     if ($agentFlash -match 'exec SetCompareMode 0' -or $agentFlash -notmatch 'jlink_script_keeps_standard_pre_flash_compare') {
         throw "Agent J-Link standard pre-flash compare guard missing (must not force SetCompareMode 0)"
     }
-    $pluginConfig = Get-Content (Join-Path $pluginDir "src\config.rs") -Raw
+    $pluginConfig = Read-Source (Join-Path $pluginDir "src\config.rs")
     foreach ($needle in @("target_profile", "target_history", "preset_history", "toolchain_family", "toolchain_gcc", "saved_presets", "serial_baud_history", "mcu_tools_prefilled")) {
         if ($pluginConfig -notmatch $needle) { throw "config missing $needle persistence" }
     }
     if ($page -notmatch 'serial_baud_history' -or $page -notmatch 'customBaudHistory') {
         throw "workbench missing saved custom baud history wiring"
     }
-    $pluginLib = Get-Content (Join-Path $pluginDir "src\lib.rs") -Raw
+    $pluginLib = Read-Source (Join-Path $pluginDir "src\lib.rs")
     foreach ($needle in @("fn on_agent_stopped", "stale_agent_handle_is_replaced_on_next_event", "agent_write_failure_clears_session_and_next_event_restarts_agent", "mcu_tools_metadata_prefills_only_once_and_preserves_user_choices", "metadata_fills_empty_fields_and_apply_button_restores_protocol", "partial_empty_metadata_fields_preserve_explicit_jlink_protocol", "apply_metadata_reports_error_when_project_has_no_metadata", "version_state_clears_on_agent_stop_and_ping_failure", "native_flash_rejects_protocol_mismatch_before_launch", "flash_protocol_mismatch", "apply_mcu_tools_metadata", "fill_empty_mcu_metadata", "op_apply_metadata", "mcu_tools_prefilled", "fn plugin_version()", "Pending::Version", "agent_version_missing", "speed={}")) {
         if ($pluginLib -notmatch [regex]::Escape($needle)) { throw "plugin missing stale-Agent recovery or version wiring/test: $needle" }
     }

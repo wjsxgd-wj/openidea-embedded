@@ -140,7 +140,15 @@ for cap in ("project.read", "storage", "process:openidea-embedded-agent", "proje
     check(cap in plugin_readme, f"plugin README does not explain {cap}")
 
 workbench = text(PLUGIN / "web" / "workbench.html")
-check(re.search(r"[\u4e00-\u9fff]", workbench) is None, "workbench.html contains non-English UI text")
+workbench_text = workbench
+for src in re.findall(r'<script\b[^>]*\bsrc="([^"]+)"', workbench):
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", src):
+        continue
+    script_path = PLUGIN / "web" / src
+    if script_path.is_file():
+        workbench_text += "\n" + script_path.read_text(encoding="utf-8")
+check(re.search(r"[\u4e00-\u9fff]", workbench_text) is None,
+      "workbench page scripts contain non-English UI text")
 
 # 4. External packs / templates ----------------------------------------------
 for rel in (

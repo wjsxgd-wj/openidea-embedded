@@ -669,8 +669,15 @@ window.embeddedUi = {
   }
 };
 </script>`;
+  const webDir = join(repo, "plugin", "web");
   const html = source
     .replace('<script src="shared.js"></script>', mockBridge)
+    .replace(/<script\s+src="([^"]+)"><\/script>/g, (full, src) => {
+      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(src)) return full;
+      const file = join(webDir, src);
+      if (!existsSync(file)) return full;
+      return `<script>\n${readFileSync(file, "utf8")}\n</script>`;
+    })
     .replace("</body></html>", `<script>${testScript}</script></body></html>`);
   const page = join(temp, "workbench-smoke.html");
   const profile = join(temp, "profile");
